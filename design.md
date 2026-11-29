@@ -1,7 +1,7 @@
 # Horae: design
 
 Status: milestones 1 to 6 are built, which takes Horae to stage 2 (approved actions)
-for switchable devices; see the README. Milestone 7 is a proposal.
+for switchable devices; see the README. Milestones 7 and 8 are proposals.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -45,7 +45,8 @@ allowed actions, which live in *domain packs*.
 | Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/integrations/home-assistant.md`; this repository has no Home Assistant dependency. |
 | Language | Python, with a rewrite of hot paths later if performance requires. |
 | Time-series model | TimesFM, behind a forecaster interface. |
-| Decision model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). |
+| World model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). It predicts; it does not choose. |
+| Decision model | Explicit expected utility over declared values, not a learned policy (section 6.5). |
 
 ## 3. Core concepts
 
@@ -302,7 +303,10 @@ Used for: forecasting and anomaly detection, and for counterfactual baselines ("
 would energy use have been without this change"), which is how an intervention's
 effect is measured.
 
-### 6.3 Decision model (JEPA)
+### 6.3 Planner and world model (JEPA)
+
+JEPA was first filed here as the decision model. It is a world model: it predicts
+outcomes and does not choose between them. Choosing is section 6.5.
 
 The planner answers "what should be tested or done next". It is built in two steps:
 
@@ -361,6 +365,119 @@ Horae's core runs without a GPU. Every model is a network client behind its inte
 
 LLM calls are infrequent (per anomaly, not per event) and forecasts are batched, so a
 remote GPU adds no meaningful latency.
+
+### 6.5 Decision layer
+
+A world model and a decision model do different jobs, and Horae needs both.
+
+- A **world model** (JEPA, section 6.3) predicts what would happen under a candidate
+  action. It has no notion of cost, comfort or risk, so it cannot say which outcome
+  is better.
+- A **decision model** chooses. It weighs predicted outcomes by what they are worth
+  and picks an action. That needs a statement of what is valued, which no predictive
+  model supplies.
+
+The planner built in milestone 5 is a decision model, but a narrow one. It values
+only information, ranks tests by bits per unit of effort, shows risk without using
+it, ranks remedies by a fixed rule, and has no idea what a kilowatt-hour or a degree
+of discomfort is worth. It cannot answer "test first, or just fix it?", because
+information and action are not on one scale.
+
+The decision layer closes that gap with explicit expected utility. It is proposed
+in three steps. The first two need no GPU and no new data.
+
+#### Step 1: a utility model per domain pack
+
+A pack declares what outcomes are worth, in one currency per site (money per hour is
+the natural choice, since energy already has a price).
+
+| Term | Example (HVAC) | Example (network) |
+|---|---|---|
+| A unit of the effect | Energy at the tariff; a degree-hour outside the comfort band | An hour of an entity unavailable; an hour of degraded uplink |
+| Effort of a lever | A person's minute | A person's minute |
+| Risk of a lever | Chance and cost of a comfort complaint | Chance and cost of a brief outage |
+
+- Packs ship defaults; the user overrides them. A value that is unknown is left
+  unset, and anything depending on it is reported as not valued, never guessed.
+- An effect is only valued if the pack says how: a series maps to a utility term
+  through its unit or its entity kind. An effect with no mapping keeps today's
+  ranking.
+- Levers gain a numeric risk (a probability and a cost) beside the text shown to
+  people. Effort, now a 1 to 5 scale, gains a duration.
+
+#### Step 2: expected utility for remedies and tests
+
+- **A remedy** is worth the probability that its hypothesis is a cause, times the
+  benefit of removing the effect over a stated horizon, minus effort and risk. The
+  probability is the posterior, scaled by the 50% causal allowance while the evidence
+  is only observational (section 6.3). The benefit comes from the effect size the
+  evidence already reports.
+- **A test** is worth its value of information in the same currency: the expected
+  utility of the best action after seeing the test's result, minus the expected
+  utility of the best action now, minus the test's own effort and risk. The
+  simulation that yields bits today yields this with one more step. Bits are still
+  reported, but no longer rank.
+- **Doing nothing** is always a candidate, worth zero. A recommendation is made only
+  if it beats that by a margin.
+- Each recommendation carries its breakdown: probability, benefit, effort, risk and
+  horizon. It also says whether the choice would flip if any one utility were halved
+  or doubled, so a ranking that hangs on a guessed number is visible as such.
+
+This answers "test first, or just fix it?" directly. A cheap, safe, reversible remedy
+for a likely cause beats testing it. An expensive or risky one is worth testing first.
+
+#### Step 3: planning over a world model
+
+For control (a setpoint schedule, say), the question is no longer which single action
+but which sequence. The planner searches candidate sequences, asks a world model what
+each would lead to, scores the predictions with the utility model, carries out the
+first step, and plans again as new data arrives.
+
+- The world model sits behind one interface: given recent state and a candidate
+  sequence of lever settings, return a distribution over the valued signals.
+- The first implementation is a small thermal model fitted per zone by regression. It
+  is the baseline, as the seasonal forecaster is for TimesFM. JEPA is the experiment
+  that must beat it to earn its place.
+- Candidates come only from declared, actuated levers, within each lever's limits.
+  Planning chooses among permitted actions and never widens what is permitted.
+- A plan is carried out through the same approved-action path as everything else
+  (section 7). Running it without approval is stage 3, and needs the track record
+  described below.
+
+#### What is deliberately left out
+
+Learned decision models, meaning a policy trained to output actions directly
+(reinforcement learning, decision transformers), are not planned.
+
+- They need far more trial and error than one site can safely provide.
+- They cannot give a reason for a choice, which matters most exactly when Horae is
+  trusted to act without approval.
+- Expected utility over an explicit world model uses the data a site has, and every
+  choice can be traced to a probability, a prediction and a stated value.
+
+This is worth revisiting only if a site produces enough logged decisions and
+outcomes to evaluate a learned policy offline against the explicit one.
+
+#### Rules
+
+- Utility ranks; it never permits. Levers, approval, rollback, limits and halt apply
+  whatever the expected utility says.
+- Utilities are data in a pack, shown with every recommendation. Nothing is valued
+  by a number the user cannot see and change.
+- The LLM may explain a recommendation's breakdown. It does not set utilities or
+  choose actions.
+
+#### Checking it
+
+- **Known answers.** Synthetic scenarios where the best action is known by
+  construction, including ones where testing first is right and ones where it is
+  wasteful.
+- **Predicted against realized benefit.** After a remedy is carried out, the change
+  actually seen is compared with the benefit that was predicted. This is the track
+  record that stage 3 envelopes are to be set from, and it is logged from the first
+  remedy onward.
+- **Sensitivity.** How often rankings flip under halved or doubled utilities, per
+  pack. A pack whose rankings flip often has utilities too uncertain to act on.
 
 ## 7. Autonomy stages
 
@@ -564,7 +681,11 @@ Authentication is a bearer token per client.
 5. **Decide** (done): value-of-information planner, recommendations with reasons. Stage 1
    complete in both domains.
 6. **Act** (done for switchable devices): action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
-7. **Plan**: JEPA world model experiment for HVAC control.
+7. **Value**: utility models in the packs; expected-utility ranking of remedies and
+   tests on one scale; predicted-against-realized benefit logged for every remedy
+   (section 6.5, steps 1 and 2). No GPU or new data needed.
+8. **Plan**: the world-model interface with a fitted thermal baseline, planning over
+   it, and the JEPA experiment against that baseline (section 6.5, step 3).
 
 ## 12. Risks
 
@@ -575,7 +696,9 @@ Authentication is a bearer token per client.
 | Two domains slow the first version | Share the core, keep each pack thin, and cut SRE actions from early stages. |
 | Causal discovery does not scale | Restrict to topology neighbourhoods and pre-anomaly windows. |
 | Topology is missing or wrong | Treat edges as beliefs with their own confidence; learn them from confirmed hypotheses. |
-| JEPA yields nothing useful | The value-of-information planner is the product path. |
+| JEPA yields nothing useful | Expected utility over a fitted thermal baseline is the product path; JEPA must beat it to be used. |
+| Utilities are guesses | They are visible and editable, unknown ones are left unset, and every recommendation says whether it would flip if one were halved or doubled. |
+| Optimizing a stated value harms an unstated one | Utility ranks but never permits: levers, limits, approval and rollback apply regardless. |
 | An action causes harm | Declared actions only, rollback required, per-action autonomy, kill switch. |
 
 ## 13. Open questions
@@ -585,6 +708,15 @@ None outstanding for milestone 1. To revisit once there is real data:
 1. Is the Home Assistant route enough for UniFi data, or is the direct poller needed?
 2. Does the core stay inside its memory target on the NAS at real event volume?
 3. Does TimesFM beat the seasonal baseline by enough to justify the GPU dependency?
+
+For the decision layer (section 6.5):
+
+4. What is a degree-hour outside the comfort band worth against a kilowatt-hour? The
+   pack can ship a default, but this is a household's call.
+5. Over what horizon is a remedy's benefit counted: until the anomaly would have
+   closed anyway, a day, or longer?
+6. Is one currency per site enough, or do comfort and money need to stay separate,
+   with the user shown the trade instead of a single score?
 
 ## 14. Prior work consulted
 
