@@ -46,7 +46,7 @@ allowed actions, which live in *domain packs*.
 | Language | Python, with a rewrite of hot paths later if performance requires. |
 | Time-series model | TimesFM, behind a forecaster interface. |
 | World model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). It predicts; it does not choose. |
-| Decision model | Explicit expected utility over declared values, not a learned policy (section 6.5). |
+| Decision model | Choosing against declared objectives (limits, service-level objectives and budgets, each in its own units), not a learned policy and not a single currency (section 6.5). |
 
 ## 3. Core concepts
 
@@ -383,58 +383,109 @@ it, ranks remedies by a fixed rule, and has no idea what a kilowatt-hour or a de
 of discomfort is worth. It cannot answer "test first, or just fix it?", because
 information and action are not on one scale.
 
-The decision layer closes that gap with explicit expected utility. It is proposed
-in three steps. The first two need no GPU and no new data.
+The decision layer closes that gap by stating what the site is trying to achieve as
+*objectives* and choosing against them. There is deliberately no single currency:
+comfort is not converted to money, and some things are not for sale at any price.
+It is proposed in three steps. The first two need no GPU and no new data.
 
-#### Step 1: a utility model per domain pack
+#### Step 1: objectives
 
-A pack declares what outcomes are worth, in one currency per site (money per hour is
-the natural choice, since energy already has a price).
+A site declares three kinds of objective. Packs ship defaults; the user sets the
+real ones. They borrow the working practice of service operations, which transfers
+directly to a house.
 
-| Term | Example (HVAC) | Example (network) |
-|---|---|---|
-| A unit of the effect | Energy at the tariff; a degree-hour outside the comfort band | An hour of an entity unavailable; an hour of degraded uplink |
-| Effort of a lever | A person's minute | A person's minute |
-| Risk of a lever | Chance and cost of a comfort complaint | Chance and cost of a brief outage |
+| Kind | What it says | Example (HVAC) | Example (network) |
+|---|---|---|---|
+| **Limit** | A signal must never cross a bound. Not traded against anything. | No room below 32 °F: below that the pipes freeze and money is beside the point. | The gateway is never left unreachable by a test. |
+| **Service-level objective** | A condition holds for at least a target share of a window. | The hall is between 68 and 72 °F for 95% of occupied hours each week. | Entities are available 99.5% of each 30 days. |
+| **Budget** | A quantity summed over a period stays under a cap. | Heating and cooling use at most 900 kWh a month. | At most four deliberate tests a week. |
 
-- Packs ship defaults; the user overrides them. A value that is unknown is left
-  unset, and anything depending on it is reported as not valued, never guessed.
-- An effect is only valued if the pack says how: a series maps to a utility term
-  through its unit or its entity kind. An effect with no mapping keeps today's
-  ranking.
-- Levers gain a numeric risk (a probability and a cost) beside the text shown to
-  people. Effort, now a 1 to 5 scale, gains a duration.
+- **Each objective keeps its own units and its own horizon.** The window of a
+  service-level objective and the period of a budget are the horizon over which an
+  action's effect on it is counted. Nothing else sets a horizon.
+- **A service-level objective implies an error budget**: the share of the window it
+  is allowed to miss. A 95% weekly comfort objective allows about eight hours out of
+  band. How fast that allowance is being used up, the *burn rate*, is what makes a
+  problem urgent or not.
+- **Objectives are built from signals**, the same ones hypotheses use (section 5.4), so anything Horae can measure can be given an objective, and "occupied
+  hours" is itself a signal that gates when a comfort objective applies.
+- **Occupancy is only as fine as the data.** It is resolved at the finest grain the
+  incoming data supports. Where Horae cannot tell which of several zones someone is
+  in, those zones are treated alike: all occupied or all not. A zone with no sensing
+  of its own takes the answer for the house. As sensing is added, zones separate
+  without any change to the objectives.
+- **An objective that is not declared is not assumed.** With no objectives, Horae
+  behaves as it does today.
+- Each objective has a live status: where it stands, how much allowance or budget is
+  left, and its burn rate.
 
-#### Step 2: expected utility for remedies and tests
+#### Step 2: choosing against objectives
 
-- **A remedy** is worth the probability that its hypothesis is a cause, times the
-  benefit of removing the effect over a stated horizon, minus effort and risk. The
-  probability is the posterior, scaled by the 50% causal allowance while the evidence
-  is only observational (section 6.3). The benefit comes from the effect size the
-  evidence already reports.
-- **A test** is worth its value of information in the same currency: the expected
-  utility of the best action after seeing the test's result, minus the expected
-  utility of the best action now, minus the test's own effort and risk. The
-  simulation that yields bits today yields this with one more step. Bits are still
-  reported, but no longer rank.
-- **Doing nothing** is always a candidate, worth zero. A recommendation is made only
-  if it beats that by a margin.
-- Each recommendation carries its breakdown: probability, benefit, effort, risk and
-  horizon. It also says whether the choice would flip if any one utility were halved
-  or doubled, so a ranking that hangs on a guessed number is visible as such.
+Objectives are ranked, not summed. The order is limits, then service-level
+objectives, then budgets.
 
-This answers "test first, or just fix it?" directly. A cheap, safe, reversible remedy
-for a likely cause beats testing it. An expensive or risky one is worth testing first.
+Service-level objectives are ranked most conservative first. Read concretely:
+
+1. By what a miss costs, as the pack classes the objective: protecting the property
+   and the people in it, then keeping things available, then comfort, then
+   efficiency.
+2. Within a class, the stricter target first.
+3. Then whichever has less of its error budget left.
+
+The user can set an explicit order, which replaces this. When candidates are still
+level after ranking, the cautious one wins: do nothing over act, and a reversible
+action over one that is not.
+
+- **What an anomaly is worth.** An anomaly matters to the extent that it threatens a
+  limit or burns an objective. One that touches no objective is reported as
+  information. This is the triage rule the design has lacked.
+- **What an action does** is predicted for every objective it touches, each over
+  that objective's own horizon: the change in the chance of breaching a limit, in
+  error budget burned, in budget spent. The result is a list of effects, shown as
+  such. It is never collapsed to a score.
+- **What is eligible.** A candidate is ruled out if it raises the chance of breaching
+  a limit, or would use up what remains of an error budget or a budget, unless it is
+  the way to protect a higher-ranked objective. Protecting a limit overrides every
+  budget: when a room is heading for freezing, the energy budget does not get a vote.
+- **What is chosen.** Among eligible candidates, including doing nothing: the one
+  that most helps the highest-ranked objective that is at risk. Ties are settled by
+  the next objective down. When nothing is at risk, the choice is whatever saves the
+  most budget, and after that whatever teaches the most.
+- **Tests spend error budget on purpose.** A test's cost is what it does to the
+  objectives it disturbs: holding a fan on spends energy budget, holding heat off
+  spends comfort allowance. A test is worth running when the action it would lead to
+  differs by its result, and the improvement expected from choosing better exceeds
+  what the test spends. Bits are still reported, but no longer rank.
+- **How much tests may spend.** The starting point is 10% of an objective's error
+  budget per window, and nothing in two cases: when the objective is burning faster
+  than its budget allows, and when less than half of the window's budget is left.
+  For a 95% weekly comfort objective that is about fifty minutes a week. The share is
+  set per objective and is expected to move: up where tests have been cheap and their
+  predictions accurate, down where they have not. Horae reports what each objective's
+  tests spent and what they settled, so the number can be revisited on evidence.
+- **Probability still applies.** A remedy's predicted effect is weighted by the
+  chance that its hypothesis is a cause, with the 50% allowance while the evidence is
+  only observational (section 6.3).
+- **Real trades go to the person.** When two candidates each help one objective at
+  the cost of another of the same rank, both are shown with their effects, and the
+  person chooses. Horae does not invent an exchange rate.
+
+This answers "test first, or just fix it?". A cheap, reversible remedy for a likely
+cause of a fast-burning objective is taken at once. A costly one, or one whose
+objective is in no hurry, is worth a test first.
 
 #### Step 3: planning over a world model
 
 For control (a setpoint schedule, say), the question is no longer which single action
 but which sequence. The planner searches candidate sequences, asks a world model what
-each would lead to, scores the predictions with the utility model, carries out the
-first step, and plans again as new data arrives.
+each would lead to, and carries out the first step of the best one, planning again as
+new data arrives. "Best" is the same ordering as step 2, which here reads as a
+constrained problem: use the least budget, subject to meeting the service-level
+objectives, subject to never crossing a limit.
 
 - The world model sits behind one interface: given recent state and a candidate
-  sequence of lever settings, return a distribution over the valued signals.
+  sequence of lever settings, return a distribution over the signals that objectives
+  are built from.
 - The first implementation is a small thermal model fitted per zone by regression. It
   is the baseline, as the seasonal forecaster is for TimesFM. JEPA is the experiment
   that must beat it to earn its place.
@@ -446,38 +497,42 @@ first step, and plans again as new data arrives.
 
 #### What is deliberately left out
 
-Learned decision models, meaning a policy trained to output actions directly
-(reinforcement learning, decision transformers), are not planned.
-
-- They need far more trial and error than one site can safely provide.
-- They cannot give a reason for a choice, which matters most exactly when Horae is
-  trusted to act without approval.
-- Expected utility over an explicit world model uses the data a site has, and every
-  choice can be traced to a probability, a prediction and a stated value.
-
-This is worth revisiting only if a site produces enough logged decisions and
-outcomes to evaluate a learned policy offline against the explicit one.
+- **A single currency.** Pricing comfort in money makes a freezing house look like a
+  large bill. Objectives stay in their own units, and limits are outside any trade.
+- **Learned decision models**, meaning a policy trained to output actions directly
+  (reinforcement learning, decision transformers). They need far more trial and error
+  than one site can safely provide, and they cannot give a reason for a choice, which
+  matters most exactly when Horae is trusted to act without approval. Choosing
+  against explicit objectives over an explicit world model uses the data a site has,
+  and every choice can be traced to a probability, a prediction and a stated
+  objective. This is worth revisiting only if a site produces enough logged decisions
+  and outcomes to evaluate a learned policy offline against the explicit one.
 
 #### Rules
 
-- Utility ranks; it never permits. Levers, approval, rollback, limits and halt apply
-  whatever the expected utility says.
-- Utilities are data in a pack, shown with every recommendation. Nothing is valued
-  by a number the user cannot see and change.
-- The LLM may explain a recommendation's breakdown. It does not set utilities or
+- Objectives rank; they never permit. Levers, approval, rollback, caps and halt apply
+  whatever the objectives say.
+- A limit cannot be outranked, switched off by a budget, or spent by a test.
+- Objectives are data the user can see and change, and every recommendation names the
+  objectives it serves and the ones it costs.
+- The LLM may explain a recommendation's effects. It does not set objectives or
   choose actions.
+- Later autonomy is tied to objectives: acting without approval is only considered
+  for an action type while the objectives it touches are healthy, and stops when one
+  is at risk.
 
 #### Checking it
 
 - **Known answers.** Synthetic scenarios where the best action is known by
-  construction, including ones where testing first is right and ones where it is
-  wasteful.
-- **Predicted against realized benefit.** After a remedy is carried out, the change
-  actually seen is compared with the benefit that was predicted. This is the track
-  record that stage 3 envelopes are to be set from, and it is logged from the first
-  remedy onward.
-- **Sensitivity.** How often rankings flip under halved or doubled utilities, per
-  pack. A pack whose rankings flip often has utilities too uncertain to act on.
+  construction: one where a limit must override a budget, one where testing first is
+  right, one where it is wasteful, and one that is a real trade and must be handed to
+  the person.
+- **Predicted against realized.** After a remedy is carried out, the change actually
+  seen in each objective is compared with what was predicted. This is the track
+  record that stage 3 is to be set from, and it is logged from the first remedy on.
+- **Status is right.** Compliance, remaining allowance and burn rate are checked
+  against hand-computed values, including across a window boundary and through gaps
+  in data. A gap counts as unknown, never as compliant.
 
 ## 7. Autonomy stages
 
@@ -681,8 +736,9 @@ Authentication is a bearer token per client.
 5. **Decide** (done): value-of-information planner, recommendations with reasons. Stage 1
    complete in both domains.
 6. **Act** (done for switchable devices): action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
-7. **Value**: utility models in the packs; expected-utility ranking of remedies and
-   tests on one scale; predicted-against-realized benefit logged for every remedy
+7. **Objectives**: limits, service-level objectives and budgets declared per site;
+   their live status and burn rate; anomalies triaged and remedies and tests chosen
+   against them; predicted-against-realized effect logged for every remedy
    (section 6.5, steps 1 and 2). No GPU or new data needed.
 8. **Plan**: the world-model interface with a fitted thermal baseline, planning over
    it, and the JEPA experiment against that baseline (section 6.5, step 3).
@@ -696,9 +752,10 @@ Authentication is a bearer token per client.
 | Two domains slow the first version | Share the core, keep each pack thin, and cut SRE actions from early stages. |
 | Causal discovery does not scale | Restrict to topology neighbourhoods and pre-anomaly windows. |
 | Topology is missing or wrong | Treat edges as beliefs with their own confidence; learn them from confirmed hypotheses. |
-| JEPA yields nothing useful | Expected utility over a fitted thermal baseline is the product path; JEPA must beat it to be used. |
-| Utilities are guesses | They are visible and editable, unknown ones are left unset, and every recommendation says whether it would flip if one were halved or doubled. |
-| Optimizing a stated value harms an unstated one | Utility ranks but never permits: levers, limits, approval and rollback apply regardless. |
+| JEPA yields nothing useful | Planning against objectives over a fitted thermal baseline is the product path; JEPA must beat it to be used. |
+| Objectives are set badly | They are visible and editable, none is assumed, and each shows its live status, so a target that is never met or never threatened is obvious. |
+| Serving a stated objective harms an unstated one | Objectives rank but never permit: levers, caps, approval and rollback apply regardless. |
+| A budget is protected at the cost of something that matters more | Objectives are ranked, limits first, and a limit overrides every budget. |
 | An action causes harm | Declared actions only, rollback required, per-action autonomy, kill switch. |
 
 ## 13. Open questions
@@ -709,14 +766,15 @@ None outstanding for milestone 1. To revisit once there is real data:
 2. Does the core stay inside its memory target on the NAS at real event volume?
 3. Does TimesFM beat the seasonal baseline by enough to justify the GPU dependency?
 
-For the decision layer (section 6.5):
+For the decision layer (section 6.5), to revisit once objectives have run on real
+data:
 
-4. What is a degree-hour outside the comfort band worth against a kilowatt-hour? The
-   pack can ship a default, but this is a household's call.
-5. Over what horizon is a remedy's benefit counted: until the anomaly would have
-   closed anyway, a day, or longer?
-6. Is one currency per site enough, or do comfort and money need to stay separate,
-   with the user shown the trade instead of a single score?
+4. Is 10% of an error budget the right share for tests to spend, objective by
+   objective?
+5. Does ranking by class, then strictness, then remaining budget give the order a
+   person would choose, or do sites end up setting an explicit order anyway?
+6. Should the order be allowed to change with circumstances, such as nobody being
+   home?
 
 ## 14. Prior work consulted
 
