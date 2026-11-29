@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS recommendations (
     expected_information_bits REAL,
     chance_decisive REAL,
     score REAL NOT NULL,
+    effects TEXT,
     executable INTEGER NOT NULL DEFAULT 0,
     posterior_at REAL,
     status TEXT NOT NULL DEFAULT 'open',
@@ -162,6 +163,27 @@ CREATE TABLE IF NOT EXISTS audit (
     action_id INTEGER,
     detail TEXT
 );
+CREATE TABLE IF NOT EXISTS objectives (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    spec TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS outcomes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recommendation_id INTEGER NOT NULL,
+    rival_set_id INTEGER NOT NULL,
+    series TEXT NOT NULL,
+    predicted_change REAL,
+    baseline REAL,
+    realized_change REAL,
+    window_seconds INTEGER NOT NULL,
+    done_at TEXT NOT NULL,
+    due_at TEXT NOT NULL,
+    measured_at TEXT
+);
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -191,6 +213,7 @@ class MetaStore:
             for table, column, definition in (
                 ("rival_sets", "notes", "TEXT NOT NULL DEFAULT '[]'"),
                 ("recommendations", "executable", "INTEGER NOT NULL DEFAULT 0"),
+                ("recommendations", "effects", "TEXT"),
             ):
                 present = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
                 if column not in present:
@@ -489,7 +512,17 @@ class MetaStore:
 
     # Rival sets, hypotheses and evidence. Structured fields are stored as JSON.
 
-    _JSON = {"effect", "exclude", "notes", "condition", "discovered_from", "plan", "operation", "detail"}
+    _JSON = {
+        "effect",
+        "exclude",
+        "notes",
+        "condition",
+        "discovered_from",
+        "plan",
+        "operation",
+        "detail",
+        "effects",
+    }
 
     def _insert(self, table: str, row: dict[str, Any]) -> int:
         row = {k: json.dumps(v) if k in self._JSON and v is not None else v for k, v in row.items()}
@@ -619,9 +652,11 @@ class MetaStore:
             row["held"] = int(row["held"])
         new_id = self._insert("actions", row)
         self.emit(
-            "action.approved", action_id=new_id, recommendation_id=row.get("recommendation_id"),
+            "action.approved",
+            action_id=new_id,
+            recommendation_id=row.get("recommendation_id"),
             not_before=row.get("not_before"),
-        )  # fmt: skip
+        )
         return new_id
 
     def update_action(self, action_id: int, changes: dict[str, Any]) -> None:
@@ -677,6 +712,66 @@ class MetaStore:
     def list_audit(self, recommendation_id: int | None = None, limit: int = 200) -> list[dict[str, Any]]:
         """Newest first."""
         return self._select("audit", {"recommendation_id": recommendation_id}, "id DESC", limit)
+
+    # Objectives. The declaration is stored whole; name, kind and enabled are
+    # also columns so they can be listed without unpacking it.
+
+    def insert_objective(self, spec: dict[str, Any]) -> int:
+        return self._insert(
+            "objectives",
+            {
+                "name": spec["name"],
+                "kind": spec["kind"],
+                "spec": json.dumps(spec, default=str),
+                "enabled": int(spec.get("enabled", True)),
+                "created": _now(),
+            },
+        )
+
+    @staticmethod
+    def _objective(row: dict[str, Any]) -> dict[str, Any]:
+        return {
+            **json.loads(row["spec"]),
+            "id": row["id"],
+            "created": row["created"],
+            "enabled": bool(row["enabled"]),
+        }
+
+    def get_objective(self, objective_id: int) -> dict[str, Any] | None:
+        rows = self._select("objectives", {"id": objective_id}, "id")
+        return self._objective(rows[0]) if rows else None
+
+    def update_objective(self, objective_id: int, spec: dict[str, Any]) -> None:
+        self._update(
+            "objectives",
+            objective_id,
+            {
+                "name": spec["name"],
+                "kind": spec["kind"],
+                "spec": json.dumps(spec, default=str),
+                "enabled": int(spec.get("enabled", True)),
+            },
+        )
+
+    def list_objectives(self) -> list[dict[str, Any]]:
+        return [self._objective(r) for r in self._select("objectives", {}, "id")]
+
+    def delete_objective(self, objective_id: int) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM objectives WHERE id = ?", [objective_id])
+        return cur.rowcount > 0
+
+    # Outcomes: what a remedy was predicted to do, and what was then seen.
+
+    def insert_outcome(self, row: dict[str, Any]) -> int:
+        return self._insert("outcomes", row)
+
+    def update_outcome(self, outcome_id: int, changes: dict[str, Any]) -> None:
+        self._update("outcomes", outcome_id, changes)
+
+    def list_outcomes(self, pending: bool = False, limit: int = 1000) -> list[dict[str, Any]]:
+        rows = self._select("outcomes", {}, "id DESC", limit)
+        return [r for r in rows if r["measured_at"] is None] if pending else rows
 
     # Small named values, such as how far detection has run.
 

@@ -164,6 +164,10 @@ class Recommendation(BaseModel):
         default=None, description="Chance the test settles whether the condition is a cause."
     )
     score: float
+    effects: list[dict[str, Any]] | None = Field(
+        default=None,
+        description="What it would do to each objective it touches, in that objective's own units.",
+    )
     executable: bool = Field(
         default=False, description="A client can carry this out if a person approves it."
     )

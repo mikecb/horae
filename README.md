@@ -11,9 +11,9 @@ brief the Home Assistant integration is built from.
 
 ## Status
 
-Milestones 1 to 6 of the design are built: Horae takes events in, stores them, flags
+Milestones 1 to 7 of the design are built: Horae takes events in, stores them, flags
 anomalies, proposes hypotheses, tests them against history, and recommends what to
-test or do next. With actions switched on, it can also ask a client to carry out a
+test or do next, weighed against the objectives you declare. With actions switched on, it can also ask a client to carry out a
 plan that a person has approved. It never touches the watched system itself and
 holds no credentials for it.
 
@@ -233,6 +233,93 @@ doors, windows, switches, fans, lights and thermostats (`hvac`) and undoing a ch
 shaped like those in `src/horae/packs/` in a directory and set `HORAE_PACKS_DIR`.
 A hypothesis about something no lever can set, such as a log line, gets no test.
 
+## Objectives
+
+An objective says what the site is trying to achieve. There are three kinds, each in
+its own units. They are never converted into one another or added up.
+
+| Kind | What it says | Example |
+|---|---|---|
+| `limit` | A series must never cross a bound. | No room below 32 °F. |
+| `slo` | A condition holds for a target share of a rolling window. | The hall is between 68 and 72 °F for 95% of each week. |
+| `budget` | A quantity summed over a day, week or month stays under a cap. | At most 900 kWh a month. |
+
+```sh
+curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json' -d '{
+  "name": "No freezing", "kind": "limit", "importance": "protect",
+  "series": "reading:sensor.*_temperature", "min": 32
+}' http://localhost:8750/v1/objectives
+
+curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json' -d '{
+  "name": "Hall comfort", "kind": "slo", "series": "reading:sensor.hall_temperature",
+  "min": 68, "max": 72, "target": 0.95, "window_seconds": 604800,
+  "when": [{"kind": "state", "entity": "person.anyone", "state": "home"}]
+}' http://localhost:8750/v1/objectives
+
+curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json' -d '{
+  "name": "Heating energy", "kind": "budget", "series": "reading:sensor.hvac_power",
+  "cap": 900, "period": "month", "rate": true, "scale": 0.001, "unit": "kWh"
+}' http://localhost:8750/v1/objectives
+```
+
+`GET /v1/objectives` lists them highest-ranked first, each with its standing: `ok`,
+`at_risk`, `breached` or `unknown`.
+
+- **A limit** is at risk when its recent trend would reach the bound within six hours.
+  A pattern in `series` covers many sensors and reports the worst.
+- **A service-level objective** has an error budget: the share of the window it may
+  miss. It is at risk when it is burning that budget faster than allowed over both
+  the last hour and the last six, and breached when the budget is gone. `when` counts
+  only times when one of the given conditions holds, such as someone being home.
+  It can also be declared on a `signal`, for example an entity not being unavailable.
+- **A budget** is at risk when spending at the current pace would pass the cap by the
+  end of the period. Set `rate` for a series that is a rate, such as watts.
+
+A gap in the data is unknown. It counts neither for nor against an objective.
+
+### What objectives change
+
+- **Anomalies are triaged.** Each anomaly reports the objectives on its series and an
+  `importance`: `urgent` if one of them is at risk or breached, `relevant` if they are
+  fine, `informational` if it touches none.
+- **Recommendations are weighed against them.** Each recommendation lists its
+  `effects`: what it is expected to do to every objective on the same series, in
+  that objective's units.
+- **Rank decides, not a sum.** Limits come first, then service-level objectives, then
+  budgets. Service-level objectives are ordered most conservative first: by
+  `importance` (`protect`, `available`, `comfort`, `efficiency`), then the stricter
+  target, then whichever has less error budget left. `priority` overrides this.
+- **A remedy that harms a higher-ranked objective is not offered.** Turning a heater
+  off to help comfort is withheld if it would take the room below its limit.
+- **Act now, or test first.** A cheap remedy for something in trouble is ranked
+  first. If the objective is in no hurry, or the remedy takes effort, the test is
+  ranked above it.
+- **Tests spend error budget on purpose, within an allowance.** A test may use up to
+  `test_share` of an objective's error budget (10% by default). No test is offered
+  if it would put a limit at risk, if the objective is already at risk or has less
+  than half its budget left, or if it would use more than is left of a budget.
+- **A trade between equals is yours.** When a remedy helps one objective at the cost
+  of another of the same rank, it says so and leaves the choice to you.
+
+With no objectives declared, none of this applies and Horae behaves as before.
+
+### Predicted against realized
+
+Each remedy marked done is held to its prediction. `GET /v1/outcomes` lists what it
+was expected to change and what was then seen: the average level of the effect in
+the six windows after, against the six before. This is a before-and-after
+comparison, not a controlled one, so read a single outcome with care. Its purpose is
+the track record across many.
+
+### Limits of this version
+
+- Effects are only worked out for objectives on the same series as the effect being
+  explained. What turning a fan off does to the energy budget is predicted only when
+  the question was about energy.
+- Effects on limits and bands are judged on hourly averages, so a brief excursion
+  inside an hour is missed.
+- Objectives rank recommendations within a question. They do not yet plan a schedule.
+
 ## Actions
 
 Actions are off by default. With `HORAE_ACTIONS=approve`, a recommendation marked
@@ -309,6 +396,7 @@ client fetches the record from its own endpoint.
 | `recommendation.opened`, `recommendation.<status>` | A recommendation is made, or its status changes. |
 | `action.approved`, `action.due`, `action.<status>` | An action is created, falls due, or changes status. |
 | `actions.halted`, `actions.resumed` | Everything is stopped, or allowed again. |
+| `objective.<status>` | An objective's standing changes, for example to `at_risk`. |
 | `resync` | The client fell behind and events were dropped. Refetch everything. |
 
 Things to know:

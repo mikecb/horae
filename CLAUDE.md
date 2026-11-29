@@ -25,6 +25,8 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `src/horae/signals.py`, `belief/` – hypotheses and their Bayesian comparison.
 - `src/horae/propose.py`, `llm.py` – candidate causes, statistical and from an LLM.
 - `src/horae/decide.py`, `packs/` – recommendations, and what may be recommended.
+- `src/horae/objectives.py` – limits, service-level objectives and budgets, their
+  standing, and how recommendations are weighed against them.
 - `src/horae/act.py` – approved plans, the actions a client carries out, and the audit log.
 - `src/horae/worker/` – the forecast server for the GPU machine.
 
@@ -37,6 +39,9 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
   carry out a plan that a person has approved, on a lever marked actuated.
 - Every action must be undoable: record the state before, and put it back on any
   failure, cancellation or halt. Every decision and action goes in the audit log.
+- Objectives are ranked, never summed or converted into one another. A limit is not
+  traded against anything. Objectives rank what may be recommended; they never
+  permit an action that levers, approval and limits would not.
 - The LLM proposes and explains. It never computes a probability or decides that a
   hypothesis is true, and it is given no tools.
 - Evidence from watching is labelled observational. Only a deliberate test makes a

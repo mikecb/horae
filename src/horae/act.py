@@ -239,6 +239,7 @@ class Actions:
             rec = self.meta.get_recommendation(rec_id)
             if rec["status"] == "approved":
                 self.meta.update_recommendation(rec_id, {"status": "done", "outcome": "carried out"})
+                self.planner.remedy_done(rec, now)
                 self.meta.audit("horae", "plan.done", recommendation_id=rec_id)
             self._retest(a["rival_set_id"], now)
         return self._get(action_id)

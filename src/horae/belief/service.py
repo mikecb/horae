@@ -271,6 +271,7 @@ class Beliefs:
                     "conditions": {r.id: r.condition[valid] for r in rivals if r.condition is not None},
                     "discount": facts["discount"],
                     "window_seconds": rs["window_seconds"],
+                    "now": now,
                 },
             )
         return body
