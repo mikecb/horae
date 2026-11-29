@@ -1,0 +1,186 @@
+"""Columnar store for events, on DuckDB."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import duckdb
+
+# Column name -> DuckDB type, in table order.
+COLUMNS: dict[str, str] = {
+    "time": "TIMESTAMP",  # UTC
+    "received": "TIMESTAMP",  # UTC
+    "source": "VARCHAR",
+    "entity": "VARCHAR",
+    "kind": "VARCHAR",
+    "value": "DOUBLE",
+    "state": "VARCHAR",
+    "unit": "VARCHAR",
+    "message": "VARCHAR",
+    "severity": "VARCHAR",
+    "template_id": "INTEGER",
+    "attributes": "VARCHAR",  # JSON text
+    "backfill": "BOOLEAN",
+    "resolution": "VARCHAR",
+}
+
+# Two events that agree on all of these are the same event.
+DEDUPE_KEY = ("time", "source", "entity", "kind", "value", "state", "message")
+
+
+def _naive(t: datetime) -> datetime:
+    return t.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _aware(t: datetime | None) -> datetime | None:
+    return None if t is None else t.replace(tzinfo=timezone.utc)
+
+
+@dataclass
+class EventRow:
+    time: datetime
+    received: datetime
+    source: str
+    entity: str | None
+    kind: str
+    value: float | None
+    state: str | None
+    unit: str | None
+    message: str | None
+    severity: str | None
+    template_id: int | None
+    attributes: dict[str, Any]
+    backfill: bool
+    resolution: str | None
+
+
+class EventStore:
+    """Events live in one DuckDB table.
+
+    A connection is not safe to share between threads, so every call takes
+    its own cursor. Writes are expected to come from a single thread.
+    """
+
+    def __init__(self, path: Path | str, memory_limit: str = "512MB", threads: int = 2):
+        self._conn = duckdb.connect(str(path))
+        self._conn.execute(f"SET memory_limit = '{memory_limit}'")
+        self._conn.execute(f"SET threads = {int(threads)}")
+        cols = ", ".join(f"{name} {type_}" for name, type_ in COLUMNS.items())
+        self._conn.execute(f"CREATE TABLE IF NOT EXISTS events ({cols})")
+
+    def close(self) -> None:
+        self._conn.close()
+
+    def insert(self, rows: list[EventRow], *, dedupe: bool) -> int:
+        """Write rows and return how many were stored.
+
+        With ``dedupe``, rows that repeat one another or an event already
+        stored are skipped, which makes retried and resumed uploads safe.
+        """
+        if not rows:
+            return 0
+        columns: dict[str, list[Any]] = {name: [] for name in COLUMNS}
+        for r in rows:
+            columns["time"].append(_naive(r.time))
+            columns["received"].append(_naive(r.received))
+            columns["source"].append(r.source)
+            columns["entity"].append(r.entity)
+            columns["kind"].append(r.kind)
+            columns["value"].append(r.value)
+            columns["state"].append(r.state)
+            columns["unit"].append(r.unit)
+            columns["message"].append(r.message)
+            columns["severity"].append(r.severity)
+            columns["template_id"].append(r.template_id)
+            columns["attributes"].append(json.dumps(r.attributes) if r.attributes else None)
+            columns["backfill"].append(r.backfill)
+            columns["resolution"].append(r.resolution)
+
+        # One list parameter per column is far faster than a row at a time.
+        select = ", ".join(f"unnest(?::{type_}[]) AS {name}" for name, type_ in COLUMNS.items())
+        params: list[Any] = list(columns.values())
+        cur = self._conn.cursor()
+        if not dedupe:
+            return cur.execute(f"INSERT INTO events SELECT {select}", params).fetchone()[0]
+
+        key = ", ".join(DEDUPE_KEY)
+        same = " AND ".join(f"e.{c} IS NOT DISTINCT FROM s.{c}" for c in DEDUPE_KEY)
+        sql = f"""
+            INSERT INTO events
+            SELECT s.* FROM (SELECT DISTINCT ON ({key}) * FROM (SELECT {select})) s
+            WHERE NOT EXISTS (
+                SELECT 1 FROM events e
+                WHERE e.time BETWEEN ? AND ? AND {same}
+            )
+        """
+        params += [min(columns["time"]), max(columns["time"])]
+        return cur.execute(sql, params).fetchone()[0]
+
+    def query(
+        self,
+        *,
+        source: str | None = None,
+        entity: str | None = None,
+        kind: str | None = None,
+        template_id: int | None = None,
+        since: datetime | None = None,
+        until: datetime | None = None,
+        backfill: bool | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Return matching events, newest first."""
+        where: list[str] = []
+        params: list[Any] = []
+        for column, value in (
+            ("source", source),
+            ("entity", entity),
+            ("kind", kind),
+            ("template_id", template_id),
+            ("backfill", backfill),
+        ):
+            if value is not None:
+                where.append(f"{column} = ?")
+                params.append(value)
+        if since is not None:
+            where.append("time >= ?")
+            params.append(_naive(since))
+        if until is not None:
+            where.append("time < ?")
+            params.append(_naive(until))
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        names = list(COLUMNS)
+        cur = self._conn.cursor()
+        cur.execute(
+            f"SELECT {', '.join(names)} FROM events {clause} ORDER BY time DESC LIMIT ?",
+            params + [limit],
+        )
+        out = []
+        for row in cur.fetchall():
+            d = dict(zip(names, row))
+            d["time"] = _aware(d["time"])
+            d["received"] = _aware(d["received"])
+            d["attributes"] = json.loads(d["attributes"]) if d["attributes"] else {}
+            out.append(d)
+        return out
+
+    def template_counts(self) -> dict[int, int]:
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT template_id, count(*) FROM events WHERE template_id IS NOT NULL GROUP BY 1"
+        )
+        return dict(cur.fetchall())
+
+    def stats(self) -> dict[str, Any]:
+        cur = self._conn.cursor()
+        count, last = cur.execute(
+            "SELECT count(*), max(received) FILTER (WHERE NOT backfill) FROM events"
+        ).fetchone()
+        return {"count": count, "last_received": _aware(last)}
+
+    def purge_before(self, cutoff: datetime) -> int:
+        cur = self._conn.cursor()
+        return cur.execute("DELETE FROM events WHERE time < ?", [_naive(cutoff)]).fetchone()[0]

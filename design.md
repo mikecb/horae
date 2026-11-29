@@ -1,6 +1,7 @@
 # Horae: design
 
-Status: initial draft, 2026-11-29. Nothing is built yet; everything here is a proposal.
+Status: milestone 1 (the skeleton) is built; see the README. Everything from
+milestone 2 on is a proposal.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -114,7 +115,8 @@ and the result updates their posteriors.
 
 Embedded and single-node:
 
-- **Columnar store** (DuckDB over Parquet) for events and series.
+- **Columnar store** (DuckDB) for events and series. It is a single database file
+  for now; moving old data to Parquet is deferred until size calls for it.
 - **Relational store** (SQLite) for entities, topology, hypotheses, evidence and the
   audit log.
 - Raw events age out on a retention policy. Hypotheses and their evidence are kept.
@@ -383,13 +385,15 @@ source, and sources can be weighted for trust.
 The HTTP API is the only way in or out, and is versioned from the start because an
 external integration depends on it.
 
-Paths are provisional until the API is implemented. After that, the OpenAPI document
-Horae serves at `/v1/openapi.json` is authoritative.
+The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
+back-fill, events, templates, entities, relations and health exist today. The other
+rows are provisional until their milestone.
 
 | Area | Provisional path | Purpose |
 |---|---|---|
 | Ingest | `POST /v1/events` | Push events and readings, singly or in batches. |
 | Back-fill | `POST /v1/backfill` | Load history in bulk without raising live alerts. |
+| Events | `GET /v1/events`, `GET /v1/templates` | Read stored events and the log templates mined from them. |
 | Entities and topology | `/v1/entities`, `/v1/relations` | Declare and read entities and their relations. |
 | Anomalies | `GET /v1/anomalies` | List and read detected anomalies. |
 | Hypotheses | `GET /v1/hypotheses` | List and read hypotheses with their posterior, rivals and evidence. |
@@ -406,7 +410,7 @@ Authentication is a bearer token per client.
 
 ## 11. Milestones
 
-1. **Skeleton**: event model, stores, HTTP and syslog ingest, back-fill, read API,
+1. **Skeleton** (done): event model, stores, HTTP and syslog ingest, back-fill, read API,
    template mining. OTLP ingest follows when a source needs it.
 2. **Detect**: baseline and TimesFM forecasters, anomaly records, replay harness.
 3. **Believe**: hypothesis records, likelihood library, rival sets, posterior updates

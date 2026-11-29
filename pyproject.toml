@@ -1,0 +1,28 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "horae"
+version = "0.1.0"
+description = "An eventing engine that turns event streams into tested beliefs about a system."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "duckdb>=1.1",
+    "drain3>=0.9.11",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+horae = "horae.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/horae"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

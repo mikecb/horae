@@ -7,9 +7,10 @@ and the integration has no Horae code: the two meet only at Horae's HTTP API.
 If you are an agent asked to build the integration, read this file and `design.md`
 (sections 4.1, 7, 8 and 10.1) first.
 
-Status: stub. Horae's API is not implemented yet. Paths and payloads below are
-provisional; once Horae is running, the OpenAPI document at `/v1/openapi.json` is
-authoritative and this file should be corrected to match it.
+Status: stub. Horae's ingest, back-fill, entity, relation and health endpoints exist
+and the payloads below match them. The stream, recommendation and action endpoints
+do not exist yet and are provisional. The OpenAPI document Horae serves at
+`/v1/openapi.json` is authoritative; where this file disagrees, correct this file.
 
 ## What the integration is for
 
@@ -49,14 +50,15 @@ Listen for state changes on the selected entities and forward them to
 - Batch: flush every few seconds or when the batch is full.
 - Buffer on failure and retry with backoff. Bound the buffer and drop oldest first;
   report drops as a diagnostic sensor.
-- Send numeric states as readings and everything else as events.
+- Send numeric states with `value` and everything else with `state`. Horae infers
+  the kind (`reading` or `state`) from which is present.
 - Include the attributes that carry meaning for the entity type. For `climate`
   entities this means current temperature, target temperature (and high/low targets),
   HVAC mode, HVAC action, fan mode and humidity.
 - Treat `unavailable` and `unknown` as events in their own right. Horae uses gaps as
   evidence.
 
-Provisional event payload:
+Event payload, at most 10,000 events per request:
 
 ```json
 {
@@ -65,21 +67,44 @@ Provisional event payload:
       "time": "2026-11-29T14:03:11.482Z",
       "source": "home_assistant",
       "entity": "sensor.living_room_temperature",
-      "kind": "reading",
       "value": 21.4,
       "unit": "°C",
       "attributes": {"device_class": "temperature"}
+    },
+    {
+      "time": "2026-11-29T14:03:12.105Z",
+      "source": "home_assistant",
+      "entity": "climate.main",
+      "state": "heat",
+      "attributes": {"hvac_action": "heating", "temperature": 21.0, "current_temperature": 20.4}
     }
   ]
 }
 ```
 
+The response reports `accepted`, `stored` and `duplicates`. An event identical to one
+already stored is skipped, so resending a batch after a failure is safe.
+
 ### Entities and topology
 
 On setup and whenever the registries change, send the selected entities with their
 device, area, integration and, where known, network identifiers (MAC and IP address)
-to `/v1/entities` and `/v1/relations`. The network identifiers let Horae join a Home
-Assistant device to a UniFi client.
+to `POST /v1/entities` and `POST /v1/relations`. The network identifiers let Horae
+join a Home Assistant device to a UniFi client.
+
+```json
+{"entities": [{"id": "climate.main", "kind": "Thermostat", "name": "Main thermostat",
+               "source": "home_assistant",
+               "attributes": {"area": "Hallway", "integration": "ecobee",
+                              "mac": "aa:bb:cc:dd:ee:ff", "ip": "192.168.1.40"}}]}
+```
+
+```json
+{"relations": [{"subject": "climate.main", "predicate": "located_in",
+                "object": "area.hallway", "source": "home_assistant"}]}
+```
+
+Posting an entity or relation again replaces it.
 
 Home Assistant does not know which HVAC unit serves which room. That mapping is
 declared in Horae's HVAC domain pack, not here.
@@ -93,14 +118,18 @@ Forward, when enabled:
 - Config entry state changes: setup failures, retries, reloads.
 - Error and warning entries from the system log.
 
+Send log entries with `message` and `severity` (kind `log`), and updates, restarts
+and reloads with `"kind": "change"` and a `message`.
+
 These are the change events and failure signals for Horae's SRE domain.
 
 ### Back-fill
 
 A service, `horae.backfill`, reads history from the recorder and sends it to
-`POST /v1/backfill` in time-ordered chunks. Use full-resolution states where the
-recorder still has them and long-term statistics for older periods, and label each
-chunk with which it is. It must be resumable and must not block the event loop.
+`POST /v1/backfill` in time-ordered chunks. The body is the event payload plus a
+`resolution` field. Use full-resolution states where the recorder still has them
+(`"resolution": "state"`) and long-term statistics for older periods
+(`"resolution": "statistics"`). Repeats are skipped, so resuming may overlap. It must be resumable and must not block the event loop.
 
 ## 2. Showing Horae's conclusions
 

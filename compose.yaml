@@ -1,0 +1,15 @@
+services:
+  horae:
+    build: .
+    restart: unless-stopped
+    environment:
+      HORAE_TOKENS: ${HORAE_TOKENS:?set HORAE_TOKENS in .env}
+      TZ: ${TZ:-UTC}
+    ports:
+      - "8750:8750"
+      # Devices send syslog to the standard port; Horae listens unprivileged.
+      - "514:5514/udp"
+      - "514:5514/tcp"
+    volumes:
+      - ./data:/data
+    mem_limit: 2g
