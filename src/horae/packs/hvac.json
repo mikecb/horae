@@ -4,23 +4,56 @@
   "levers": [
     {
       "id": "opening",
-      "match": {"kind": "state", "entity": ["binary_sensor.*door*", "binary_sensor.*window*", "cover.*"]},
+      "match": {
+        "kind": "state",
+        "entity": [
+          "binary_sensor.*door*",
+          "binary_sensor.*window*",
+          "cover.*"
+        ]
+      },
       "how": "Open or close it by hand.",
       "effort": 1,
       "risk": "low",
-      "remedy": {"on": "Close {name}.", "open": "Close {name}."}
+      "remedy": {
+        "on": "Close {name}.",
+        "open": "Close {name}."
+      }
     },
     {
       "id": "switchable",
-      "match": {"kind": "state", "entity": ["switch.*", "fan.*", "light.*", "input_boolean.*"]},
+      "match": {
+        "kind": "state",
+        "entity": [
+          "switch.*",
+          "fan.*",
+          "light.*",
+          "input_boolean.*"
+        ]
+      },
       "how": "Switch it on or off.",
       "effort": 1,
       "risk": "low",
-      "remedy": {"on": "Turn {name} off.", "off": "Turn {name} on."}
+      "remedy": {
+        "on": "Turn {name} off.",
+        "off": "Turn {name} on."
+      },
+      "actuated": true,
+      "states": [
+        "on",
+        "off"
+      ],
+      "blast_radius": "One device, for the length of the test.",
+      "max_per_day": 2
     },
     {
       "id": "thermostat",
-      "match": {"kind": "state", "entity": ["climate.*"]},
+      "match": {
+        "kind": "state",
+        "entity": [
+          "climate.*"
+        ]
+      },
       "how": "Set the thermostat mode by hand.",
       "effort": 2,
       "risk": "medium: affects comfort while the test runs"

@@ -8,6 +8,8 @@ services:
       # Forecast server on the GPU machine. Leave unset to use the baseline only.
       HORAE_FORECAST_URL: ${HORAE_FORECAST_URL:-}
       HORAE_FORECAST_TOKEN: ${HORAE_FORECAST_TOKEN:-}
+      # Set to "approve" to let a client carry out plans a person has approved.
+      HORAE_ACTIONS: ${HORAE_ACTIONS:-off}
       # LLM that proposes hypotheses: claude-code, anthropic or ollama. Unset for none.
       HORAE_LLM_BACKEND: ${HORAE_LLM_BACKEND:-}
       HORAE_LLM_MODEL: ${HORAE_LLM_MODEL:-}

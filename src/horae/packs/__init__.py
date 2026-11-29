@@ -23,6 +23,21 @@ class Lever:
     risk: str
     one_sided: bool = False  # the condition can be undone but not re-applied
     remedy: dict[str, str] = field(default_factory=dict)  # by condition state, or "*"
+    # Whether a client may be asked to set it, and if so the two states it
+    # moves between. Anything not actuated can only be done by hand.
+    actuated: bool = False
+    states: list[str] = field(default_factory=list)
+    blast_radius: str = ""  # what an action on this lever can affect
+    max_per_day: int = 2  # approved plans per entity in any 24 hours
+    # Conditions that must hold before acting. Each is a signal (with {entity}
+    # standing for the lever's entity), the value it must have, and why.
+    preconditions: list[dict[str, Any]] = field(default_factory=list)
+
+    def other_state(self, state: Any) -> str | None:
+        """The state this lever moves to from ``state``, if it has exactly two."""
+        if len(self.states) != 2 or state not in self.states:
+            return None
+        return self.states[1 - self.states.index(state)]
 
     def fits(self, condition: dict[str, Any]) -> bool:
         if condition.get("kind") != self.match.get("kind"):
@@ -63,6 +78,11 @@ def load(extra_dir: Path | None = None) -> list[Lever]:
                     risk=raw["risk"],
                     one_sided=bool(raw.get("one_sided", False)),
                     remedy=raw.get("remedy", {}),
+                    actuated=bool(raw.get("actuated", False)),
+                    states=list(raw.get("states", [])),
+                    blast_radius=raw.get("blast_radius", ""),
+                    max_per_day=int(raw.get("max_per_day", 2)),
+                    preconditions=list(raw.get("preconditions", [])),
                 )
             )
     return levers

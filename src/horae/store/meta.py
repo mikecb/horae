@@ -120,6 +120,7 @@ CREATE TABLE IF NOT EXISTS recommendations (
     expected_information_bits REAL,
     chance_decisive REAL,
     score REAL NOT NULL,
+    executable INTEGER NOT NULL DEFAULT 0,
     posterior_at REAL,
     status TEXT NOT NULL DEFAULT 'open',
     outcome TEXT,
@@ -128,6 +129,39 @@ CREATE TABLE IF NOT EXISTS recommendations (
     decided_at TEXT
 );
 CREATE INDEX IF NOT EXISTS recommendations_set ON recommendations (rival_set_id);
+CREATE TABLE IF NOT EXISTS actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recommendation_id INTEGER NOT NULL,
+    rival_set_id INTEGER NOT NULL,
+    hypothesis_id INTEGER,
+    lever TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    entity TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    held INTEGER,
+    undo_state TEXT,
+    not_before TEXT NOT NULL,
+    hold_until TEXT,
+    status TEXT NOT NULL DEFAULT 'approved',
+    approved_by TEXT,
+    claimed_by TEXT,
+    claimed_at TEXT,
+    completed_at TEXT,
+    previous_state TEXT,
+    note TEXT,
+    rolls_back INTEGER,
+    created TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS actions_recommendation ON actions (recommendation_id);
+CREATE TABLE IF NOT EXISTS audit (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    time TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    event TEXT NOT NULL,
+    recommendation_id INTEGER,
+    action_id INTEGER,
+    detail TEXT
+);
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -152,7 +186,10 @@ class MetaStore:
             self._conn.execute("PRAGMA journal_mode = WAL")
             self._conn.executescript(SCHEMA)
             # Columns added after a table first shipped.
-            for table, column, definition in (("rival_sets", "notes", "TEXT NOT NULL DEFAULT '[]'"),):
+            for table, column, definition in (
+                ("rival_sets", "notes", "TEXT NOT NULL DEFAULT '[]'"),
+                ("recommendations", "executable", "INTEGER NOT NULL DEFAULT 0"),
+            ):
                 present = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
                 if column not in present:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
@@ -441,7 +478,7 @@ class MetaStore:
 
     # Rival sets, hypotheses and evidence. Structured fields are stored as JSON.
 
-    _JSON = {"effect", "exclude", "notes", "condition", "discovered_from", "plan"}
+    _JSON = {"effect", "exclude", "notes", "condition", "discovered_from", "plan", "operation", "detail"}
 
     def _insert(self, table: str, row: dict[str, Any]) -> int:
         row = {k: json.dumps(v) if k in self._JSON and v is not None else v for k, v in row.items()}
@@ -532,6 +569,9 @@ class MetaStore:
             r["held"] = bool(r["held"])
         return rows
 
+    def shorten_intervention(self, intervention_id: int, until: str) -> None:
+        self._update("interventions", intervention_id, {"until": until})
+
     # Recommendations
 
     def insert_recommendation(self, row: dict[str, Any]) -> int:
@@ -552,6 +592,66 @@ class MetaStore:
         return self._select(
             "recommendations", {"rival_set_id": rival_set_id, "status": status}, "score DESC, id", limit
         )
+
+    # Actions: requests for a client to change something, and their fate.
+
+    def insert_action(self, row: dict[str, Any]) -> int:
+        row = {"created": _now(), **row}
+        if row.get("held") is not None:
+            row["held"] = int(row["held"])
+        return self._insert("actions", row)
+
+    def update_action(self, action_id: int, changes: dict[str, Any]) -> None:
+        self._update("actions", action_id, changes)
+
+    def get_action(self, action_id: int) -> dict[str, Any] | None:
+        rows = self._actions({"id": action_id})
+        return rows[0] if rows else None
+
+    def list_actions(
+        self,
+        recommendation_id: int | None = None,
+        status: str | None = None,
+        entity: str | None = None,
+        limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        """In the order they are to happen."""
+        return self._actions(
+            {"recommendation_id": recommendation_id, "status": status, "entity": entity}, limit
+        )
+
+    def _actions(self, where: dict[str, Any], limit: int = 1000) -> list[dict[str, Any]]:
+        rows = self._select("actions", where, "not_before, id", limit)
+        for r in rows:
+            r["held"] = None if r["held"] is None else bool(r["held"])
+        return rows
+
+    # The audit log. Rows are only ever added.
+
+    def audit(
+        self,
+        actor: str,
+        event: str,
+        *,
+        recommendation_id: int | None = None,
+        action_id: int | None = None,
+        detail: dict[str, Any] | None = None,
+    ) -> None:
+        self._insert(
+            "audit",
+            {
+                "time": _now(),
+                "actor": actor,
+                "event": event,
+                "recommendation_id": recommendation_id,
+                "action_id": action_id,
+                "detail": detail,
+            },
+        )
+
+    def list_audit(self, recommendation_id: int | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        """Newest first."""
+        return self._select("audit", {"recommendation_id": recommendation_id}, "id DESC", limit)
 
     # Small named values, such as how far detection has run.
 
