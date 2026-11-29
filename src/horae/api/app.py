@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from horae import __version__
@@ -54,6 +55,7 @@ from horae.models import (
 )
 from horae.runtime import Runtime
 from horae.series import bucket_time, load_frame
+from horae.stream import MAX_SUBSCRIBERS
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -641,6 +643,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such replay")
         return job
 
+    # Stream
+
+    @v1.get("/stream", tags=["stream"], response_class=StreamingResponse)
+    async def stream(rt: Rt) -> StreamingResponse:
+        """Server-sent events announcing that something changed.
+
+        The first event is `hello`. After that each event names what changed and
+        carries its id, for example `anomaly.opened`, `anomaly.closed`,
+        `rival_set.tested`, `recommendation.opened`, `recommendation.<status>`,
+        `action.approved`, `action.due`, `action.<status>`, `actions.halted` and
+        `actions.resumed`. Fetch the record itself from its own endpoint.
+
+        `resync` means events were dropped because the client fell behind: refetch
+        everything. A comment line is sent every 15 seconds to keep the connection
+        open. Events are not replayed after a reconnect, so refetch then too."""
+        if rt.stream.subscribers >= MAX_SUBSCRIBERS:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "too many stream clients")
+        return StreamingResponse(
+            rt.stream.subscribe({"version": __version__}),
+            media_type="text/event-stream",
+            # Stop proxies from caching or buffering the stream.
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     # Health
 
     @v1.get("/health", tags=["health"])
@@ -671,6 +697,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     [a for a in rt.meta.list_actions() if a["status"] in ("approved", "dispatched")]
                 ),
             },
+            "stream": {"clients": rt.stream.subscribers, "events_published": rt.stream.published},
             "llm": rt.llm.status() if rt.llm else {"backend": None, "error": rt.llm_error},
             "syslog": {
                 "enabled": syslog is not None,

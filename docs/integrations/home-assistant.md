@@ -7,10 +7,9 @@ and the integration has no Horae code: the two meet only at Horae's HTTP API.
 If you are an agent asked to build the integration, read this file and `design.md`
 (sections 4.1, 7, 8 and 10.1) first.
 
-Status: stub. Every endpoint this brief relies on now exists and the payloads below
-match them, except the event stream (`/v1/stream`), which is provisional. The OpenAPI
-document Horae serves at `/v1/openapi.json` is authoritative; where this file
-disagrees, correct this file.
+Status: every endpoint this brief relies on exists, and the payloads below match
+them. The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative; where
+this file disagrees, correct this file.
 
 ## What the integration is for
 
@@ -133,8 +132,20 @@ A service, `horae.backfill`, reads history from the recorder and sends it to
 
 ## 2. Showing Horae's conclusions
 
-Subscribe to `GET /v1/stream` and reconnect on failure, falling back to polling.
-Until the stream exists, poll `GET /v1/anomalies?status=open` about once a minute.
+Subscribe to `GET /v1/stream`, a server-sent event stream, and reconnect with backoff
+on failure. Keep polling about once a minute underneath it, so nothing depends on the
+stream staying up.
+
+- The first event on every connection is `hello`. Treat its arrival as "connected".
+- Every other event is a notice that something changed, with ids in its JSON `data`:
+  `anomaly.opened`, `anomaly.closed`, `rival_set.tested`, `recommendation.opened`,
+  `recommendation.<status>`, `action.approved`, `action.due`, `action.<status>`,
+  `actions.halted`, `actions.resumed`. Refresh on any of them; new event names may be
+  added, so do not fail on one you do not know.
+- `resync` means events were dropped. Refresh everything.
+- Events are not replayed after a reconnect, so refresh on `hello` too.
+- Lines starting with `:` are keep-alives, sent every 15 seconds.
+- On `action.due`, run the action loop at once instead of waiting for the next poll.
 
 Expose:
 

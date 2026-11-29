@@ -42,6 +42,7 @@ class Actions:
         self.beliefs = beliefs
         self.planner = planner
         self.mode = mode
+        self._announced: set[int] = set()  # actions already announced as due
 
     @property
     def enabled(self) -> bool:
@@ -289,7 +290,12 @@ class Actions:
         self.meta.audit(actor, "actions.resumed")
 
     def tick(self, now: datetime) -> int:
-        """Give up on actions nobody claimed or reported on in time."""
+        """Announce actions as they fall due, and give up on any that nobody
+        claimed or reported on in time."""
+        for a in self.due(now):
+            if a["id"] not in self._announced:
+                self._announced.add(a["id"])
+                self.meta.emit("action.due", action_id=a["id"], recommendation_id=a["recommendation_id"])
         gone = 0
         limit = (now - timedelta(seconds=TTL)).isoformat()
         for a in self.meta.list_actions():

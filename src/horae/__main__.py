@@ -30,7 +30,8 @@ def _serve() -> int:
     from horae.api import create_app
 
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    # Stream clients hold their connections open, so do not wait on them forever.
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, timeout_graceful_shutdown=5)
     return 0
 
 
