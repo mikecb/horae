@@ -328,6 +328,46 @@ def test_change_point_and_lagged_event(world):
     assert posteriors(beliefs, set_id)["since the update"]["posterior"] > 0.95
 
 
+def test_a_blurred_copy_of_a_cause_is_redundant_not_refuted(world):
+    """Two hypotheses can describe one cause. The sharper takes the credit,
+    but the other still explains the effect and must not be called refuted."""
+    events, meta, beliefs = world
+    rng = np.random.default_rng(12)
+    fan = rng.random(HOURS) < 0.2
+    rows = []
+    for h in range(HOURS):
+        if h == 0 or fan[h] != fan[h - 1]:
+            rows.append(ev(hour(h), "fan.attic", state="on" if fan[h] else "off"))
+        rows += [
+            ev(hour(h, m), "sensor.power", value=float(300 + 150 * fan[h] + rng.normal(0, 10)))
+            for m in range(0, 60, 10)
+        ]
+    events.insert(rows, dedupe=False)
+    set_id, evidence = new_set(
+        beliefs,
+        {"kind": "series", "series": "reading:sensor.power"},
+        [
+            {
+                "title": "sharp",
+                "condition": {"kind": "state", "entity": "fan.attic", "state": "off"},
+                "direction": "decreases",
+            },
+            {
+                "title": "blurred",
+                "condition": {"kind": "state", "entity": "fan.attic", "state": "on"},
+                "lag_max_seconds": 1800,
+                "direction": "increases",
+            },
+        ],
+    )
+    p = posteriors(beliefs, set_id)
+    assert p["sharp"]["status"] == "supported"
+    assert p["blurred"]["posterior"] < 0.01 and p["blurred"]["status"] == "testing"
+    blurred = evidence["results"][str(p["blurred"]["id"])]
+    assert blurred["overshadowed"] is True and blurred["alone_vs_coincidence"] > 0.99
+    assert evidence["models"][0]["causes"] == [p["sharp"]["id"]]
+
+
 def test_anomaly_effect_and_discovery_window_is_excluded(world):
     events, meta, beliefs = world
     rng = np.random.default_rng(10)

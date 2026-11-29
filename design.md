@@ -246,6 +246,9 @@ Scanning thousands of signal pairs will always find something. Three defences:
   and threshold exceedance are all "the effect differs when a condition holds", with
   different signals for the effect and the condition. Bayesian network fragments are
   not built.
+- **Redundant is not refuted.** When two hypotheses describe the same cause, the
+  sharper one takes the probability. The other is flagged as overshadowed and kept at
+  `testing` if it beats coincidence when considered alone.
 - **Likelihoods are conjugate and closed-form**: Beta-Bernoulli for on/off effects,
   Gamma-Poisson for counts, Normal-inverse-gamma for readings.
 - **Time of day is controlled** by comparing windows only within the same six-hour

@@ -17,7 +17,7 @@ that merely follows the clock from taking credit for a daily pattern.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from math import erfc, log, pi, sqrt
+from math import erfc, exp, log, pi, sqrt
 from typing import Any
 
 import numpy as np
@@ -158,8 +158,21 @@ def compare(
             results[i].posterior += float(p)
     for (rid, _, _), p in zip(other, posterior[len(models) :]):
         results[rid].posterior = float(p)
+    null_evidence, null_weight = next((e, w) for ids, e, w in models if ids == ())
     for r in causes:
         results[r.id].posterior = min(results[r.id].posterior, 1.0)
+        # How the cause fares against coincidence with no other cause in the
+        # picture. A cause can be strong here and still have a low posterior,
+        # when another hypothesis describes the same thing more sharply.
+        gap = discount * (results[r.id].log_evidence - null_evidence)
+        with np.errstate(divide="ignore"):
+            gap += float(np.log(max(r.prior, 0.0))) - float(np.log(null_weight))
+        alone = 1 / (1 + exp(-min(max(gap, -700), 700)))
+        results[r.id].detail["alone_vs_coincidence"] = round(alone, 4)
+        if results[r.id].posterior <= 0.01 and alone >= 0.9:
+            # It explains the effect, but another hypothesis explains the same
+            # thing better. That makes it redundant, not false.
+            results[r.id].detail["overshadowed"] = True
     ranked.sort(key=lambda m: -m["posterior"])
     return results, {
         "windows": int(len(y)),

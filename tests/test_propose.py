@@ -412,7 +412,10 @@ def test_investigate_endpoint_with_llm(tmp_path):
         # A condition that is just the effect restated is turned away.
         assert "Power above 400" not in titles
         assert "Fan running" not in titles  # same condition as the statistical candidate
-        assert titles["fan.attic is on"]["status"] == "supported"
+        # "Fan idle" and "fan.attic is on" describe one cause from two sides.
+        # Whichever fits more sharply is supported; the other is never refuted.
+        pair = [titles["fan.attic is on"]["status"], titles["Fan idle"]["status"]]
+        assert "supported" in pair and "refuted" not in pair
         assert rs["notes"] == [
             {"source": "llm", "text": "Check the tariff."},
             {

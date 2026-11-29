@@ -244,6 +244,8 @@ class Beliefs:
             status = "testing"
             if "untestable" in r.detail:
                 status = "testing"  # the data cannot speak to it either way
+            elif r.detail.get("overshadowed"):
+                status = "testing"  # redundant beside another hypothesis, not false
             elif r.posterior <= REFUTED:
                 status = "refuted"
             elif (

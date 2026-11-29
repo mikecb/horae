@@ -118,6 +118,10 @@ How to read the results:
   also weighs each pair of causes together. A cause's probability is the chance it is
   among the real causes, and these do not add up to one. The evidence lists the
   best-fitting combinations under `models`.
+- **Two hypotheses can describe one cause.** "The fan is on" and "the fan is off" are
+  the same claim from two sides. The one that fits more sharply takes the probability,
+  and the other is marked `overshadowed` in the evidence and left at `testing`. It is
+  not called refuted, because by itself it explains the effect.
 - **Supported means associated, not proven.** All evidence so far comes from watching,
   which every result marks as `observational`. Only a deliberate test can show cause.
 - **Time of day is controlled for.** Windows are compared only with others in the same
