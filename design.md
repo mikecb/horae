@@ -409,6 +409,11 @@ directly to a house.
   problem urgent or not.
 - **Objectives are built from signals**, the same ones hypotheses use (section 5.4), so anything Horae can measure can be given an objective, and "occupied
   hours" is itself a signal that gates when a comfort objective applies.
+- **Occupancy is only as fine as the data.** It is resolved at the finest grain the
+  incoming data supports. Where Horae cannot tell which of several zones someone is
+  in, those zones are treated alike: all occupied or all not. A zone with no sensing
+  of its own takes the answer for the house. As sensing is added, zones separate
+  without any change to the objectives.
 - **An objective that is not declared is not assumed.** With no objectives, Horae
   behaves as it does today.
 - Each objective has a live status: where it stands, how much allowance or budget is
@@ -417,7 +422,19 @@ directly to a house.
 #### Step 2: choosing against objectives
 
 Objectives are ranked, not summed. The order is limits, then service-level
-objectives in the priority the user gives them, then budgets.
+objectives, then budgets.
+
+Service-level objectives are ranked most conservative first. Read concretely:
+
+1. By what a miss costs, as the pack classes the objective: protecting the property
+   and the people in it, then keeping things available, then comfort, then
+   efficiency.
+2. Within a class, the stricter target first.
+3. Then whichever has less of its error budget left.
+
+The user can set an explicit order, which replaces this. When candidates are still
+level after ranking, the cautious one wins: do nothing over act, and a reversible
+action over one that is not.
 
 - **What an anomaly is worth.** An anomaly matters to the extent that it threatens a
   limit or burns an objective. One that touches no objective is reported as
@@ -438,9 +455,14 @@ objectives in the priority the user gives them, then budgets.
   objectives it disturbs: holding a fan on spends energy budget, holding heat off
   spends comfort allowance. A test is worth running when the action it would lead to
   differs by its result, and the improvement expected from choosing better exceeds
-  what the test spends. A stated share of each error budget may be spent on tests,
-  and none when the objective is already at risk. Bits are still reported, but no
-  longer rank.
+  what the test spends. Bits are still reported, but no longer rank.
+- **How much tests may spend.** The starting point is 10% of an objective's error
+  budget per window, and nothing in two cases: when the objective is burning faster
+  than its budget allows, and when less than half of the window's budget is left.
+  For a 95% weekly comfort objective that is about fifty minutes a week. The share is
+  set per objective and is expected to move: up where tests have been cheap and their
+  predictions accurate, down where they have not. Horae reports what each objective's
+  tests spent and what they settled, so the number can be revisited on evidence.
 - **Probability still applies.** A remedy's predicted effect is weighted by the
   chance that its hypothesis is a cause, with the 50% allowance while the evidence is
   only observational (section 6.3).
@@ -744,14 +766,15 @@ None outstanding for milestone 1. To revisit once there is real data:
 2. Does the core stay inside its memory target on the NAS at real event volume?
 3. Does TimesFM beat the seasonal baseline by enough to justify the GPU dependency?
 
-For the decision layer (section 6.5):
+For the decision layer (section 6.5), to revisit once objectives have run on real
+data:
 
-4. How is "occupied" decided for a comfort objective while presence sensing covers
-   only part of the house? An unknown room cannot be counted as either.
-5. What share of an error budget may tests spend? The draft assumes a stated share,
-   and none while the objective is at risk; the number is the user's.
-6. In what order do service-level objectives rank when there are several, and should
-   the order be allowed to change with circumstances, such as nobody being home?
+4. Is 10% of an error budget the right share for tests to spend, objective by
+   objective?
+5. Does ranking by class, then strictness, then remaining budget give the order a
+   person would choose, or do sites end up setting an explicit order anyway?
+6. Should the order be allowed to change with circumstances, such as nobody being
+   home?
 
 ## 14. Prior work consulted
 
