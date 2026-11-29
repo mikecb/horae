@@ -38,7 +38,7 @@ allowed actions, which live in *domain packs*.
 | First domains | HVAC and SRE, built together to keep the core honest. |
 | First targets | HVAC as seen by Home Assistant; for SRE, the UniFi network and the Home Assistant instance with its integrations. |
 | Deployment | Single node, self-hosted, embedded storage. Must be able to grow later. |
-| Host | The core runs on a NAS that doubles as a remote dev box, and holds the Claude Code login. It is assumed to have no GPU and modest CPU and memory. |
+| Host | The core runs on a NAS that doubles as a remote dev box, and holds the Claude Code login. It is a 2.13 GHz Intel Celeron with 8 GB of memory and no GPU, running Ubuntu Server. |
 | Model hosting | The GPU is on a separate machine, so all model inference is reached over the network (section 6.4). |
 | LLM providers | Anthropic for hosted models, preferably on a subscription by running through Claude Code, otherwise by API key. Ollama is supported as a local option. Event data may leave the site. |
 | Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/integrations/home-assistant.md`; this repository has no Home Assistant dependency. |
@@ -247,8 +247,8 @@ Horae's core runs without a GPU. Every model is a network client behind its inte
   All three return the same structured proposal format, validated against a schema,
   so the pipeline does not care which one answered. Subscription usage limits make
   the Claude Code backend unsuitable for bursts, so calls are queued and capped per
-  hour, with fallback to another backend when configured. That the subscription's
-  terms cover an unattended service should be confirmed before relying on it.
+  hour, with fallback to another backend when configured. Authentication uses
+  Claude Code's own OAuth login; Horae never handles the subscription credentials.
 - **TimesFM**: Ollama serves language models, not TimesFM, so the GPU machine also
   runs a small forecast server that ships with this repository. The core falls back
   to the seasonal baseline when it is unreachable.
@@ -365,9 +365,16 @@ source, and sources can be weighted for trust.
 - **Packaging**: a container image and a compose file for the NAS, with the stores on
   a mounted volume. The forecast server is a second image for the GPU machine.
   Claude Code runs on the NAS host or in the container with its login mounted in.
-- **Resource budget**: the NAS sets the limit. Retention, batch sizes and how many
-  series are forecast are configurable, and anything heavy (causal discovery,
-  posterior sampling) runs as a low-priority background job.
+- **Resource budget**: the NAS (Celeron, 8 GB, shared with dev work) sets the limit.
+  - The core targets under 2 GB of memory, with an explicit cap on the columnar
+    store's memory and spill to disk beyond it.
+  - On the NAS, inference is limited to closed-form conjugate updates and the seasonal
+    baseline forecaster. These are cheap enough to run per event.
+  - Anything heavy (posterior sampling, causal discovery, TimesFM, JEPA) is sent to
+    the GPU machine, so the forecast server there becomes a general compute worker.
+    When it is unreachable the work queues; the core keeps ingesting and updating
+    conjugate models.
+  - Retention, batch sizes and the number of series forecast are configurable.
 - **Interfaces**: `Source`, `Store`, `Forecaster`, `LLMProvider`, `Proposer`,
   `Likelihood`, `Planner`, `Actuator`. Domain packs and models implement these.
 
@@ -425,14 +432,11 @@ Authentication is a bearer token per client.
 
 ## 13. Open questions
 
-None of these block milestone 1.
+None outstanding for milestone 1. To revisit once there is real data:
 
-1. What are the NAS's CPU, memory and container support? This sets the resource
-   budget in section 10.
-2. Does Home Assistant's UniFi integration expose enough (per-client signal, uplink
-   and port state), or is the direct poller needed sooner?
-3. Do the terms of the Anthropic subscription cover running Claude Code from an
-   unattended service? (section 6.4)
+1. Is the Home Assistant route enough for UniFi data, or is the direct poller needed?
+2. Does the core stay inside its memory target on the NAS at real event volume?
+3. Does TimesFM beat the seasonal baseline by enough to justify the GPU dependency?
 
 ## 14. Prior work consulted
 
