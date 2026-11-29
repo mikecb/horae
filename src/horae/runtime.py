@@ -10,8 +10,11 @@ from functools import partial
 from typing import Any, Callable, TypeVar
 
 from horae.belief.service import Beliefs
-from horae import llm
+from pathlib import Path
+
+from horae import llm, packs
 from horae.config import Settings
+from horae.decide import Planner
 from horae.detect import DetectConfig, Detector
 from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
 from horae.ingest.syslog import SyslogServer
@@ -63,6 +66,10 @@ class Runtime:
         self._detect: asyncio.Task | None = None
         self.beliefs = Beliefs(self.events, self.meta, settings.bucket_seconds, settings.history_days)
         self._believe: asyncio.Task | None = None
+        self.levers = packs.load(Path(settings.packs_dir) if settings.packs_dir else None)
+        self.planner = Planner(self.meta, self.levers)
+        # Every test of a rival set is followed by a fresh look at what to recommend.
+        self.beliefs.on_evaluated = self.planner.plan
         self.proposer = Proposer(self.events, self.meta, self.beliefs, settings.propose_lookback)
         self.llm: llm.Limited | None = None
         self.llm_error: str | None = None

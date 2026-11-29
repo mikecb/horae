@@ -9,9 +9,10 @@ brief the Home Assistant integration is built from.
 
 ## Status
 
-Milestones 1 to 4 of the design are built: Horae takes events in, stores them, flags
-anomalies, proposes hypotheses for them and tests those against history. It does not
-yet recommend what to do, and it never acts on the system it watches.
+Milestones 1 to 5 of the design are built, which completes the advisory stage: Horae
+takes events in, stores them, flags anomalies, proposes hypotheses, tests them against
+history, and recommends what to test or do next. It never acts on the system it
+watches; a person decides, acts and reports back.
 
 - HTTP ingest of events and readings, with retries de-duplicated.
 - Bulk back-fill of history, marked so it is never treated as live.
@@ -110,7 +111,11 @@ How to read the results:
 - **Two rivals are always present.** *Coincidence* says the effect is unrelated to any
   listed cause. *A cause that has not been proposed* says the effect comes and goes
   for a reason nobody has listed. If your hypotheses explain the effect poorly, one of
-  these wins, and the probabilities do not falsely add up to certainty.
+  these wins.
+- **Causes are not exclusive.** Two conditions can both drive an effect, so Horae
+  also weighs each pair of causes together. A cause's probability is the chance it is
+  among the real causes, and these do not add up to one. The evidence lists the
+  best-fitting combinations under `models`.
 - **Supported means associated, not proven.** All evidence so far comes from watching,
   which every result marks as `observational`. Only a deliberate test can show cause.
 - **Time of day is controlled for.** Windows are compared only with others in the same
@@ -127,9 +132,9 @@ How to read the results:
   `--record` first.
 
 In simulation, with three unrelated but persistent conditions offered as causes of an
-effect with a daily rhythm, a false cause reached 90% in under 0.5% of cases for
-readings and on/off effects, and in about 2% for counts with strong hidden
-autocorrelation. A real cause of moderate size was found in 59% to 99% of cases,
+effect with a daily rhythm, a false cause reached 90% in at most 1% of cases for
+readings and on/off effects, and in up to 3% for counts with strong hidden
+autocorrelation. A real cause of moderate size was found in 61% to 99% of cases,
 least often when the effect was itself strongly autocorrelated.
 
 ## Proposing hypotheses
@@ -176,6 +181,50 @@ With `claude-code`, Horae removes `ANTHROPIC_API_KEY` from the CLI's environment
 the subscription is used even if a key is set. With `anthropic`, a request the model
 declines on safety grounds is retried on the API's default fallback model. Calls are
 capped at `HORAE_LLM_MAX_PER_HOUR`; `GET /v1/health` reports the count and last error.
+
+## Recommendations
+
+After every test of a rival set, Horae works out what is worth doing next and lists it
+at `GET /v1/recommendations`, best first. There are three kinds:
+
+- **test**: deliberately hold a cause's condition on and off, and see whether the
+  effect follows. Each comes with the expected information in bits, the chance the
+  test settles the matter, the effort and the risk.
+- **remedy**: act on a supported cause, when the effect is in the direction of the
+  anomaly that raised the question.
+- **investigate**: look for more candidates, when "a cause that has not been
+  proposed" is the leading explanation.
+
+`POST /v1/recommendations/{id}/accept`, `/reject` and `/done` record what you decided.
+A rejected recommendation is not made again. Each recommendation keeps the
+probability that justified it, so its track record can be judged later.
+
+**Deliberate tests are how "associated" becomes "causes".** Watching cannot tell a
+cause from something that merely travels with one, so Horae treats even a strongly
+supported association as only 50% likely to be causal until it has been tested. To
+run a test, hold the condition on and off for a few windows at times you choose
+without regard to the effect, and report each stretch:
+
+```sh
+curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json' -d '{
+  "hypothesis_id": 3, "held": true,
+  "since": "2026-11-29T14:00:00Z", "until": "2026-11-29T15:00:00Z"
+}' http://localhost:8750/v1/interventions
+```
+
+Horae judges the test against predictions it had already made: if the condition is a
+cause, the forced windows should look like the untouched windows of the same kind; if
+not, forcing it should change nothing. Three forced windows are the minimum for a
+verdict. A verdict overrides the observational status either way and marks the
+hypothesis `interventional`. Undoing something without re-applying it, such as rolling
+back an update, counts as a weaker *reversal* test.
+
+**Horae cannot invent an action.** A test or remedy is only recommended if a domain
+pack declares a *lever* matching the hypothesis's condition. The built-in packs cover
+doors, windows, switches, fans, lights and thermostats (`hvac`) and undoing a change
+(`network`). `GET /v1/levers` lists them. To add or replace packs, put JSON files
+shaped like those in `src/horae/packs/` in a directory and set `HORAE_PACKS_DIR`.
+A hypothesis about something no lever can set, such as a log line, gets no test.
 
 ## Replay
 
@@ -236,6 +285,7 @@ Set through environment variables.
 | `HORAE_LLM_MODEL` | backend default | Model name or alias. Required for `ollama`. |
 | `HORAE_LLM_MAX_PER_HOUR` | `6` | Cap on LLM calls. |
 | `HORAE_OLLAMA_URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `HORAE_PACKS_DIR` | none | Directory of extra domain packs. A pack with a built-in pack's name replaces it. |
 
 The forecast server reads `HORAE_WORKER_TOKEN`, `HORAE_WORKER_HOST`,
 `HORAE_WORKER_PORT` (`8760`), `HORAE_WORKER_MODEL` and `HORAE_WORKER_MAX_CONTEXT`.

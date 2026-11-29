@@ -14,6 +14,10 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from horae import __version__
 from horae.belief.models import (
+    Decision,
+    Intervention,
+    InterventionIn,
+    Recommendation,
     Hypothesis,
     HypothesisIn,
     HypothesisPatch,
@@ -408,6 +412,70 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await rt.investigate(anomaly_id)
         except KeyError:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly")
+
+    # Recommendations
+
+    @v1.get("/recommendations", response_model=list[Recommendation], tags=["decide"])
+    async def get_recommendations(
+        rt: Rt,
+        rival_set_id: int | None = None,
+        status_: Annotated[
+            str | None, Query(alias="status", pattern="^(open|accepted|rejected|done|withdrawn)$")
+        ] = "open",
+    ) -> list[dict[str, Any]]:
+        """What Horae suggests doing, best first. Horae never does any of it itself."""
+        return rt.meta.list_recommendations(rival_set_id=rival_set_id, status=status_)
+
+    @v1.get("/recommendations/{rec_id}", response_model=Recommendation, tags=["decide"])
+    async def get_recommendation(rec_id: int, rt: Rt) -> dict[str, Any]:
+        found = rt.meta.get_recommendation(rec_id)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such recommendation")
+        return found
+
+    def _decision(verb: str, new_status: str, summary: str):
+        @v1.post(f"/recommendations/{{rec_id}}/{verb}", response_model=Recommendation,
+                 tags=["decide"], summary=summary, name=f"{verb}_recommendation")
+        async def decide(rec_id: int, rt: Rt, body: Decision | None = None) -> dict[str, Any]:
+            try:
+                found = await rt.write(
+                    rt.planner.decide, rec_id, new_status, body.note if body else None,
+                    datetime.now(timezone.utc),
+                )
+            except ValueError as exc:
+                raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+            if found is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "no such recommendation")
+            return found
+
+    _decision("accept", "accepted", "Say that you will do it.")
+    _decision("reject", "rejected", "Decline it. It will not be suggested again for this hypothesis.")
+    _decision("done", "done", "Say that an accepted recommendation has been carried out.")
+
+    @v1.post("/interventions", response_model=Intervention, status_code=status.HTTP_201_CREATED, tags=["decide"])
+    async def post_intervention(body: InterventionIn, rt: Rt) -> dict[str, Any]:
+        """Report a stretch in which a hypothesis's condition was deliberately held
+        on or off. The rival set is re-tested, and evidence from such stretches is
+        what lets Horae say a condition causes an effect."""
+        try:
+            new_id = await rt.write(rt.beliefs.add_intervention, body.model_dump())
+        except KeyError:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such hypothesis")
+        row = next(i for i in rt.meta.list_interventions(hypothesis_id=body.hypothesis_id) if i["id"] == new_id)
+        await _test(rt, row["rival_set_id"])
+        return row
+
+    @v1.get("/interventions", response_model=list[Intervention], tags=["decide"])
+    async def get_interventions(
+        rt: Rt, hypothesis_id: int | None = None, rival_set_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        return rt.meta.list_interventions(hypothesis_id=hypothesis_id, rival_set_id=rival_set_id)
+
+    @v1.get("/levers", tags=["decide"])
+    async def get_levers(rt: Rt) -> list[dict[str, Any]]:
+        """Everything the loaded domain packs declare can be done. Horae cannot
+        recommend a test or remedy that no lever here covers."""
+        return [vars(lv) for lv in rt.levers]
 
     # Replay
 

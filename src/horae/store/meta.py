@@ -93,6 +93,40 @@ CREATE TABLE IF NOT EXISTS evidence (
     created TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS evidence_set ON evidence (rival_set_id);
+CREATE TABLE IF NOT EXISTS interventions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rival_set_id INTEGER NOT NULL,
+    hypothesis_id INTEGER NOT NULL,
+    since TEXT NOT NULL,
+    until TEXT NOT NULL,
+    held INTEGER NOT NULL,
+    recommendation_id INTEGER,
+    note TEXT,
+    created TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS interventions_hypothesis ON interventions (hypothesis_id);
+CREATE TABLE IF NOT EXISTS recommendations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rival_set_id INTEGER NOT NULL,
+    hypothesis_id INTEGER,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    plan TEXT,
+    lever TEXT,
+    effort INTEGER,
+    risk TEXT,
+    expected_information_bits REAL,
+    chance_decisive REAL,
+    score REAL NOT NULL,
+    posterior_at REAL,
+    status TEXT NOT NULL DEFAULT 'open',
+    outcome TEXT,
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL,
+    decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS recommendations_set ON recommendations (rival_set_id);
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -384,7 +418,7 @@ class MetaStore:
 
     # Rival sets, hypotheses and evidence. Structured fields are stored as JSON.
 
-    _JSON = {"effect", "exclude", "notes", "condition", "discovered_from"}
+    _JSON = {"effect", "exclude", "notes", "condition", "discovered_from", "plan"}
 
     def _insert(self, table: str, row: dict[str, Any]) -> int:
         row = {k: json.dumps(v) if k in self._JSON and v is not None else v for k, v in row.items()}
@@ -461,6 +495,42 @@ class MetaStore:
         """Newest first."""
         rows = self._select("evidence", {"rival_set_id": rival_set_id}, "id DESC", limit)
         return [{"id": r["id"], "created": r["created"], **json.loads(r["body"])} for r in rows]
+
+    # Interventions: when a condition was deliberately held on or off.
+
+    def insert_intervention(self, row: dict[str, Any]) -> int:
+        return self._insert("interventions", {**row, "held": int(row["held"]), "created": _now()})
+
+    def list_interventions(
+        self, hypothesis_id: int | None = None, rival_set_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        rows = self._select(
+            "interventions", {"hypothesis_id": hypothesis_id, "rival_set_id": rival_set_id}, "since"
+        )
+        for r in rows:
+            r["held"] = bool(r["held"])
+        return rows
+
+    # Recommendations
+
+    def insert_recommendation(self, row: dict[str, Any]) -> int:
+        now = _now()
+        return self._insert("recommendations", {**row, "created": now, "updated": now})
+
+    def update_recommendation(self, rec_id: int, changes: dict[str, Any]) -> None:
+        self._update("recommendations", rec_id, {**changes, "updated": _now()})
+
+    def get_recommendation(self, rec_id: int) -> dict[str, Any] | None:
+        rows = self._select("recommendations", {"id": rec_id}, "id")
+        return rows[0] if rows else None
+
+    def list_recommendations(
+        self, rival_set_id: int | None = None, status: str | None = None, limit: int = 1000
+    ) -> list[dict[str, Any]]:
+        """Best first."""
+        return self._select(
+            "recommendations", {"rival_set_id": rival_set_id, "status": status}, "score DESC, id", limit
+        )
 
     # Small named values, such as how far detection has run.
 

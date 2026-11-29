@@ -5,17 +5,26 @@ from __future__ import annotations
 import math
 import warnings
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 import numpy as np
 
 from horae import signals
-from horae.belief.evaluate import MIN_WINDOWS, Rival, compare, enough_support
+from horae.belief.evaluate import (
+    MIN_SUPPORT,
+    MIN_WINDOWS,
+    Rival,
+    autocorrelation_discount,
+    compare,
+    enough_support,
+)
+from horae.belief.likelihood import FAMILIES
 from horae.series import bucket_time, local_times
 from horae.store import EventStore, MetaStore
 
 SUPPORTED = 0.9
 REFUTED = 0.01
+DISPROVED = 0.05  # a deliberate test showing this little chance of an effect refutes
 MAX_BUCKETS = 150_000
 BLOCK = 21_600  # stratify by six-hour blocks of the local day
 
@@ -33,6 +42,8 @@ class Beliefs:
         self.bucket = bucket
         self.history_days = history_days
         self.ctx = signals.Context(events, meta, bucket)
+        # Called after each test with the set id and the data the test used.
+        self.on_evaluated: Callable[[int, dict[str, Any]], None] | None = None
 
     # Records
 
@@ -196,6 +207,8 @@ class Beliefs:
                     "posteriors": {str(k): round(r.posterior, 4) for k, r in later_results.items()},
                 }
 
+        tried = self._interventional(set_id, causes, rivals, y, kind, valid, starts, rs["window_seconds"], day_phase)
+
         body = {
             "test": "history",
             # Watching what happened shows association. Only an intervention shows cause.
@@ -211,6 +224,7 @@ class Beliefs:
                 for k, r in results.items()
             },
             "after_registration": after,
+            "interventional": {str(k): v for k, v in tried.items()},
         }
         body["id"] = self.meta.insert_evidence(set_id, body)
 
@@ -224,11 +238,104 @@ class Beliefs:
             elif r.posterior >= SUPPORTED and facts["windows"] >= MIN_WINDOWS:
                 if h["kind"] != "cause" or enough_support(r, facts["windows"]):
                     status = "supported"
+            # A deliberate test outranks any amount of watching: it is the only
+            # evidence that separates a cause from something that travels with it.
+            basis = "observational"
+            verdict = tried.get(h["id"], {}).get("verdict")
+            if verdict:
+                status, basis = verdict, "interventional"
             self.meta.update_hypothesis(
-                h["id"], {"posterior": r.posterior, "status": status, "basis": "observational"}
+                h["id"], {"posterior": r.posterior, "status": status, "basis": basis}
             )
         self.meta.update_rival_set(set_id, {"evaluated_at": now.isoformat()})
+        if self.on_evaluated:
+            self.on_evaluated(set_id, {
+                "y": y[valid].astype(float),
+                "kind": kind,
+                "conditions": {r.id: r.condition[valid] for r in rivals if r.condition is not None},
+                "discount": facts["discount"],
+                "window_seconds": rs["window_seconds"],
+            })
         return body
+
+    def _interventional(
+        self, set_id, causes, rivals, y, kind, valid, starts, window, day_phase
+    ) -> dict[int, dict[str, Any]]:
+        """Judge each cause on the windows where its condition was deliberately
+        held on or off, apart from everything merely observed."""
+        out: dict[int, dict[str, Any]] = {}
+        spans = self.meta.list_interventions(rival_set_id=set_id)
+        natural = {r.id: r.condition for r in rivals if r.condition is not None}
+        for h in causes:
+            mine = [s for s in spans if s["hypothesis_id"] == h["id"]]
+            if not mine:
+                continue
+            forced = {True: np.zeros(len(y), dtype=bool), False: np.zeros(len(y), dtype=bool)}
+            for s in mine:
+                forced[s["held"]] |= (starts >= _ts(s["since"])) & (starts + window <= _ts(s["until"]))
+            touched = forced[True] | forced[False]
+            # Holding the condition both ways is the full test. Holding it one
+            # way (undoing a change, say) is compared with how things ran
+            # untouched: a reversal, which is weaker but still a test.
+            on = forced[True] if forced[True].any() else natural[h["id"]] & ~touched
+            off = forced[False] if forced[False].any() else ~natural[h["id"]] & ~touched
+            n_on, n_off = int((on & valid).sum()), int((off & valid).sum())
+            design = "two_sided" if forced[True].any() and forced[False].any() else "reversal"
+            result: dict[str, Any] = {
+                "design": design,
+                "windows_held": n_on,
+                "windows_not_held": n_off,
+                "windows_forced": int((touched & valid).sum()),
+            }
+            if result["windows_forced"] and n_on and n_off:
+                # The test is judged against predictions fixed before it ran.
+                # If the condition is a cause, the forced windows should look
+                # like the untouched windows of the same kind. If it is not,
+                # forcing it should have made no difference.
+                free = valid & ~touched
+                yv = y.astype(float)
+                seen_on, seen_off = yv[free & natural[h["id"]]], yv[free & ~natural[h["id"]]]
+                family = FAMILIES[kind](yv[free])
+
+                def predicted(new: np.ndarray, seen: np.ndarray) -> float:
+                    return family.logml(np.concatenate([seen, new])) - family.logml(seen)
+
+                new_on, new_off = yv[valid & forced[True]], yv[valid & forced[False]]
+                if design == "two_sided":
+                    as_cause = predicted(new_on, seen_on) + predicted(new_off, seen_off)
+                    as_none = predicted(np.concatenate([new_on, new_off]), yv[free])
+                elif len(new_off):  # undone: does it return to how it was without the condition?
+                    as_cause, as_none = predicted(new_off, seen_off), predicted(new_off, seen_on)
+                else:  # applied: does it move to how it is with the condition?
+                    as_cause, as_none = predicted(new_on, seen_on), predicted(new_on, seen_off)
+                phase = None if day_phase is None else day_phase[valid]
+                weight = autocorrelation_discount(yv[valid], phase) * (as_cause - as_none)
+                p = 1 / (1 + math.exp(-min(max(weight, -700), 700)))
+                held_level = family.level(yv[valid & on])
+                result["probability"] = round(p, 4)
+                result["difference"] = held_level - family.level(yv[valid & off])
+                if result["windows_forced"] >= MIN_SUPPORT:
+                    if p >= SUPPORTED:
+                        result["verdict"] = "supported"
+                    elif p <= DISPROVED:
+                        result["verdict"] = "refuted"
+            out[h["id"]] = result
+        return out
+
+    def add_intervention(self, spec: dict[str, Any]) -> int:
+        """Record that a hypothesis's condition was deliberately held on or off."""
+        h = self.meta.get_hypothesis(spec["hypothesis_id"])
+        if h is None or h["kind"] != "cause":
+            raise KeyError(spec["hypothesis_id"])
+        return self.meta.insert_intervention({
+            "rival_set_id": h["rival_set_id"],
+            "hypothesis_id": h["id"],
+            "since": spec["since"].isoformat(),
+            "until": spec["until"].isoformat(),
+            "held": spec["held"],
+            "recommendation_id": spec.get("recommendation_id"),
+            "note": spec.get("note"),
+        })
 
     def evaluate_open(self, now: datetime | None = None) -> int:
         """Re-test every open set that is still taking in new data."""

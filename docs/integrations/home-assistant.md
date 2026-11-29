@@ -7,9 +7,9 @@ and the integration has no Horae code: the two meet only at Horae's HTTP API.
 If you are an agent asked to build the integration, read this file and `design.md`
 (sections 4.1, 7, 8 and 10.1) first.
 
-Status: stub. Horae's ingest, back-fill, entity, relation, anomaly, hypothesis and
-health endpoints exist and the payloads below match them. The stream, recommendation
-and action endpoints do not exist yet and are provisional. The OpenAPI document Horae serves at
+Status: stub. Every endpoint this brief relies on now exists and the payloads below
+match them, except the event stream (`/v1/stream`) and action requests
+(`/v1/actions`), which are provisional. The OpenAPI document Horae serves at
 `/v1/openapi.json` is authoritative; where this file disagrees, correct this file.
 
 ## What the integration is for
@@ -144,8 +144,14 @@ Expose:
 - A sensor for the leading hypothesis of each open rival set (`GET /v1/rival-sets?status=open`
   lists them with hypotheses most probable first), with its probability, status, rivals
   and latest evidence as attributes.
-- Recommendations as repair issues or persistent notifications, each with accept and
-  reject, which call `/v1/recommendations`.
+- Recommendations (`GET /v1/recommendations`, best first) as repair issues or
+  persistent notifications. Show the title, reason, plan steps, effort and risk, with
+  accept and reject, which call `POST /v1/recommendations/{id}/accept` and `/reject`.
+- For an accepted *test*, a way to report each stretch the condition was held on or
+  off: a service `horae.report_intervention` calling `POST /v1/interventions` with
+  `hypothesis_id`, `since`, `until` and `held`. Then `POST /v1/recommendations/{id}/done`.
+  Do not report stretches automatically from ordinary state changes: only a stretch a
+  person chose to run as a test counts.
 - A button or service (`horae.investigate`) that calls
   `POST /v1/anomalies/{id}/investigate` for an anomaly. Horae already does this by
   itself when a live anomaly opens, so this is for asking again.

@@ -116,8 +116,14 @@ def test_true_cause_beats_decoy_and_coincidence():
     cause = rng.random(n) < 0.15
     decoy = rng.random(n) < 0.15
     y = rng.random(n) < np.where(cause, 0.5, 0.02)
-    post, _ = run_compare(y, "bool", [cause, decoy])
-    assert post[2] > 0.99 and post[3] < 0.01 and post[0] < 0.01
+    post, results = run_compare(y, "bool", [cause, decoy])
+    # Causes are not exclusive, so the decoy is judged on what it adds to the
+    # real cause: nothing, which leaves it below the even odds it started with.
+    assert post[2] > 0.99 and post[3] < 0.3 and post[0] < 0.01
+    _, facts = compare(y.astype(float), "bool", [Rival(0, "null"), Rival(2, "cause", condition=cause),
+                                                  Rival(3, "cause", condition=decoy)],
+                       (np.arange(n) % 24) // 6, np.arange(n) // 6)
+    assert facts["models"][0]["causes"] == [2]  # the real cause alone is the best account
 
 
 def test_no_cause_leaves_coincidence_ahead():

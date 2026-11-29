@@ -31,6 +31,10 @@ class Bernoulli:
         k, n = float(y.sum()), len(y)
         return rng.beta(self.a + k, self.b + n - k, size)
 
+    def predict(self, y: np.ndarray, rng: np.random.Generator, size: int) -> np.ndarray:
+        """Draw ``size`` future windows from what ``y`` leads the model to expect."""
+        return (rng.random(size) < self.sample(y, rng, 1)[0]).astype(float)
+
     def level(self, y: np.ndarray) -> float | None:
         return float(y.mean()) if len(y) else None
 
@@ -55,6 +59,9 @@ class Poisson:
 
     def sample(self, y: np.ndarray, rng: np.random.Generator, size: int) -> np.ndarray:
         return rng.gamma(self.a + float(y.sum()), 1.0 / (self.b + len(y)), size)
+
+    def predict(self, y: np.ndarray, rng: np.random.Generator, size: int) -> np.ndarray:
+        return rng.poisson(self.sample(y, rng, 1)[0], size).astype(float)
 
     def level(self, y: np.ndarray) -> float | None:
         return float(y.mean()) if len(y) else None
@@ -101,6 +108,12 @@ class Normal:
     def sample(self, y: np.ndarray, rng: np.random.Generator, size: int) -> np.ndarray:
         mu, kappa, alpha, beta = self._posterior(y)
         return mu + np.sqrt(beta / (alpha * kappa)) * rng.standard_t(2 * alpha, size)
+
+    def predict(self, y: np.ndarray, rng: np.random.Generator, size: int) -> np.ndarray:
+        mu, kappa, alpha, beta = self._posterior(y)
+        variance = 1.0 / rng.gamma(alpha, 1.0 / beta)
+        mean = rng.normal(mu, np.sqrt(variance / kappa))
+        return rng.normal(mean, np.sqrt(variance), size)
 
     def level(self, y: np.ndarray) -> float | None:
         return float(y.mean()) if len(y) else None

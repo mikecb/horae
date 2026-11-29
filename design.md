@@ -1,7 +1,7 @@
 # Horae: design
 
-Status: milestones 1 to 4 (skeleton, detection, belief and proposal) are built; see
-the README. Everything from milestone 5 on is a proposal.
+Status: milestones 1 to 5 are built, which completes stage 1 (advise); see the README.
+Milestones 6 and 7 are proposals.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -236,6 +236,12 @@ Scanning thousands of signal pairs will always find something. Three defences:
   The catch-all models it as varying from one stretch of time to the next. A cause
   that explains the variation beats the catch-all because it does so with far fewer
   free parameters.
+- **Causes are not exclusive.** The first version treated the rivals as mutually
+  exclusive, and so marked a real but weaker cause as refuted whenever a stronger one
+  was present. The models compared are now coincidence, the catch-all, each cause
+  alone and each pair of causes together (for the twelve strongest). A cause's
+  posterior is the total probability of the models that include it, and a prior
+  weight is the prior odds that the cause is real.
 - **One form covers the model library.** Rate change, level shift, lagged dependence
   and threshold exceedance are all "the effect differs when a condition holds", with
   different signals for the effect and the condition. Bayesian network fragments are
@@ -257,8 +263,14 @@ Scanning thousands of signal pairs will always find something. Three defences:
   the effect, so a single coincidence is never labelled supported.
 - **Priors** are a relative weight per hypothesis, equal by default. Domain base
   rates and shrinking for the number of candidates scanned belong to milestone 4.
-- **Not built:** interventional evidence, feeding confirmed hypotheses back into
-  priors and topology (5.5), and control for confounders other than time of day.
+- **Interventional evidence** comes from stretches reported as deliberately held on
+  or off. It is judged against predictions fixed by the untouched data: forced windows
+  should match untouched windows of the same kind if the condition is a cause, and
+  the pooled data if it is not. A verdict needs three forced windows, overrides the
+  observational status, and is the only way a hypothesis's basis becomes
+  interventional.
+- **Not built:** feeding confirmed hypotheses back into priors and topology (5.5), and
+  control for confounders other than time of day.
 
 ### 5.5 Learning over time
 
@@ -297,6 +309,20 @@ The planner answers "what should be tested or done next". It is built in two ste
 2. **JEPA-style world model.** A latent model of system dynamics, trained on the
    site's history, predicts the outcome of candidate actions so the planner can roll
    plans forward. This is aimed at control problems such as HVAC scheduling.
+
+As built, the first step works as follows.
+
+- The planner runs after every test of a rival set and keeps its recommendations
+  current: tests, remedies, and a prompt to look further when the catch-all leads.
+- A test's value is found by simulating its outcomes from each world's posterior
+  predictive and measuring the expected drop in uncertainty about whether the
+  condition is a cause, in bits. The same simulation gives the chance the test
+  returns a verdict. Tests are ranked by bits per unit of effort.
+- An association is given a 50% chance of being causal until tested, however strong.
+  Without this the planner would see nothing to learn from testing a hypothesis that
+  watching already supports, which is exactly the case where a test matters most.
+- Cost and risk come from the lever a domain pack declares. Risk is shown to the
+  person but does not yet enter the ranking.
 
 The second step is research. JEPA has been applied to time series and to planning in
 recent preprints, but not, as far as the initial search found, to operational
@@ -411,7 +437,16 @@ This target also links the two domains: a thermostat that goes unavailable is an
 event that degrades HVAC data, and Horae should treat a gap in data as evidence about
 the network, not about the equipment.
 
-### 8.3 Security operations (later)
+### 8.3 As built
+
+Packs are JSON files of *levers*. A lever matches a kind of condition (and optionally
+entity patterns) and states how it is set, the effort, the risk, whether it can only
+be undone, and the remedy to suggest. The `hvac` pack covers openings, switchable
+devices and thermostats; the `network` pack covers undoing a change. Hypothesis
+templates, priors from base rates, and a hand-written equipment-to-room topology are
+not in the packs yet.
+
+### 8.4 Security operations (later)
 
 Deferred because the data is adversarial (an attacker can shape the evidence) and
 ground truth is scarce. The core should not assume benign data: evidence carries its
@@ -461,7 +496,7 @@ external integration depends on it.
 
 The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
 back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
-entities, relations and health exist today. The other
+recommendations, interventions, entities, relations and health exist today. The other
 rows are provisional until their milestone.
 
 | Area | Provisional path | Purpose |
@@ -475,7 +510,8 @@ rows are provisional until their milestone.
 | Anomalies | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | List and read detected anomalies. |
 | Investigate | `POST /v1/anomalies/{id}/investigate` | Propose hypotheses for an anomaly and test them. |
 | Hypotheses | `/v1/rival-sets`, `/v1/hypotheses` | Pose an effect and its candidate causes; read each hypothesis's posterior, rivals and evidence. |
-| Recommendations | `/v1/recommendations` | List recommended tests and actions with reasons; accept or reject them. |
+| Recommendations | `/v1/recommendations`, `/v1/levers` | List recommended tests and actions with reasons; accept, reject or mark them done. List the declared levers. |
+| Interventions | `/v1/interventions` | Report a stretch in which a condition was deliberately held on or off. |
 | Action requests | `/v1/actions` | Stage 2+: actions Horae wants carried out, and a way to report the result. |
 | Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about new anomalies and recommendations without polling. |
 | Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
@@ -495,7 +531,7 @@ Authentication is a bearer token per client.
    from historical queries.
 4. **Propose** (done): statistical candidate generation, then LLM proposals compiled to
    hypothesis records.
-5. **Decide**: value-of-information planner, recommendations with reasons. Stage 1
+5. **Decide** (done): value-of-information planner, recommendations with reasons. Stage 1
    complete in both domains.
 6. **Act**: action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
 7. **Plan**: JEPA world model experiment for HVAC control.

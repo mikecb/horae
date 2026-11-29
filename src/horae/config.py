@@ -50,6 +50,8 @@ class Settings:
     llm_model: str = ""
     llm_max_per_hour: int = 6
     ollama_url: str = "http://127.0.0.1:11434"
+    # Directory of extra domain packs (JSON). Empty uses the built-in ones only.
+    packs_dir: str = ""
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
@@ -84,4 +86,5 @@ class Settings:
             llm_model=env.get("HORAE_LLM_MODEL", ""),
             llm_max_per_hour=_int(env, "HORAE_LLM_MAX_PER_HOUR", 6),
             ollama_url=env.get("HORAE_OLLAMA_URL", "http://127.0.0.1:11434"),
+            packs_dir=env.get("HORAE_PACKS_DIR", ""),
         )

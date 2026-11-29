@@ -5,7 +5,8 @@ time windows. That shared data is what makes their evidence comparable.
 
 - *coincidence*: the effect behaves the same throughout.
 - a *cause*: the effect behaves differently in windows where the cause's
-  condition held than in windows where it did not.
+  condition held than in windows where it did not. Causes are not exclusive:
+  two can both be real.
 - *unlisted*: the effect varies from one stretch of time to the next, for a
   reason nobody has proposed.
 
@@ -80,6 +81,9 @@ def autocorrelation_discount(y: np.ndarray, phase: np.ndarray | None = None) -> 
     return (1 - rho) / (1 + rho)
 
 
+MAX_JOINT = 12  # causes considered in combination; the rest are judged singly
+
+
 def compare(
     y: np.ndarray,
     kind: str,
@@ -94,87 +98,149 @@ def compare(
     ``kind`` is bool, count or value. ``strata`` labels each window's block of
     the day; ``cells`` labels the stretch of time the unlisted-cause model lets
     vary. Returns a result per rival id, and facts about the comparison.
+
+    More than one cause can be real at once, so the models compared are
+    coincidence, the unlisted cause, each cause alone and each pair of causes
+    together. A cause's posterior is the total probability of the models that
+    include it. Coincidence and the unlisted cause exclude everything else.
     """
     family = FAMILIES[kind](y)
     rng = np.random.default_rng(seed)
     discount = autocorrelation_discount(y.astype(float), phase)
-    groups = [np.flatnonzero(strata == s) for s in np.unique(strata)]
+    _, stratum = np.unique(strata, return_inverse=True)
+    by_id = {r.id: r for r in rivals}
+    causes = [r for r in rivals if r.kind == "cause"]
 
     results: dict[int, Result] = {}
+    # Each model: (ids of the causes in it, log evidence, prior weight).
+    models: list[tuple[tuple[int, ...], float, float]] = []
+    other: list[tuple[int, float, float]] = []  # coincidence and the unlisted cause
     for rival in rivals:
+        weight = max(rival.prior, 0.0)
         if rival.kind == "null":
-            results[rival.id] = Result(sum(family.logml(y[g]) for g in groups))
+            evidence, _ = _joint(y, family, [], stratum, rng)
+            results[rival.id] = Result(evidence)
+            models.append(((), evidence, weight))
         elif rival.kind == "catch_all":
-            total = 0.0
-            for c in np.unique(cells):
-                total += family.logml(y[cells == c])
-            results[rival.id] = Result(total, detail={"stretches": int(len(np.unique(cells)))})
+            evidence = sum(family.logml(y[cells == c]) for c in np.unique(cells))
+            results[rival.id] = Result(evidence, detail={"stretches": int(len(np.unique(cells)))})
+            other.append((rival.id, evidence, weight))
         else:
-            results[rival.id] = _cause(y, family, rival, groups, rng)
+            evidence, detail = _joint(y, family, [rival], stratum, rng)
+            results[rival.id] = Result(evidence, detail=detail)
+            models.append(((rival.id,), evidence, weight))
+    if not any(ids == () for ids, _, _ in models):
+        models.append(((), _joint(y, family, [], stratum, rng)[0], 1.0))
 
-    weights = np.array([max(r.prior, 0.0) for r in rivals], dtype=float)
-    logs = np.array([results[r.id].log_evidence for r in rivals]) * discount
+    strongest = sorted(causes, key=lambda r: -results[r.id].log_evidence)[:MAX_JOINT]
+    for i, first in enumerate(strongest):
+        for second in strongest[i + 1 :]:
+            evidence, _ = _joint(y, family, [first, second], stratum, rng)
+            models.append(((first.id, second.id), evidence, max(first.prior, 0) * max(second.prior, 0)))
+
+    logs = np.array([e for _, e, _ in models] + [e for _, e, _ in other]) * discount
+    weights = np.array([w for _, _, w in models] + [w for _, _, w in other], dtype=float)
     with np.errstate(divide="ignore"):
         score = np.log(weights) + logs
     score -= score.max()
     posterior = np.exp(score)
     posterior /= posterior.sum()
-    for rival, p in zip(rivals, posterior):
-        results[rival.id].posterior = float(p)
-    return results, {"windows": int(len(y)), "family": family.name, "discount": round(discount, 4)}
+
+    for rival in rivals:
+        results[rival.id].posterior = 0.0
+    ranked = []
+    for (ids, _, _), p in zip(models, posterior):
+        ranked.append({"causes": list(ids), "posterior": round(float(p), 4)})
+        if not ids:
+            null = next((r for r in rivals if r.kind == "null"), None)
+            if null:
+                results[null.id].posterior = float(p)
+        for i in ids:
+            results[i].posterior += float(p)
+    for (rid, _, _), p in zip(other, posterior[len(models) :]):
+        results[rid].posterior = float(p)
+    for r in causes:
+        results[r.id].posterior = min(results[r.id].posterior, 1.0)
+    ranked.sort(key=lambda m: -m["posterior"])
+    return results, {
+        "windows": int(len(y)),
+        "family": family.name,
+        "discount": round(discount, 4),
+        "models": [m for m in ranked[:5] if m["posterior"] >= 0.001],
+    }
 
 
-def _cause(y, family, rival: Rival, groups: list[np.ndarray], rng) -> Result:
-    held = rival.condition
-    total = 0.0
-    agree: list[float] = []
-    contrasts = 0  # strata in which the condition both held and did not
-    gap_sum = weight_sum = 0.0
-    for g in groups:
-        on, off = y[g][held[g]], y[g][~held[g]]
-        if len(on) and len(off):
+def _joint(y, family, members: list[Rival], stratum: np.ndarray, rng) -> tuple[float, dict[str, Any]]:
+    """Evidence for the model in which the effect depends on exactly these
+    causes' conditions (none of them: coincidence), within each part of the day.
+
+    The windows are split by part of the day and by which conditions held, and
+    each split gets its own level. Returns the log evidence and, for a single
+    cause, the facts reported about it."""
+    label = stratum.astype(np.int64)
+    for r in members:
+        label = label * 2 + r.condition
+    total = sum(family.logml(y[label == v]) for v in np.unique(label))
+
+    detail: dict[str, Any] = {}
+    for k, rival in enumerate(members):
+        held = rival.condition
+        # Compare like with like: same part of the day, same state of the
+        # other cause in the model.
+        rest = stratum.astype(np.int64)
+        for j, r in enumerate(members):
+            if j != k:
+                rest = rest * 2 + r.condition
+        agree: list[float] = []
+        contrasts = 0
+        gap_sum = weight_sum = 0.0
+        for g in np.unique(rest):
+            on, off = y[(rest == g) & held], y[(rest == g) & ~held]
+            if not (len(on) and len(off)):
+                continue
             contrasts += 1
             weight = len(on) * len(off) / (len(on) + len(off))
             gap_sum += weight * (family.level(on) - family.level(off))
             weight_sum += weight
-        total += family.logml(on) + family.logml(off)
-        if rival.direction and len(on) and len(off):
-            a = family.sample(on, rng, DIRECTION_SAMPLES)
-            b = family.sample(off, rng, DIRECTION_SAMPLES)
-            gap = a - b if rival.direction == "increases" else b - a
-            # Probability the effect moves the claimed way, from a normal
-            # approximation so that it stays meaningful when it is tiny.
-            log_p = _log_normal_cdf(float(gap.mean()) / max(float(gap.std()), 1e-12))
-            # Claiming a direction halves what the model allows, so being right
-            # earns up to a factor of two and being wrong costs all the
-            # evidence that the two regimes differ.
-            total += log(2) + log_p
-            agree.append(float(np.exp(log_p)))
-    on, off = y[held], y[~held]
-    detail: dict[str, Any] = {
-        "windows_condition_held": int(len(on)),
-        "windows_condition_not_held": int(len(off)),
-        "effect_when_held": family.level(on),
-        "effect_when_not_held": family.level(off),
-        "unit": family.unit,
-    }
-    if weight_sum:
-        # The difference the condition makes, comparing like with like: an
-        # average of the differences seen within each part of the day.
-        detail["difference"] = gap_sum / weight_sum
-    if family.name != "normal":
-        detail["effect_events_when_held"] = float(on.sum())
-    if agree:
-        detail["direction_probability"] = round(float(np.mean(agree)), 3)
-    if not len(on) or not len(off):
-        # With the condition never (or always) holding, the data cannot tell
-        # this rival from coincidence, and it keeps only its prior share.
-        detail["untestable"] = "condition never held" if not len(on) else "condition always held"
-    elif not contrasts:
-        # The condition follows the clock exactly, so its effect cannot be
-        # told apart from the time of day.
-        detail["untestable"] = "condition only varies with the time of day"
-    return Result(total, detail=detail)
+            if rival.direction:
+                a = family.sample(on, rng, DIRECTION_SAMPLES)
+                b = family.sample(off, rng, DIRECTION_SAMPLES)
+                gap = a - b if rival.direction == "increases" else b - a
+                # Probability the effect moves the claimed way, from a normal
+                # approximation so that it stays meaningful when it is tiny.
+                log_p = _log_normal_cdf(float(gap.mean()) / max(float(gap.std()), 1e-12))
+                # Claiming a direction halves what the model allows, so being
+                # right earns up to a factor of two and being wrong costs all
+                # the evidence that the two regimes differ.
+                total += log(2) + log_p
+                agree.append(float(np.exp(log_p)))
+        if len(members) > 1:
+            continue
+        on, off = y[held], y[~held]
+        detail = {
+            "windows_condition_held": int(len(on)),
+            "windows_condition_not_held": int(len(off)),
+            "effect_when_held": family.level(on),
+            "effect_when_not_held": family.level(off),
+            "unit": family.unit,
+        }
+        if weight_sum:
+            # The difference the condition makes, comparing like with like: an
+            # average of the differences seen within each part of the day.
+            detail["difference"] = gap_sum / weight_sum
+        if family.name != "normal":
+            detail["effect_events_when_held"] = float(on.sum())
+        if agree:
+            detail["direction_probability"] = round(float(np.mean(agree)), 3)
+        if not len(on) or not len(off):
+            # With the condition never (or always) holding, the data cannot
+            # speak to this cause, and it keeps its prior.
+            detail["untestable"] = "condition never held" if not len(on) else "condition always held"
+        elif not contrasts:
+            # The condition follows the clock exactly, so its effect cannot be
+            # told apart from the time of day.
+            detail["untestable"] = "condition only varies with the time of day"
+    return float(total), detail
 
 
 def enough_support(result: Result, windows: int) -> bool:

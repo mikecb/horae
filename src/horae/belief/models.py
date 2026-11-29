@@ -112,6 +112,68 @@ class RivalSet(BaseModel):
     evidence: dict[str, Any] | None = Field(default=None, description="The latest test.")
 
 
+class InterventionIn(BaseModel):
+    """A stretch in which a hypothesis's condition was deliberately held on or off."""
+
+    hypothesis_id: int
+    since: datetime
+    until: datetime
+    held: bool = Field(description="True if the condition was held on, false if held off.")
+    recommendation_id: int | None = None
+    note: str | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> "InterventionIn":
+        self.since, self.until = to_utc(self.since), to_utc(self.until)
+        if self.until <= self.since:
+            raise ValueError("until must be after since")
+        return self
+
+
+class Intervention(BaseModel):
+    id: int
+    rival_set_id: int
+    hypothesis_id: int
+    since: datetime
+    until: datetime
+    held: bool
+    recommendation_id: int | None = None
+    note: str | None = None
+    created: datetime
+
+
+class Recommendation(BaseModel):
+    """Something Horae suggests a person do. Horae itself does nothing."""
+
+    id: int
+    rival_set_id: int
+    hypothesis_id: int | None = None
+    kind: Literal["test", "remedy", "investigate"]
+    title: str
+    reason: str
+    plan: dict[str, Any] | None = None
+    lever: str | None = Field(default=None, description="The declared lever this relies on, as pack/id.")
+    effort: int | None = Field(default=None, description="1 (trivial) to 5 (a project).")
+    risk: str | None = None
+    expected_information_bits: float | None = None
+    chance_decisive: float | None = Field(
+        default=None, description="Chance the test settles whether the condition is a cause."
+    )
+    score: float
+    posterior_at: float | None = Field(
+        default=None, description="The hypothesis's probability when this was last recommended."
+    )
+    status: Literal["open", "accepted", "rejected", "done", "withdrawn"]
+    outcome: str | None = None
+    created: datetime
+    updated: datetime
+    decided_at: datetime | None = None
+
+
+class Decision(BaseModel):
+    note: str | None = Field(default=None, description="Why, or what happened.")
+
+
 class RivalSetPatch(BaseModel):
     status: Literal["open", "closed"]
 
