@@ -1,0 +1,148 @@
+# Home Assistant integration: build brief
+
+This is a brief for building the Horae integration for Home Assistant. The integration
+lives in **its own repository**, not this one. Horae has no Home Assistant dependency,
+and the integration has no Horae code: the two meet only at Horae's HTTP API.
+
+If you are an agent asked to build the integration, read this file and `design.md`
+(sections 4.1, 7, 8 and 10.1) first.
+
+Status: stub. Horae's API is not implemented yet. Paths and payloads below are
+provisional; once Horae is running, the OpenAPI document at `/v1/openapi.json` is
+authoritative and this file should be corrected to match it.
+
+## What the integration is for
+
+1. **Send** Home Assistant data to Horae.
+2. **Show** what Horae concludes inside Home Assistant.
+3. **Carry out** actions Horae requests, once Horae reaches that stage.
+
+## Shape
+
+- A custom integration (`custom_components/horae`), installable through HACS.
+- Set up through the UI with a config flow. No YAML configuration.
+- Local push. All calls are asynchronous and use Home Assistant's shared HTTP session.
+- One config entry per Horae server.
+
+## Configuration
+
+Config flow asks for:
+
+- Horae base URL.
+- Bearer token.
+
+It validates both by calling `GET /v1/health`.
+
+Options flow lets the user choose:
+
+- Which entities to forward, by entity, area, domain or label.
+- Whether to forward Home Assistant's own health events (see "System events").
+- Whether to run a history back-fill, and how many days.
+
+## 1. Sending data
+
+### State changes
+
+Listen for state changes on the selected entities and forward them to
+`POST /v1/events`.
+
+- Batch: flush every few seconds or when the batch is full.
+- Buffer on failure and retry with backoff. Bound the buffer and drop oldest first;
+  report drops as a diagnostic sensor.
+- Send numeric states as readings and everything else as events.
+- Include the attributes that carry meaning for the entity type. For `climate`
+  entities this means current temperature, target temperature (and high/low targets),
+  HVAC mode, HVAC action, fan mode and humidity.
+- Treat `unavailable` and `unknown` as events in their own right. Horae uses gaps as
+  evidence.
+
+Provisional event payload:
+
+```json
+{
+  "events": [
+    {
+      "time": "2026-11-29T14:03:11.482Z",
+      "source": "home_assistant",
+      "entity": "sensor.living_room_temperature",
+      "kind": "reading",
+      "value": 21.4,
+      "unit": "°C",
+      "attributes": {"device_class": "temperature"}
+    }
+  ]
+}
+```
+
+### Entities and topology
+
+On setup and whenever the registries change, send the selected entities with their
+device, area, integration and, where known, network identifiers (MAC and IP address)
+to `/v1/entities` and `/v1/relations`. The network identifiers let Horae join a Home
+Assistant device to a UniFi client.
+
+Home Assistant does not know which HVAC unit serves which room. That mapping is
+declared in Horae's HVAC domain pack, not here.
+
+### System events
+
+Forward, when enabled:
+
+- Home Assistant start and stop.
+- Core, OS, add-on and integration version changes.
+- Config entry state changes: setup failures, retries, reloads.
+- Error and warning entries from the system log.
+
+These are the change events and failure signals for Horae's SRE domain.
+
+### Back-fill
+
+A service, `horae.backfill`, reads history from the recorder and sends it to
+`POST /v1/backfill` in time-ordered chunks. Use full-resolution states where the
+recorder still has them and long-term statistics for older periods, and label each
+chunk with which it is. It must be resumable and must not block the event loop.
+
+## 2. Showing Horae's conclusions
+
+Subscribe to `GET /v1/stream` and reconnect on failure, falling back to polling.
+
+Expose:
+
+- A binary sensor for whether Horae is reachable, with model backend status as
+  attributes.
+- A sensor for the count of open anomalies.
+- A sensor for the leading hypothesis, with its probability, rivals and a link to the
+  evidence as attributes.
+- Recommendations as repair issues or persistent notifications, each with accept and
+  reject, which call `/v1/recommendations`.
+- Home Assistant events (`horae_anomaly`, `horae_recommendation`) so users can build
+  their own automations and notifications.
+
+Wording must carry Horae's own distinction between "associated with" and "causes".
+
+## 3. Carrying out actions (later)
+
+Not needed for the first version. Design for it so it can be added without rework.
+
+- Horae publishes action requests on `/v1/actions`. It never calls Home Assistant.
+- The integration maps each request to a Home Assistant service call from an
+  allow-list the user configures. Anything not on the list is refused.
+- Until the user enables automatic execution for an action type, each request needs
+  approval in Home Assistant.
+- Report the outcome, including failure and refusal, back to `/v1/actions`.
+
+## Out of scope
+
+- Any analysis. The integration forwards and displays; Horae reasons.
+- UniFi data. Horae collects that itself.
+- Dashboards beyond the entities above.
+
+## Done when
+
+- Config flow, options flow and diagnostics work, and credentials can be re-entered.
+- Selected state changes reach Horae within a few seconds and survive a Horae outage
+  of at least an hour without loss.
+- A 90-day back-fill completes and can resume after a restart.
+- Sensors and recommendations update from the stream.
+- Tests run against a mocked Horae API using the standard Home Assistant custom
+  component test tooling.

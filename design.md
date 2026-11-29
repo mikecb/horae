@@ -36,10 +36,11 @@ allowed actions, which live in *domain packs*.
 |---|---|
 | Autonomy | Staged. Advise first; the action interface is designed now so approved and then closed-loop actions can be added. |
 | First domains | HVAC and SRE, built together to keep the core honest. |
+| First targets | HVAC as seen by Home Assistant; for SRE, the UniFi network and the Home Assistant instance with its integrations. |
 | Deployment | Single node, self-hosted, embedded storage. Must be able to grow later. |
 | Model hosting | The GPU is on a separate machine, so all model inference is reached over the network (section 6.4). |
-| LLM providers | Hosted models are allowed; event data may leave the site. Ollama is supported as a local option. |
-| Interface | An HTTP API only. Home Assistant talks to it through an integration kept in a separate repository; this repository has no Home Assistant dependency. |
+| LLM providers | Anthropic for hosted models, preferably on a subscription by running through Claude Code, otherwise by API key. Ollama is supported as a local option. Event data may leave the site. |
+| Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/integrations/home-assistant.md`; this repository has no Home Assistant dependency. |
 | Language | Python, with a rewrite of hot paths later if performance requires. |
 | Time-series model | TimesFM, behind a forecaster interface. |
 | Decision model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). |
@@ -93,7 +94,10 @@ and the result updates their posteriors.
 - A generic HTTP ingest API for events and readings. This is how Home Assistant data
   arrives: the external integration pushes state changes to it. Horae never calls
   Home Assistant itself.
-- Adapters for syslog and MQTT later.
+- A syslog listener, needed from the start for UniFi devices.
+- A back-fill path on the HTTP API for loading history in bulk, marked so it does not
+  trigger live anomaly alerts.
+- MQTT later.
 - Change events (deploys, config changes, setpoint changes, schedule changes) are
   first-class. In every domain they are the most common true cause, so losing them
   cripples the rest of the pipeline.
@@ -231,11 +235,19 @@ run behind the same interface.
 Horae's core runs without a GPU. Every model is a network client behind its interface.
 
 - **LLM**: a provider interface with three backends.
+  - *Claude Code*, the preferred hosted route. Horae runs Claude Code headless as a
+    subprocess on a machine logged in to the subscription, passes the prompt and reads
+    back structured output. No tools are granted to it: it is used as a text-in,
+    JSON-out model, and all evidence gathering stays in Horae.
+  - *Anthropic API* by key, for when the subscription route is unavailable or rate
+    limited.
   - *Ollama* on the GPU machine, for local use.
-  - *Hosted, by API key.*
-  - *Hosted, by subscription*, which is the preferred hosted route. Whether a
-    subscription can back an unattended service depends on the provider's terms and
-    tooling, so this is open question 2 and the API-key backend is built first.
+
+  All three return the same structured proposal format, validated against a schema,
+  so the pipeline does not care which one answered. Subscription usage limits make
+  the Claude Code backend unsuitable for bursts, so calls are queued and capped per
+  hour, with fallback to another backend when configured. That the subscription's
+  terms cover an unattended service should be confirmed before relying on it.
 - **TimesFM**: Ollama serves language models, not TimesFM, so the GPU machine also
   runs a small forecast server that ships with this repository. The core falls back
   to the seasonal baseline when it is unreachable.
@@ -266,33 +278,53 @@ Design rules that apply from stage 1 so later stages need no rework:
 ### 8.1 HVAC
 
 - **Sources**, all pushed by the external Home Assistant integration: HVAC running
-  status, indoor temperature and humidity at several locations, outdoor temperature
-  and humidity, and power usage.
+  status, thermostat setpoint and mode, indoor temperature and humidity at several
+  locations, outdoor temperature and humidity, and power usage.
+- **History**: about 90 days can be back-filled. That covers one season at most, so
+  seasonal priors start weak and the pack should say so in its reports until a full
+  heating and cooling cycle has been observed.
 - **Topology**: Home Assistant does not describe which equipment serves which space,
   so the pack declares it in a small config file: rooms, the sensors in each, and the
   unit that conditions them. Entity names follow Brick terms so a fuller model can
   replace it later.
-- **Hypothesis templates**, limited to what these signals can distinguish: short
-  cycling, falling capacity (longer runtime for the same temperature change at the
-  same outdoor conditions), a room that lags or overshoots the others, sensor drift
-  against neighbouring sensors, humidity not falling during cooling, and power draw
-  out of line with running status.
+- **Hypothesis templates**, limited to what these signals can distinguish: failure to
+  reach setpoint, short cycling, falling capacity (longer runtime for the same
+  temperature change at the same outdoor conditions), a room that lags or overshoots
+  the others, sensor drift against neighbouring sensors, humidity not falling during
+  cooling, and power draw out of line with running status.
 - **Actions**: none at stage 1. Later: setpoint and schedule changes within comfort
   limits, requested through the API and carried out by the integration.
 - **Objective**: energy per degree-day at held comfort.
 
-Setpoints and occupancy are not in the initial data. Without setpoints Horae cannot
-tell "the system failed to reach its target" from "the target changed", so adding the
-thermostat setpoint is the most valuable next signal (open question 1).
+Occupancy is not in the initial data, so schedule-versus-occupancy hypotheses wait
+until it is.
 
 ### 8.2 SRE
 
-- **Sources**: OTLP logs, metrics and traces; deploy and config change events.
-- **Topology**: service call graph from traces, plus host and cluster containment.
-- **Hypothesis templates**: bad deploy, resource exhaustion, dependency failure,
-  traffic shift, noisy neighbour.
-- **Actions**: none at stage 1. Later: rollback, restart, scale.
-- **Objective**: time to correct root cause.
+The first target is a home network and the automation platform that depends on it.
+
+- **Sources**
+  - *UniFi*: device syslog into Horae's syslog listener, plus an optional poller in
+    this repository for the controller's device, client and event data.
+  - *Home Assistant*, pushed by the external integration: its error log, integration
+    load and setup failures, entities becoming unavailable, restarts, and version
+    updates of the core and of integrations.
+  - *Change events* from both: firmware and software updates, configuration changes,
+    restarts.
+- **Topology**: UniFi supplies gateway, switches, access points and the clients on
+  each. Home Assistant supplies integrations, their devices and entities. Joining the
+  two (which Home Assistant device is which network client) is the valuable part,
+  since it lets Horae explain an unavailable entity by a network event.
+- **Hypothesis templates**: internet uplink degraded, access point or switch port
+  failing, poor signal or roaming for a client, address conflict or lease exhaustion,
+  a firmware or software update broke something, a cloud service an integration
+  depends on is down, a device dropped off the network.
+- **Actions**: none at stage 1. Later: reload an integration, restart a device.
+- **Objective**: time to correct root cause, and fewer hours of unavailable entities.
+
+This target also links the two domains: a thermostat that goes unavailable is an SRE
+event that degrades HVAC data, and Horae should treat a gap in data as evidence about
+the network, not about the equipment.
 
 ### 8.3 Security operations (later)
 
@@ -302,8 +334,11 @@ source, and sources can be weighted for trust.
 
 ## 9. Evaluation
 
-- **SRE**: public root-cause benchmarks and fault-injection datasets with labelled
-  causes. Metric: correct cause ranked first or in the top three.
+- **SRE**: the home network has no labelled incidents, so evaluation has two parts.
+  Public root-cause benchmarks with labelled causes test the core offline. On the
+  real network, faults are injected by hand (unplug an access point, block a client,
+  disable an integration) and logged as ground truth. Metric: correct cause ranked
+  first or in the top three.
 - **HVAC**: faults injected in simulation or on real equipment (for example, forcing a
   damper), plus measured energy against a TimesFM counterfactual.
 - **Calibration**, in both: when Horae says 80%, it should be right about 80% of the
@@ -326,16 +361,20 @@ source, and sources can be weighted for trust.
 The HTTP API is the only way in or out, and is versioned from the start because an
 external integration depends on it.
 
-| Area | Purpose |
-|---|---|
-| Ingest | Push events and readings, singly or in batches. |
-| Entities and topology | Declare and read entities and their relations. |
-| Anomalies | List and read detected anomalies. |
-| Hypotheses | List and read hypotheses with their posterior, rivals and evidence. |
-| Recommendations | List recommended tests and actions with reasons; accept or reject them. |
-| Action requests | Stage 2+: actions Horae wants carried out, and a way to report the result. |
-| Subscriptions | A webhook or event stream so a client hears about new anomalies and recommendations without polling. |
-| Health | Status of stores, model backends and ingest lag. |
+Paths are provisional until the API is implemented. After that, the OpenAPI document
+Horae serves at `/v1/openapi.json` is authoritative.
+
+| Area | Provisional path | Purpose |
+|---|---|---|
+| Ingest | `POST /v1/events` | Push events and readings, singly or in batches. |
+| Back-fill | `POST /v1/backfill` | Load history in bulk without raising live alerts. |
+| Entities and topology | `/v1/entities`, `/v1/relations` | Declare and read entities and their relations. |
+| Anomalies | `GET /v1/anomalies` | List and read detected anomalies. |
+| Hypotheses | `GET /v1/hypotheses` | List and read hypotheses with their posterior, rivals and evidence. |
+| Recommendations | `/v1/recommendations` | List recommended tests and actions with reasons; accept or reject them. |
+| Action requests | `/v1/actions` | Stage 2+: actions Horae wants carried out, and a way to report the result. |
+| Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about new anomalies and recommendations without polling. |
+| Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
 
 Horae never reaches into the target system. At stage 2 and beyond it publishes an
 action request, and the client (the Home Assistant integration, for HVAC) performs it
@@ -345,7 +384,8 @@ Authentication is a bearer token per client.
 
 ## 11. Milestones
 
-1. **Skeleton**: event model, stores, HTTP and OTLP ingest, read API, template mining.
+1. **Skeleton**: event model, stores, HTTP and syslog ingest, back-fill, read API,
+   template mining. OTLP ingest follows when a source needs it.
 2. **Detect**: baseline and TimesFM forecasters, anomaly records, replay harness.
 3. **Believe**: hypothesis records, likelihood library, rival sets, posterior updates
    from historical queries.
@@ -370,14 +410,13 @@ Authentication is a bearer token per client.
 
 ## 13. Open questions
 
-1. Can the thermostat setpoint and mode be added to the HVAC data? (section 8.1)
-2. Which hosted LLM provider, and does its subscription permit use from an unattended
-   service? (section 6.4)
-3. What is the first SRE target: a real system of yours, or public benchmark data only?
-4. How much history does Home Assistant hold that could be back-filled at the start?
-   Priors and baselines are much better with a full heating and cooling season.
-5. Where does the Home Assistant integration live, and who builds it? The API in
-   section 10.1 is its contract.
+1. Which UniFi console and devices are in use, and can they send remote syslog and
+   grant a read-only local account for the poller?
+2. Which machine runs the Horae core and the Claude Code login: the Home Assistant
+   host, the GPU machine or a third one?
+3. Is the 90 days of Home Assistant history full-resolution, or hourly summaries for
+   the older part? Hourly data is enough for baselines but not for short-cycling.
+4. Can occupancy or presence be added to the HVAC data later?
 
 ## 14. Prior work consulted
 
