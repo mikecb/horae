@@ -140,7 +140,7 @@ stream staying up.
 - Every other event is a notice that something changed, with ids in its JSON `data`:
   `anomaly.opened`, `anomaly.closed`, `rival_set.tested`, `recommendation.opened`,
   `recommendation.<status>`, `action.approved`, `action.due`, `action.<status>`,
-  `actions.halted`, `actions.resumed`. Refresh on any of them; new event names may be
+  `actions.halted`, `actions.resumed`, `objective.<status>`. Refresh on any of them; new event names may be
   added, so do not fail on one you do not know.
 - `resync` means events were dropped. Refresh everything.
 - Events are not replayed after a reconnect, so refresh on `hello` too.
@@ -168,6 +168,15 @@ Expose:
   itself when a live anomaly opens, so this is for asking again.
 - Each rival set's `notes`: remarks from the proposer that could not be made into a
   testable hypothesis. Show them as plain text, clearly apart from tested hypotheses.
+- Objectives (`GET /v1/objectives`, highest-ranked first): a sensor per objective whose
+  state is its `status.status` (`ok`, `at_risk`, `breached`, `unknown`), with the rest
+  of `status` as attributes. For a service-level objective show the error budget left;
+  for a budget, spent against cap and the projection. Creating and editing objectives
+  can be left to Horae's API at first.
+- Each anomaly's `importance` (`urgent`, `relevant`, `informational`). Notify by
+  default only for `urgent`, and let the user widen that.
+- Each recommendation's `effects`: what it would do to each objective, in that
+  objective's own units. Show them as a list. Do not add them up or convert them.
 - Home Assistant events (`horae_anomaly`, `horae_recommendation`) so users can build
   their own automations and notifications.
 

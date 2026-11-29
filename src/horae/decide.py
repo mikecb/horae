@@ -12,12 +12,14 @@ Horae only recommends. A person decides, acts, and reports back.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from math import exp
 from typing import Any
 
 import numpy as np
 
+from horae import objectives as goals
+from horae import signals
 from horae.belief.likelihood import FAMILIES
 from horae.belief.service import SUPPORTED
 from horae.packs import Lever
@@ -100,6 +102,8 @@ class Planner:
         self.meta = meta
         self.levers = levers
         self.actions_enabled = actions_enabled
+        # Set by the runtime. Without it, recommendations are ranked as before.
+        self.objectives: goals.Objectives | None = None
 
     def lever_for(self, condition: dict[str, Any]) -> Lever | None:
         return next((lv for lv in self.levers if lv.fits(condition)), None)
@@ -211,32 +215,82 @@ class Planner:
                     }
                 )
 
+        # What the objectives on this effect's series make of removing the
+        # condition, and of testing it.
+        touched: list[dict[str, Any]] = []
+        on_remedy: list[dict[str, Any]] = []
+        on_test: list[dict[str, Any]] = []
+        now = data.get("now") or datetime.now(UTC)
+        test = out[0] if out else None
+        if self.objectives and rs["effect"].get("kind") == "series":
+            touched = self.objectives.touching(rs["effect"]["series"])
+            on_remedy, on_test = goals.effects(
+                touched,
+                y,
+                held,
+                rs["window_seconds"],
+                causal,
+                test["plan"]["windows_held"] if test else 0,
+                test["plan"]["windows_not_held"] if test else 0,
+                now,
+            )
+        fix = goals.weigh_remedy(touched, on_remedy)
+
+        if test and touched:
+            spent = {o["id"]: self.objectives.test_spending(o, now) for o in touched}
+            allowed = goals.weigh_test(touched, on_test, spent)
+            test["effects"] = on_test
+            if not allowed["eligible"]:
+                out.clear()  # the test would cost more than the objectives permit
+                test = None
+
         advice = lever.remedy_for(h["condition"])
         difference = float(y[held].mean() - y[~held].mean()) if held.any() and (~held).any() else 0.0
         unwanted = anomaly is not None and (difference > 0) == (anomaly["direction"] == "high")
-        if advice and h["status"] == "supported" and belief >= SUPPORTED and unwanted:
+        supported = h["status"] == "supported" and belief >= SUPPORTED
+        # A cheap fix for something in trouble is done at once. Anything dearer,
+        # or in no hurry, is worth a test first.
+        act_now = fix["tier"] >= 2 and lever.effort <= 2
+        remedy = None
+        if advice and supported and fix["eligible"] and (unwanted or fix["tier"] >= 1):
             sure = (
                 "shown by a deliberate test"
                 if h["basis"] == "interventional"
                 else "associated, not yet shown to cause it"
             )
             when = h["condition"].get("time")
-            out.append(
-                {
-                    **common,
-                    "kind": "remedy",
-                    "title": advice.format(name=name, time=when),
-                    "reason": (
-                        f"“{h['title']}” is supported at {belief:.0%} ({sure}). When it holds, the effect is "
-                        f"{difference:+.3g} per window, in the direction of the anomaly that raised this."
-                    ),
-                    "plan": {"steps": advice.format(name=name, time=when)},
-                    "expected_information_bits": None,
-                    "chance_decisive": None,
-                    # A remedy for a supported cause outranks any test.
-                    "score": round(1 + belief / (1 + lever.effort), 4),
-                }
+            reason = (
+                f"“{h['title']}” is supported at {belief:.0%} ({sure}). When it holds, the effect is "
+                f"{difference:+.3g} per window"
             )
+            reason += ", in the direction of the anomaly that raised this." if unwanted else "."
+            if fix["tier"] >= 2:
+                reason += f" It serves “{fix['why']}”, which is in trouble."
+            elif fix["tier"] == 1:
+                reason += f" It saves on “{fix['why']}”."
+            if fix["trade"]:
+                reason += " It helps one objective at the cost of another of the same rank: your call."
+            remedy = {
+                **common,
+                "kind": "remedy",
+                "title": advice.format(name=name, time=when),
+                "reason": reason,
+                "plan": {"steps": advice.format(name=name, time=when), "predicted_change": -difference},
+                "expected_information_bits": None,
+                "chance_decisive": None,
+                "effects": on_remedy or None,
+                # With no objective in play, a remedy for a supported cause
+                # outranks any test. With one, urgency decides.
+                "score": round(
+                    10 * fix["tier"] + fix["helps"] if fix["tier"] else 1 + belief / (1 + lever.effort), 4
+                ),
+            }
+            out.append(remedy)
+
+        if test and fix["tier"] >= 1 and fix["eligible"] and not (remedy and act_now):
+            # The objective can wait, or the fix is not cheap: find out first.
+            test["score"] = round(10 * fix["tier"] + 1 + min(test["expected_information_bits"], 1.0) / 10, 4)
+            test["reason"] += f" It bears on “{fix['why']}”, so it is worth settling before acting."
         return out
 
     @staticmethod
@@ -277,4 +331,53 @@ class Planner:
         if outcome:
             changes["outcome"] = outcome
         self.meta.update_recommendation(rec_id, changes)
+        if status == "done":
+            self.remedy_done(rec, now)
         return self.meta.get_recommendation(rec_id)
+
+    # Predicted against realized
+
+    OUTCOME_WINDOWS = 6  # windows before and after a remedy that are compared
+
+    def _level(self, series: str, start: datetime, end: datetime) -> float | None:
+        ctx = self.objectives.ctx
+        lo, hi = int(start.timestamp()) // ctx.bucket, int(end.timestamp()) // ctx.bucket
+        if hi <= lo:
+            return None
+        values, _ = signals.evaluate({"kind": "series", "series": series}, ctx, lo, hi)
+        values = values[np.isfinite(values)]
+        return float(values.mean()) if len(values) else None
+
+    def remedy_done(self, rec: dict[str, Any], now: datetime) -> None:
+        """Note what a remedy was predicted to do, so it can be held to it."""
+        rs = self.meta.get_rival_set(rec["rival_set_id"])
+        if rec["kind"] != "remedy" or self.objectives is None or rs["effect"].get("kind") != "series":
+            return
+        span = timedelta(seconds=self.OUTCOME_WINDOWS * rs["window_seconds"])
+        series = rs["effect"]["series"]
+        self.meta.insert_outcome(
+            {
+                "recommendation_id": rec["id"],
+                "rival_set_id": rs["id"],
+                "series": series,
+                "predicted_change": (rec.get("plan") or {}).get("predicted_change"),
+                "baseline": self._level(series, now - span, now),
+                "window_seconds": rs["window_seconds"],
+                "done_at": now.isoformat(),
+                "due_at": (now + span).isoformat(),
+            }
+        )
+
+    def measure_outcomes(self, now: datetime) -> int:
+        """Fill in what was actually seen after each remedy whose time is up."""
+        measured = 0
+        for o in self.meta.list_outcomes(pending=True):
+            if o["due_at"] > now.isoformat() or self.objectives is None:
+                continue
+            after = self._level(
+                o["series"], datetime.fromisoformat(o["done_at"]), datetime.fromisoformat(o["due_at"])
+            )
+            realized = after - o["baseline"] if after is not None and o["baseline"] is not None else None
+            self.meta.update_outcome(o["id"], {"realized_change": realized, "measured_at": now.isoformat()})
+            measured += 1
+        return measured

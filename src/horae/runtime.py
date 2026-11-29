@@ -21,6 +21,7 @@ from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, Sea
 from horae.ingest.syslog import SyslogServer
 from horae.models import EventIn, IngestResult
 from horae.normalize import Templater
+from horae.objectives import Objectives
 from horae.pipeline import Pipeline
 from horae.propose import PROPOSAL_SCHEMA, SYSTEM_PROMPT, Proposer
 from horae.replay import Injection, run_replay
@@ -72,6 +73,9 @@ class Runtime:
         self._believe: asyncio.Task | None = None
         self.levers = packs.load(Path(settings.packs_dir) if settings.packs_dir else None)
         self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
+        self.objectives = Objectives(self.meta, self.beliefs.ctx)
+        self.planner.objectives = self.objectives
+        self._objectives: asyncio.Task | None = None
         self.actions = Actions(self.events, self.meta, self.beliefs, self.planner, settings.actions)
         self._act: asyncio.Task | None = None
         # Every test of a rival set is followed by a fresh look at what to recommend.
@@ -110,6 +114,7 @@ class Runtime:
             await self.syslog.start()
         if s.retention_days > 0:
             self._retention = asyncio.create_task(self._retention_loop())
+        self._objectives = asyncio.create_task(self._objectives_loop())
         if self.actions.enabled:
             self._act = asyncio.create_task(self._act_loop())
         if s.detect_enabled:
@@ -132,6 +137,7 @@ class Runtime:
             self._believe,
             self._investigate,
             self._act,
+            self._objectives,
             self._replay_task,
             *self._llm_tasks,
         ):
@@ -156,6 +162,17 @@ class Runtime:
             except Exception:
                 log.exception("detection pass failed")
             await asyncio.sleep(30)
+
+    async def _objectives_loop(self) -> None:
+        """Keep each objective's standing current, and measure remedies whose time is up."""
+        while True:
+            try:
+                now = datetime.now(UTC)
+                await self.write(self.objectives.refresh, now)
+                await self.write(self.planner.measure_outcomes, now)
+            except Exception:
+                log.exception("refreshing objectives failed")
+            await asyncio.sleep(60)
 
     async def _act_loop(self) -> None:
         """Give up on actions that no client picked up or reported on."""

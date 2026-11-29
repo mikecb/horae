@@ -139,6 +139,16 @@ class Anomaly(BaseModel):
     peak_expected: float | None = None
     model: str = Field(description="Forecaster that produced the expectation.")
     origin: Literal["live", "replay"] = "live"
+    objectives: list[int] = Field(
+        default_factory=list, description="Objectives defined on this anomaly's series."
+    )
+    importance: Literal["urgent", "relevant", "informational"] = Field(
+        default="informational",
+        description=(
+            "urgent: it touches an objective that is at risk or breached. relevant: it touches an "
+            "objective that is fine. informational: it touches none."
+        ),
+    )
 
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> Anomaly:

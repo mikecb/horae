@@ -53,6 +53,7 @@ from horae.models import (
     Template,
     to_utc,
 )
+from horae.objectives import Objective, ObjectiveIn
 from horae.runtime import Runtime
 from horae.series import bucket_time, load_frame
 from horae.stream import MAX_SUBSCRIBERS
@@ -248,6 +249,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not await rt.write(rt.meta.delete_relation, subject, predicate, object):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such relation")
 
+    def _triaged(rt: Runtime, row: dict[str, Any]) -> Anomaly:
+        """An anomaly with the objectives it touches and what that makes it worth."""
+        touched = rt.objectives.touching(row["series"])
+        troubled = any(o["status"].get("status") in ("at_risk", "breached") for o in touched)
+        return Anomaly.from_row(
+            {
+                **row,
+                "objectives": [o["id"] for o in touched],
+                "importance": "urgent" if troubled else "relevant" if touched else "informational",
+            }
+        )
+
     # Series and anomalies
 
     @v1.get("/series", response_model=list[SeriesInfo], tags=["detect"])
@@ -311,14 +324,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             until=to_utc(until).isoformat() if until else None,
             limit=limit,
         )
-        return [Anomaly.from_row(r) for r in rows]
+        return [_triaged(rt, r) for r in rows]
 
     @v1.get("/anomalies/{anomaly_id}", response_model=Anomaly, tags=["detect"])
     async def get_anomaly(anomaly_id: int, rt: Rt) -> Anomaly:
         row = rt.meta.get_anomaly(anomaly_id)
         if row is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly")
-        return Anomaly.from_row(row)
+        return _triaged(rt, row)
 
     # Hypotheses
 
@@ -440,6 +453,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await rt.investigate(anomaly_id)
         except KeyError:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly") from None
+
+    # Objectives
+
+    @v1.post(
+        "/objectives", response_model=Objective, status_code=status.HTTP_201_CREATED, tags=["objectives"]
+    )
+    async def post_objective(body: ObjectiveIn, rt: Rt) -> dict[str, Any]:
+        """Declare a limit, a service-level objective or a budget.
+
+        Objectives are ranked, never added together: limits, then service-level
+        objectives, then budgets. Recommendations are chosen against them, and an
+        anomaly is urgent only if it touches one that is in trouble."""
+        return await rt.write(rt.objectives.create, body.model_dump(mode="json"))
+
+    @v1.get("/objectives", response_model=list[Objective], tags=["objectives"])
+    async def get_objectives(rt: Rt) -> list[dict[str, Any]]:
+        """Every objective with how it stands now, highest-ranked first."""
+        return rt.objectives.list()
+
+    @v1.get("/objectives/{objective_id}", response_model=Objective, tags=["objectives"])
+    async def get_objective(objective_id: int, rt: Rt) -> dict[str, Any]:
+        found = rt.objectives.get(objective_id)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such objective")
+        return found
+
+    @v1.put("/objectives/{objective_id}", response_model=Objective, tags=["objectives"])
+    async def put_objective(objective_id: int, body: ObjectiveIn, rt: Rt) -> dict[str, Any]:
+        """Replace an objective's declaration."""
+        if rt.meta.get_objective(objective_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such objective")
+        await rt.write(rt.meta.update_objective, objective_id, body.model_dump(mode="json"))
+        await rt.write(rt.objectives.refresh)
+        return rt.objectives.get(objective_id)
+
+    @v1.delete("/objectives/{objective_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["objectives"])
+    async def delete_objective(objective_id: int, rt: Rt) -> None:
+        if not await rt.write(rt.objectives.delete, objective_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such objective")
+
+    @v1.get("/outcomes", tags=["objectives"])
+    async def get_outcomes(rt: Rt, limit: Annotated[int, Query(ge=1, le=5000)] = 200) -> list[dict[str, Any]]:
+        """What each remedy that was carried out was predicted to change, and what
+        was then seen: the level of the effect in the six windows after against the
+        six before. It is a before-and-after comparison, not a controlled one."""
+        return rt.meta.list_outcomes(limit=limit)
 
     # Recommendations
 
@@ -652,8 +711,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         The first event is `hello`. After that each event names what changed and
         carries its id, for example `anomaly.opened`, `anomaly.closed`,
         `rival_set.tested`, `recommendation.opened`, `recommendation.<status>`,
-        `action.approved`, `action.due`, `action.<status>`, `actions.halted` and
-        `actions.resumed`. Fetch the record itself from its own endpoint.
+        `action.approved`, `action.due`, `action.<status>`, `actions.halted`,
+        `actions.resumed` and `objective.<status>`. Fetch the record itself from its own endpoint.
 
         `resync` means events were dropped because the client fell behind: refetch
         everything. A comment line is sent every 15 seconds to keep the connection
@@ -696,6 +755,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "in_progress": len(
                     [a for a in rt.meta.list_actions() if a["status"] in ("approved", "dispatched")]
                 ),
+            },
+            "objectives": {
+                state: sum(1 for st in rt.objectives.statuses.values() if st.get("status") == state)
+                for state in ("ok", "at_risk", "breached", "unknown")
             },
             "stream": {"clients": rt.stream.subscribers, "events_published": rt.stream.published},
             "llm": rt.llm.status() if rt.llm else {"backend": None, "error": rt.llm_error},

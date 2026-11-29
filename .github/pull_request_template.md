@@ -6,4 +6,4 @@
 
 - [ ] `ruff check .` and `ruff format --check .`
 - [ ] `pytest`
-- [ ] README, `design.md` and the Home Assistant brief still match the behaviour
+- [ ] The guides in `docs/`, `design.md` and the Home Assistant brief still match the behaviour

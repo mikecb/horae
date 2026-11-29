@@ -1,7 +1,8 @@
 # Horae: design
 
-Status: milestones 1 to 6 are built, which takes Horae to stage 2 (approved actions)
-for switchable devices; see the README. Milestones 7 and 8 are proposals.
+Status: milestones 1 to 7 are built: stage 2 (approved actions) for switchable
+devices, with recommendations chosen against declared objectives; see the README.
+Milestone 8 is a proposal.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -474,6 +475,34 @@ This answers "test first, or just fix it?". A cheap, reversible remedy for a lik
 cause of a fast-burning objective is taken at once. A costly one, or one whose
 objective is in no hurry, is worth a test first.
 
+#### Steps 1 and 2 as built
+
+- Objectives are declared through the API and stored. Packs do not ship any:
+  thresholds depend on the site and on its units, so a default would be a guess.
+- Standing is recomputed every minute. A limit is at risk when a line through the
+  last hour reaches the bound within six. A service-level objective is at risk when
+  its burn rate is above one over both the last hour and the last six.
+- Occupancy is whatever signals the objective's `when` names, any of which counts.
+  Coarse or fine is therefore a matter of which entities the site lists.
+- An action's effect on an objective is estimated from the windows the belief engine
+  already has: how much more often, or by how much, the series is on the wrong side
+  when the condition holds. It is weighted by the chance the condition is a cause.
+- **Only objectives on the effect's own series are considered.** What an action does
+  to objectives on other series would need a model of how series depend on one
+  another, which is step 3.
+- Urgency is a tier: a limit in trouble, then a service-level objective, then a
+  budget, then a budget that is merely saved on. A remedy that harms an objective
+  with nothing higher-ranked helped is withheld.
+- "Act now" is a remedy of effort 2 or less for an objective in trouble. Otherwise
+  the test is ranked above the remedy.
+- Test spending counts the seconds out of bounds inside recorded test stretches in
+  the objective's window, against its allowance.
+- Every remedy marked done gets an outcome record: predicted change, the level in
+  the six windows before, and the level in the six after.
+- **Not built:** valuing a test by how much better the later choice would be (tests
+  are still sized by bits, and gated by the allowance); a numeric risk on levers;
+  changing the order of objectives with circumstances.
+
 #### Step 3: planning over a world model
 
 For control (a setpoint schedule, say), the question is no longer which single action
@@ -698,7 +727,8 @@ external integration depends on it.
 
 The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
 back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
-recommendations, interventions, actions, the audit log, the event stream, entities,
+recommendations, interventions, actions, the audit log, the event stream, objectives,
+outcomes, entities,
 relations and health exist today. No row below is provisional any longer.
 
 | Area | Provisional path | Purpose |
@@ -713,6 +743,7 @@ relations and health exist today. No row below is provisional any longer.
 | Investigate | `POST /v1/anomalies/{id}/investigate` | Propose hypotheses for an anomaly and test them. |
 | Hypotheses | `/v1/rival-sets`, `/v1/hypotheses` | Pose an effect and its candidate causes; read each hypothesis's posterior, rivals and evidence. |
 | Recommendations | `/v1/recommendations`, `/v1/levers` | List recommended tests and actions with reasons; accept, reject or mark them done. List the declared levers. |
+| Objectives | `/v1/objectives`, `/v1/outcomes` | Declare limits, service-level objectives and budgets and read their standing; read what each remedy was predicted to do and what was seen. |
 | Interventions | `/v1/interventions` | Report a stretch in which a condition was deliberately held on or off. |
 | Action requests | `/v1/recommendations/{id}/approve`, `/v1/actions`, `/v1/audit` | Approve a plan; list, claim and report its actions; halt everything; read the audit log. |
 | Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about anomalies, tests, recommendations and actions without polling. Events are notices carrying ids, not records, and are not replayed. |
@@ -736,7 +767,7 @@ Authentication is a bearer token per client.
 5. **Decide** (done): value-of-information planner, recommendations with reasons. Stage 1
    complete in both domains.
 6. **Act** (done for switchable devices): action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
-7. **Objectives**: limits, service-level objectives and budgets declared per site;
+7. **Objectives** (done): limits, service-level objectives and budgets declared per site;
    their live status and burn rate; anomalies triaged and remedies and tests chosen
    against them; predicted-against-realized effect logged for every remedy
    (section 6.5, steps 1 and 2). No GPU or new data needed.
