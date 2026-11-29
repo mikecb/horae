@@ -13,13 +13,18 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, 
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from horae import __version__
+from horae.act import ActionError
 from horae.belief.models import (
+    Action,
+    ActionResult,
+    Approval,
     Decision,
     Hypothesis,
     HypothesisIn,
     HypothesisPatch,
     Intervention,
     InterventionIn,
+    Plan,
     Recommendation,
     RivalSet,
     RivalSetIn,
@@ -62,13 +67,19 @@ def _authorize(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> None:
     settings: Settings = request.app.state.runtime.settings
+    request.state.actor = "anonymous"
     if settings.auth_disabled:
         return
     presented = credentials.credentials.encode() if credentials else b""
     # Compare against every token so timing does not reveal which one matched.
     ok = False
-    for token in settings.tokens:
-        ok |= secrets.compare_digest(presented, token.encode())
+    for entry in settings.tokens:
+        # A token may be written "name:token"; the name is who the audit log
+        # says acted.
+        name, _, token = entry.rpartition(":")
+        if secrets.compare_digest(presented, token.encode()):
+            ok = True
+            request.state.actor = name or "client"
     if not ok:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -77,7 +88,12 @@ def _authorize(
         )
 
 
+def _actor(request: Request) -> str:
+    return request.state.actor
+
+
 Rt = Annotated[Runtime, Depends(_runtime)]
+Actor = Annotated[str, Depends(_actor)]
 
 
 async def _forecast_server_status(rt: Runtime) -> dict[str, Any]:
@@ -451,19 +467,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             summary=summary,
             name=f"{verb}_recommendation",
         )
-        async def decide(rec_id: int, rt: Rt, body: Decision | None = None) -> dict[str, Any]:
+        async def decide(rec_id: int, rt: Rt, actor: Actor, body: Decision | None = None) -> dict[str, Any]:
+            note = body.note if body else None
             try:
-                found = await rt.write(
-                    rt.planner.decide,
-                    rec_id,
-                    new_status,
-                    body.note if body else None,
-                    datetime.now(UTC),
-                )
+                found = await rt.write(rt.planner.decide, rec_id, new_status, note, datetime.now(UTC))
             except ValueError as exc:
                 raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
             if found is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "no such recommendation")
+            await rt.write(
+                rt.meta.audit,
+                actor,
+                f"recommendation.{new_status}",
+                recommendation_id=rec_id,
+                detail={"note": note} if note else None,
+            )
             return found
 
     _decision("accept", "accepted", "Say that you will do it.")
@@ -473,7 +491,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @v1.post(
         "/interventions", response_model=Intervention, status_code=status.HTTP_201_CREATED, tags=["decide"]
     )
-    async def post_intervention(body: InterventionIn, rt: Rt) -> dict[str, Any]:
+    async def post_intervention(body: InterventionIn, rt: Rt, actor: Actor) -> dict[str, Any]:
         """Report a stretch in which a hypothesis's condition was deliberately held
         on or off. The rival set is re-tested, and evidence from such stretches is
         what lets Horae say a condition causes an effect."""
@@ -483,6 +501,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such hypothesis") from None
         row = next(
             i for i in rt.meta.list_interventions(hypothesis_id=body.hypothesis_id) if i["id"] == new_id
+        )
+        await rt.write(
+            rt.meta.audit,
+            actor,
+            "intervention.reported",
+            recommendation_id=body.recommendation_id,
+            detail={"hypothesis_id": body.hypothesis_id, "held": body.held},
         )
         await _test(rt, row["rival_set_id"])
         return row
@@ -498,6 +523,104 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Everything the loaded domain packs declare can be done. Horae cannot
         recommend a test or remedy that no lever here covers."""
         return [vars(lv) for lv in rt.levers]
+
+    # Actions
+
+    async def _acting(rt: Runtime, fn, *args):
+        """Run an actions call, turning its refusals into HTTP errors."""
+        try:
+            return await rt.write(fn, *args)
+        except KeyError:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such recommendation or action") from None
+        except ActionError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+    @v1.post("/recommendations/{rec_id}/approve", response_model=Plan, tags=["act"])
+    async def approve_recommendation(
+        rec_id: int, rt: Rt, actor: Actor, body: Approval | None = None
+    ) -> dict[str, Any]:
+        """Approve a recommendation for a client to carry out.
+
+        Only for recommendations marked `executable`. The reply lists every action
+        the plan will ask for, with when. A test holds the device in each state
+        for the planned windows in random order, then puts it back."""
+        start = body.start if body else None
+        return await _acting(rt, rt.actions.approve, rec_id, actor, datetime.now(UTC), start)
+
+    @v1.post("/recommendations/{rec_id}/cancel", response_model=Plan, tags=["act"])
+    async def cancel_recommendation(
+        rec_id: int, rt: Rt, actor: Actor, body: Decision | None = None
+    ) -> dict[str, Any]:
+        """Stop an approved plan. What has not happened is dropped, and a device
+        already changed is put back."""
+        note = body.note if body else None
+        return await _acting(rt, rt.actions.cancel, rec_id, actor, datetime.now(UTC), note)
+
+    @v1.get("/actions", response_model=list[Action], tags=["act"])
+    async def get_actions(
+        rt: Rt,
+        recommendation_id: int | None = None,
+        status_: Annotated[str | None, Query(alias="status")] = None,
+        due: Annotated[bool, Query(description="Only approved actions whose time has come.")] = False,
+    ) -> list[dict[str, Any]]:
+        """Actions a client has been or will be asked to carry out. A client polls
+        with `due=true`, claims each one, carries it out and reports the result."""
+        if due:
+            found = rt.actions.due(datetime.now(UTC))
+            return [a for a in found if recommendation_id in (None, a["recommendation_id"])]
+        return rt.meta.list_actions(recommendation_id=recommendation_id, status=status_)
+
+    @v1.post("/actions/halt", tags=["act"])
+    async def halt_actions(rt: Rt, actor: Actor, body: Decision | None = None) -> dict[str, Any]:
+        """Stop everything. Plans in progress are abandoned and devices they changed
+        are put back; nothing new can be approved or carried out until resumed."""
+        note = body.note if body else None
+        stopped = await rt.write(rt.actions.halt, actor, datetime.now(UTC), note)
+        return {"halted": True, "plans_stopped": stopped}
+
+    @v1.post("/actions/resume", tags=["act"])
+    async def resume_actions(rt: Rt, actor: Actor) -> dict[str, Any]:
+        await rt.write(rt.actions.resume, actor)
+        return {"halted": False}
+
+    @v1.get("/actions/{action_id}", response_model=Action, tags=["act"])
+    async def get_action(action_id: int, rt: Rt) -> dict[str, Any]:
+        found = rt.meta.get_action(action_id)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such action")
+        return found
+
+    @v1.post("/actions/{action_id}/claim", response_model=Action, tags=["act"])
+    async def claim_action(action_id: int, rt: Rt, actor: Actor) -> dict[str, Any]:
+        """Take a due action to carry out, so that no other client does too."""
+        return await _acting(rt, rt.actions.claim, action_id, actor, datetime.now(UTC))
+
+    @v1.post("/actions/{action_id}/result", response_model=Action, tags=["act"])
+    async def report_action(action_id: int, body: ActionResult, rt: Rt, actor: Actor) -> dict[str, Any]:
+        """Report what happened to a claimed action. A failure or refusal ends
+        the plan and puts back anything it had changed."""
+        return await _acting(
+            rt,
+            rt.actions.result,
+            action_id,
+            body.outcome,
+            actor,
+            datetime.now(UTC),
+            body.previous_state,
+            body.note,
+        )
+
+    @v1.post("/actions/{action_id}/rollback", response_model=Action, tags=["act"])
+    async def rollback_action(action_id: int, rt: Rt, actor: Actor) -> dict[str, Any]:
+        """Ask for a remedy that was carried out to be undone. Returns the new action."""
+        return await _acting(rt, rt.actions.rollback, action_id, actor, datetime.now(UTC))
+
+    @v1.get("/audit", tags=["act"])
+    async def get_audit(
+        rt: Rt, recommendation_id: int | None = None, limit: Annotated[int, Query(ge=1, le=5000)] = 200
+    ) -> list[dict[str, Any]]:
+        """Who decided and did what, newest first. Entries are never changed."""
+        return rt.meta.list_audit(recommendation_id=recommendation_id, limit=limit)
 
     # Replay
 
@@ -540,6 +663,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "enabled": rt.settings.detect_enabled,
                 **rt.detector.status,
                 "forecast_server": await _forecast_server_status(rt),
+            },
+            "actions": {
+                "mode": rt.actions.mode,
+                "halted": rt.actions.halted(),
+                "in_progress": len(
+                    [a for a in rt.meta.list_actions() if a["status"] in ("approved", "dispatched")]
+                ),
             },
             "llm": rt.llm.status() if rt.llm else {"backend": None, "error": rt.llm_error},
             "syslog": {

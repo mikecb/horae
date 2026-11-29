@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from horae import llm, packs
+from horae.act import Actions
 from horae.belief.service import Beliefs
 from horae.config import Settings
 from horae.decide import Planner
@@ -67,7 +68,9 @@ class Runtime:
         self.beliefs = Beliefs(self.events, self.meta, settings.bucket_seconds, settings.history_days)
         self._believe: asyncio.Task | None = None
         self.levers = packs.load(Path(settings.packs_dir) if settings.packs_dir else None)
-        self.planner = Planner(self.meta, self.levers)
+        self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
+        self.actions = Actions(self.events, self.meta, self.beliefs, self.planner, settings.actions)
+        self._act: asyncio.Task | None = None
         # Every test of a rival set is followed by a fresh look at what to recommend.
         self.beliefs.on_evaluated = self.planner.plan
         self.proposer = Proposer(self.events, self.meta, self.beliefs, settings.propose_lookback)
@@ -103,6 +106,8 @@ class Runtime:
             await self.syslog.start()
         if s.retention_days > 0:
             self._retention = asyncio.create_task(self._retention_loop())
+        if self.actions.enabled:
+            self._act = asyncio.create_task(self._act_loop())
         if s.detect_enabled:
             self._detect = asyncio.create_task(self._detect_loop())
             self._believe = asyncio.create_task(self._believe_loop())
@@ -121,6 +126,7 @@ class Runtime:
             self._detect,
             self._believe,
             self._investigate,
+            self._act,
             self._replay_task,
             *self._llm_tasks,
         ):
@@ -145,6 +151,15 @@ class Runtime:
             except Exception:
                 log.exception("detection pass failed")
             await asyncio.sleep(30)
+
+    async def _act_loop(self) -> None:
+        """Give up on actions that no client picked up or reported on."""
+        while True:
+            await asyncio.sleep(30)
+            try:
+                await self.write(self.actions.tick, datetime.now(UTC))
+            except Exception:
+                log.exception("checking for overdue actions failed")
 
     def _enqueue(self, anomaly_id: int) -> None:
         try:

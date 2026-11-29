@@ -8,9 +8,9 @@ If you are an agent asked to build the integration, read this file and `design.m
 (sections 4.1, 7, 8 and 10.1) first.
 
 Status: stub. Every endpoint this brief relies on now exists and the payloads below
-match them, except the event stream (`/v1/stream`) and action requests
-(`/v1/actions`), which are provisional. The OpenAPI document Horae serves at
-`/v1/openapi.json` is authoritative; where this file disagrees, correct this file.
+match them, except the event stream (`/v1/stream`), which is provisional. The OpenAPI
+document Horae serves at `/v1/openapi.json` is authoritative; where this file
+disagrees, correct this file.
 
 ## What the integration is for
 
@@ -165,16 +165,56 @@ a hypothesis whose `basis` is `observational` is associated with the effect, nev
 said to cause it. Do not present a hypothesis as established unless its `status` is
 `supported`.
 
-## 3. Carrying out actions (later)
+## 3. Carrying out actions
 
-Not needed for the first version. Design for it so it can be added without rework.
+Horae only asks. The integration decides whether to do it, does it, and reports.
+This part is optional and off unless the user turns it on in the options flow; Horae
+must also be running with `HORAE_ACTIONS=approve`.
 
-- Horae publishes action requests on `/v1/actions`. It never calls Home Assistant.
-- The integration maps each request to a Home Assistant service call from an
-  allow-list the user configures. Anything not on the list is refused.
-- Until the user enables automatic execution for an action type, each request needs
-  approval in Home Assistant.
-- Report the outcome, including failure and refusal, back to `/v1/actions`.
+Give the integration its own token, configured in Horae as `ha:<token>`, so the audit
+log shows which actions it took.
+
+### Approval
+
+A recommendation with `executable: true` can be approved from Home Assistant. Show
+the user the full plan before they approve: call nothing until they confirm, then
+`POST /v1/recommendations/{id}/approve`. The reply lists every action with its time.
+Offer `POST /v1/recommendations/{id}/cancel` while a plan is `approved`, and a
+prominent stop control that calls `POST /v1/actions/halt`.
+
+### The loop
+
+Poll `GET /v1/actions?due=true` about every 30 seconds. For each action:
+
+1. Check it against the user's allow-list (below). If it is not allowed, claim it and
+   report `refused`. Do not leave it to time out.
+2. `POST /v1/actions/{id}/claim`. A 409 means another client took it or it is no
+   longer due; skip it.
+3. Read the entity's current state, then carry out the operation.
+4. `POST /v1/actions/{id}/result` with `outcome` (`succeeded`, `failed` or `refused`),
+   `previous_state` (the state read in step 3) and a `note` on failure.
+
+An action must be claimed within ten minutes of becoming due and reported within ten
+minutes of being claimed, or Horae treats it as failed and ends the plan.
+
+The only operation today:
+
+```json
+{"operation": "set_state", "entity": "fan.attic", "state": "on"}
+```
+
+Map it to the entity's own service: `turn_on` / `turn_off` for `switch`, `fan`,
+`light` and `input_boolean`. Refuse any operation or domain not listed here.
+
+Action kinds are `test`, `remedy`, `restore` and `rollback`. Always carry out
+`restore` and `rollback` if the entity is on the allow-list, even while Horae is
+halted: they put a device back as it was.
+
+### Allow-list
+
+The user chooses, per entity, which entities Horae may set. Nothing is allowed by
+default. The allow-list lives in Home Assistant, not in Horae, and is checked on every
+action: Horae's own lever declarations are a first filter, not a substitute.
 
 ## Out of scope
 

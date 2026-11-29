@@ -25,14 +25,18 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `src/horae/signals.py`, `belief/` – hypotheses and their Bayesian comparison.
 - `src/horae/propose.py`, `llm.py` – candidate causes, statistical and from an LLM.
 - `src/horae/decide.py`, `packs/` – recommendations, and what may be recommended.
+- `src/horae/act.py` – approved plans, the actions a client carries out, and the audit log.
 - `src/horae/worker/` – the forecast server for the GPU machine.
 
 ## Rules
 
 - No Home Assistant code or dependency here. It talks to Horae through the API, and
   its integration is built elsewhere from `docs/integrations/home-assistant.md`.
-- Horae never acts on the system it watches. It may only recommend what a domain pack
-  declares as a lever.
+- Horae never touches the system it watches and holds no credentials for it. It may
+  only recommend what a domain pack declares as a lever, and may only ask a client to
+  carry out a plan that a person has approved, on a lever marked actuated.
+- Every action must be undoable: record the state before, and put it back on any
+  failure, cancellation or halt. Every decision and action goes in the audit log.
 - The LLM proposes and explains. It never computes a probability or decides that a
   hypothesis is true, and it is given no tools.
 - Evidence from watching is labelled observational. Only a deliberate test makes a

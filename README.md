@@ -11,10 +11,11 @@ brief the Home Assistant integration is built from.
 
 ## Status
 
-Milestones 1 to 5 of the design are built, which completes the advisory stage: Horae
-takes events in, stores them, flags anomalies, proposes hypotheses, tests them against
-history, and recommends what to test or do next. It never acts on the system it
-watches; a person decides, acts and reports back.
+Milestones 1 to 6 of the design are built: Horae takes events in, stores them, flags
+anomalies, proposes hypotheses, tests them against history, and recommends what to
+test or do next. With actions switched on, it can also ask a client to carry out a
+plan that a person has approved. It never touches the watched system itself and
+holds no credentials for it.
 
 - HTTP ingest of events and readings, with retries de-duplicated.
 - Bulk back-fill of history, marked so it is never treated as live.
@@ -228,9 +229,55 @@ back an update, counts as a weaker *reversal* test.
 **Horae cannot invent an action.** A test or remedy is only recommended if a domain
 pack declares a *lever* matching the hypothesis's condition. The built-in packs cover
 doors, windows, switches, fans, lights and thermostats (`hvac`) and undoing a change
-(`network`). `GET /v1/levers` lists them. To add or replace packs, put JSON files
+(`network`). `GET /v1/levers` lists them, including which a client may be asked to set. To add or replace packs, put JSON files
 shaped like those in `src/horae/packs/` in a directory and set `HORAE_PACKS_DIR`.
 A hypothesis about something no lever can set, such as a log line, gets no test.
+
+## Actions
+
+Actions are off by default. With `HORAE_ACTIONS=approve`, a recommendation marked
+`executable` can be approved for a client to carry out:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" http://localhost:8750/v1/recommendations/7/approve
+```
+
+The reply lists every action the plan will ask for and when, so you see exactly what
+you are approving. One approval covers the whole plan.
+
+- **A test plan** holds a device in each of its two states for the planned number of
+  windows, in random order, each starting on a window boundary, then puts the device
+  back as it was. Each stretch it holds is recorded as a deliberate test, so the plan
+  ends with a verdict on whether the condition causes the effect.
+- **A remedy plan** is one action, carried out at once. It can be undone later with
+  `POST /v1/actions/{id}/rollback`.
+
+**Horae does not carry anything out.** It publishes the actions. A client polls
+`GET /v1/actions?due=true`, claims each one with `POST /v1/actions/{id}/claim`, does
+it, and reports with `POST /v1/actions/{id}/result`. For a home, that client is the
+Home Assistant integration, which keeps its own allow-list of what it will do.
+
+What keeps this safe:
+
+- **Only declared levers.** A plan can only be approved if a pack marks the lever
+  `actuated`. Built in, that is switches, fans, lights and input booleans. Doors,
+  thermostats and undoing a change stay by hand.
+- **It must be able to put things back.** Horae refuses to act on a device whose
+  current state it has not seen.
+- **Failure stops the plan.** If a step fails, is refused, is not claimed within ten
+  minutes or never reports back, the rest is dropped and the device is put back.
+- **Limits.** One plan at a time per device, and two per device per day by default.
+  A lever may also declare preconditions that must hold.
+- **Stop everything.** `POST /v1/actions/halt` abandons every plan in progress, puts
+  changed devices back, and blocks new approvals until `POST /v1/actions/resume`.
+  `POST /v1/recommendations/{id}/cancel` stops a single plan.
+- **An audit log.** `GET /v1/audit` lists every approval, claim, result, cancellation
+  and halt with who did it. Give each client its own token, written `name:token` in
+  `HORAE_TOKENS`, so the log can tell them apart.
+
+Limits worth knowing: any valid token can both approve and carry out, so separation
+between you and the integration rests on the integration asking you first. And Horae
+cannot see someone flipping the device by hand in the middle of a test window.
 
 ## Replay
 
@@ -267,7 +314,7 @@ Set through environment variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HORAE_TOKENS` | none | Comma-separated bearer tokens the API accepts. Required. |
+| `HORAE_TOKENS` | none | Comma-separated bearer tokens the API accepts. Required. Write `name:token` to name a client in the audit log. |
 | `HORAE_AUTH_DISABLED` | off | Set to `1` to accept unauthenticated requests. Development only. |
 | `HORAE_DATA_DIR` | `data` | Where the stores live. |
 | `HORAE_HOST`, `HORAE_PORT` | `0.0.0.0`, `8750` | API listen address. |
@@ -291,6 +338,7 @@ Set through environment variables.
 | `HORAE_LLM_MODEL` | backend default | Model name or alias. Required for `ollama`. |
 | `HORAE_LLM_MAX_PER_HOUR` | `6` | Cap on LLM calls. |
 | `HORAE_OLLAMA_URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `HORAE_ACTIONS` | `off` | `approve` lets a client carry out plans a person has approved. |
 | `HORAE_PACKS_DIR` | none | Directory of extra domain packs. A pack with a built-in pack's name replaces it. |
 
 The forecast server reads `HORAE_WORKER_TOKEN`, `HORAE_WORKER_HOST`,

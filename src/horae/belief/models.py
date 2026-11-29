@@ -164,14 +164,67 @@ class Recommendation(BaseModel):
         default=None, description="Chance the test settles whether the condition is a cause."
     )
     score: float
+    executable: bool = Field(
+        default=False, description="A client can carry this out if a person approves it."
+    )
     posterior_at: float | None = Field(
         default=None, description="The hypothesis's probability when this was last recommended."
     )
-    status: Literal["open", "accepted", "rejected", "done", "withdrawn"]
+    status: Literal["open", "accepted", "approved", "rejected", "done", "cancelled", "withdrawn"]
     outcome: str | None = None
     created: datetime
     updated: datetime
     decided_at: datetime | None = None
+
+
+class Approval(BaseModel):
+    start: datetime | None = Field(
+        default=None, description="When a test should begin. Defaults to the next window."
+    )
+
+    @model_validator(mode="after")
+    def _check(self) -> Approval:
+        self.start = to_utc(self.start) if self.start else None
+        return self
+
+
+class Action(BaseModel):
+    """A request for a client to change something. Horae never does it itself."""
+
+    id: int
+    recommendation_id: int
+    rival_set_id: int
+    hypothesis_id: int | None = None
+    lever: str
+    kind: Literal["test", "remedy", "restore", "rollback"]
+    entity: str
+    operation: dict[str, Any] = Field(description="What to do, e.g. set_state of an entity to a state.")
+    held: bool | None = Field(
+        default=None, description="Whether this puts the hypothesis's condition on or off."
+    )
+    undo_state: str | None = Field(default=None, description="The state the entity was in before the plan.")
+    not_before: datetime
+    hold_until: datetime | None = None
+    status: Literal["approved", "dispatched", "succeeded", "failed", "refused", "expired", "cancelled"]
+    approved_by: str | None = None
+    claimed_by: str | None = None
+    claimed_at: datetime | None = None
+    completed_at: datetime | None = None
+    previous_state: str | None = None
+    note: str | None = None
+    rolls_back: int | None = None
+    created: datetime
+
+
+class Plan(BaseModel):
+    recommendation: Recommendation
+    actions: list[Action]
+
+
+class ActionResult(BaseModel):
+    outcome: Literal["succeeded", "failed", "refused"]
+    previous_state: str | None = Field(default=None, description="The state the entity was in just before.")
+    note: str | None = None
 
 
 class Decision(BaseModel):

@@ -1,7 +1,7 @@
 # Horae: design
 
-Status: milestones 1 to 5 are built, which completes stage 1 (advise); see the README.
-Milestones 6 and 7 are proposals.
+Status: milestones 1 to 6 are built, which takes Horae to stage 2 (approved actions)
+for switchable devices; see the README. Milestone 7 is a proposal.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -379,6 +379,33 @@ Design rules that apply from stage 1 so later stages need no rework:
 - Autonomy is granted per action type, per domain. Nudging a setpoint by one degree
   and restarting a database are not the same decision.
 
+### 7.1 As built
+
+Stage 2 is built for levers a pack marks as actuated, and is off unless
+`HORAE_ACTIONS=approve`.
+
+- **Approval is per plan, not per action.** The plan's actions are listed in full
+  before anything happens, and one approval covers them. Asking for a separate
+  approval of each of the seven steps of a test would train people to click through.
+- **Horae publishes; a client acts.** Actions are abstract (`set_state` of an entity
+  to a state). The client claims, carries out and reports, and applies its own
+  allow-list. Horae holds no credentials.
+- **Tests are randomized and self-recording.** The on and off windows are shuffled,
+  aligned to window boundaries, and each held stretch becomes an intervention record,
+  so an approved test ends in an interventional verdict without anyone reporting it.
+- **Rollback.** Every action records the state the device was in before the plan. A
+  test ends with a restore; any failure, refusal, timeout, cancellation or halt drops
+  the remaining steps and issues a restore; a remedy can be rolled back on request.
+  Horae will not act on a device whose state it has not seen.
+- **Limits**: one plan per device at a time, a daily cap per device from the lever,
+  optional preconditions from the lever, and a halt that blocks everything but
+  restores.
+- **Audit**: an append-only log of who approved, claimed, reported, cancelled and
+  halted. Tokens can be named so that clients are told apart.
+- **Not built:** stage 3 (acting without approval), roles that separate who may
+  approve from who may carry out, multi-state devices such as thermostats, and
+  detecting a device being changed by hand during a test.
+
 ## 8. Domain packs
 
 ### 8.1 HVAC
@@ -515,7 +542,7 @@ rows are provisional until their milestone.
 | Hypotheses | `/v1/rival-sets`, `/v1/hypotheses` | Pose an effect and its candidate causes; read each hypothesis's posterior, rivals and evidence. |
 | Recommendations | `/v1/recommendations`, `/v1/levers` | List recommended tests and actions with reasons; accept, reject or mark them done. List the declared levers. |
 | Interventions | `/v1/interventions` | Report a stretch in which a condition was deliberately held on or off. |
-| Action requests | `/v1/actions` | Stage 2+: actions Horae wants carried out, and a way to report the result. |
+| Action requests | `/v1/recommendations/{id}/approve`, `/v1/actions`, `/v1/audit` | Approve a plan; list, claim and report its actions; halt everything; read the audit log. |
 | Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about new anomalies and recommendations without polling. |
 | Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
 
@@ -536,7 +563,7 @@ Authentication is a bearer token per client.
    hypothesis records.
 5. **Decide** (done): value-of-information planner, recommendations with reasons. Stage 1
    complete in both domains.
-6. **Act**: action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
+6. **Act** (done for switchable devices): action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
 7. **Plan**: JEPA world model experiment for HVAC control.
 
 ## 12. Risks

@@ -96,9 +96,10 @@ def expected_gain(
 
 
 class Planner:
-    def __init__(self, meta: MetaStore, levers: list[Lever]):
+    def __init__(self, meta: MetaStore, levers: list[Lever], actions_enabled: bool = False):
         self.meta = meta
         self.levers = levers
+        self.actions_enabled = actions_enabled
 
     def lever_for(self, condition: dict[str, Any]) -> Lever | None:
         return next((lv for lv in self.levers if lv.fits(condition)), None)
@@ -149,7 +150,16 @@ class Planner:
         causal = belief if h["basis"] == "interventional" else belief * CAUSAL_IF_ASSOCIATED
         hours = rs["window_seconds"] / 3600
         name = self._name(h["condition"])
+        state = h["condition"].get("state")
         common = {
+            # Whether a client could carry this out once a person approves it.
+            "executable": int(
+                self.actions_enabled
+                and lever.actuated
+                and not lever.one_sided
+                and isinstance(state, str)
+                and lever.other_state(state) is not None
+            ),
             "hypothesis_id": h["id"],
             "lever": f"{lever.pack}/{lever.id}",
             "effort": lever.effort,
@@ -246,6 +256,7 @@ class Planner:
                     "its neighbours, or run the investigation again with an LLM configured."
                 )
             },
+            "executable": 0,
             "lever": None,
             "effort": None,
             "risk": None,
