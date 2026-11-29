@@ -134,7 +134,9 @@ Not needed for the first version. Design for it so it can be added without rewor
 ## Out of scope
 
 - Any analysis. The integration forwards and displays; Horae reasons.
-- UniFi data. Horae collects that itself.
+- UniFi syslog. Horae receives that directly. UniFi entities that Home Assistant
+  already has (network devices and clients, Protect door and motion sensors) are
+  forwarded like any other selected entity, with no special handling.
 - Dashboards beyond the entities above.
 
 ## Done when

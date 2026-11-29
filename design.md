@@ -38,6 +38,7 @@ allowed actions, which live in *domain packs*.
 | First domains | HVAC and SRE, built together to keep the core honest. |
 | First targets | HVAC as seen by Home Assistant; for SRE, the UniFi network and the Home Assistant instance with its integrations. |
 | Deployment | Single node, self-hosted, embedded storage. Must be able to grow later. |
+| Host | The core runs on a NAS that doubles as a remote dev box, and holds the Claude Code login. It is assumed to have no GPU and modest CPU and memory. |
 | Model hosting | The GPU is on a separate machine, so all model inference is reached over the network (section 6.4). |
 | LLM providers | Anthropic for hosted models, preferably on a subscription by running through Claude Code, otherwise by API key. Ollama is supported as a local option. Event data may leave the site. |
 | Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/integrations/home-assistant.md`; this repository has no Home Assistant dependency. |
@@ -279,8 +280,13 @@ Design rules that apply from stage 1 so later stages need no rework:
 
 - **Sources**, all pushed by the external Home Assistant integration: HVAC running
   status, thermostat setpoint and mode, indoor temperature and humidity at several
-  locations, outdoor temperature and humidity, and power usage.
-- **History**: about 90 days can be back-filled. That covers one season at most, so
+  locations, outdoor temperature and humidity, power usage, and door and motion
+  sensors (from UniFi Protect, by way of Home Assistant).
+- **Occupancy** is inferred from the door and motion sensors, per room. Coverage is
+  partial and will grow, so occupancy is held as a belief with its own confidence,
+  and a room with no sensor is "unknown", never "empty".
+- **History**: about 90 days at full resolution can be back-filled, which is enough
+  to detect short cycling in the past. It covers one season at most, so
   seasonal priors start weak and the pack should say so in its reports until a full
   heating and cooling cycle has been observed.
 - **Topology**: Home Assistant does not describe which equipment serves which space,
@@ -291,21 +297,24 @@ Design rules that apply from stage 1 so later stages need no rework:
   reach setpoint, short cycling, falling capacity (longer runtime for the same
   temperature change at the same outdoor conditions), a room that lags or overshoots
   the others, sensor drift against neighbouring sensors, humidity not falling during
-  cooling, and power draw out of line with running status.
+  cooling, power draw out of line with running status, an exterior door left open
+  while conditioning, and conditioning rooms that are unoccupied.
 - **Actions**: none at stage 1. Later: setpoint and schedule changes within comfort
   limits, requested through the API and carried out by the integration.
 - **Objective**: energy per degree-day at held comfort.
-
-Occupancy is not in the initial data, so schedule-versus-occupancy hypotheses wait
-until it is.
 
 ### 8.2 SRE
 
 The first target is a home network and the automation platform that depends on it.
 
 - **Sources**
-  - *UniFi*: device syslog into Horae's syslog listener, plus an optional poller in
-    this repository for the controller's device, client and event data.
+  - *UniFi* (the gateway is a UCG Fiber), by two routes. Device syslog goes straight
+    to Horae's syslog listener. Device and client state (connected, signal, uplink,
+    throughput) comes through Home Assistant's UniFi integration, forwarded like any
+    other entity. A direct poller with a read-only gateway account is deferred until
+    something is found missing from the Home Assistant route.
+    Syslog is kept direct on purpose: Home Assistant is itself a monitored target, so
+    Horae must still see the network when Home Assistant is down.
   - *Home Assistant*, pushed by the external integration: its error log, integration
     load and setup failures, entities becoming unavailable, restarts, and version
     updates of the core and of integrations.
@@ -353,6 +362,12 @@ source, and sources can be weighted for trust.
 - **Process model**: one core process with an internal async bus between stages, plus
   the forecast server on the GPU machine. Model calls are asynchronous so a slow or
   unreachable model cannot stall ingest.
+- **Packaging**: a container image and a compose file for the NAS, with the stores on
+  a mounted volume. The forecast server is a second image for the GPU machine.
+  Claude Code runs on the NAS host or in the container with its login mounted in.
+- **Resource budget**: the NAS sets the limit. Retention, batch sizes and how many
+  series are forecast are configurable, and anything heavy (causal discovery,
+  posterior sampling) runs as a low-priority background job.
 - **Interfaces**: `Source`, `Store`, `Forecaster`, `LLMProvider`, `Proposer`,
   `Likelihood`, `Planner`, `Actuator`. Domain packs and models implement these.
 
@@ -410,13 +425,14 @@ Authentication is a bearer token per client.
 
 ## 13. Open questions
 
-1. Which UniFi console and devices are in use, and can they send remote syslog and
-   grant a read-only local account for the poller?
-2. Which machine runs the Horae core and the Claude Code login: the Home Assistant
-   host, the GPU machine or a third one?
-3. Is the 90 days of Home Assistant history full-resolution, or hourly summaries for
-   the older part? Hourly data is enough for baselines but not for short-cycling.
-4. Can occupancy or presence be added to the HVAC data later?
+None of these block milestone 1.
+
+1. What are the NAS's CPU, memory and container support? This sets the resource
+   budget in section 10.
+2. Does Home Assistant's UniFi integration expose enough (per-client signal, uplink
+   and port state), or is the direct poller needed sooner?
+3. Do the terms of the Anthropic subscription cover running Claude Code from an
+   unattended service? (section 6.4)
 
 ## 14. Prior work consulted
 
