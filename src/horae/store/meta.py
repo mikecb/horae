@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -182,6 +182,8 @@ class MetaStore:
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.Lock()
+        # Told about each change a client may want to hear of, as (event, data).
+        self.listener: Callable[[str, dict[str, Any]], None] | None = None
         with self._lock, self._conn:
             self._conn.execute("PRAGMA journal_mode = WAL")
             self._conn.executescript(SCHEMA)
@@ -196,6 +198,10 @@ class MetaStore:
 
     def close(self) -> None:
         self._conn.close()
+
+    def emit(self, event: str, **data: Any) -> None:
+        if self.listener:
+            self.listener(event, data)
 
     # Entities
 
@@ -407,6 +413,8 @@ class MetaStore:
                 f"VALUES ({', '.join('?' * len(fields))}, ?, ?)",
                 [anomaly.get(f) for f in fields] + [now, now],
             )
+        if anomaly.get("origin", "live") == "live":
+            self.emit("anomaly.opened", anomaly_id=cur.lastrowid, series=anomaly.get("series"))
         return cur.lastrowid
 
     def update_anomaly(self, anomaly_id: int, changes: dict[str, Any]) -> None:
@@ -416,6 +424,9 @@ class MetaStore:
                 f"UPDATE anomalies SET {', '.join(f'{f} = ?' for f in fields)}, updated = ? WHERE id = ?",
                 [changes[f] for f in fields] + [_now(), anomaly_id],
             )
+        # An open anomaly is updated every bucket; only its closing is news.
+        if changes.get("status") == "closed":
+            self.emit("anomaly.closed", anomaly_id=anomaly_id)
 
     def get_anomaly(self, anomaly_id: int) -> dict[str, Any] | None:
         with self._lock:
@@ -545,9 +556,11 @@ class MetaStore:
         return self._select("hypotheses", {"rival_set_id": rival_set_id, "status": status}, "id", limit)
 
     def insert_evidence(self, rival_set_id: int, body: dict[str, Any]) -> int:
-        return self._insert(
+        new_id = self._insert(
             "evidence", {"rival_set_id": rival_set_id, "body": json.dumps(body), "created": _now()}
         )
+        self.emit("rival_set.tested", rival_set_id=rival_set_id)
+        return new_id
 
     def list_evidence(self, rival_set_id: int, limit: int = 100) -> list[dict[str, Any]]:
         """Newest first."""
@@ -576,10 +589,15 @@ class MetaStore:
 
     def insert_recommendation(self, row: dict[str, Any]) -> int:
         now = _now()
-        return self._insert("recommendations", {**row, "created": now, "updated": now})
+        new_id = self._insert("recommendations", {**row, "created": now, "updated": now})
+        self.emit("recommendation.opened", recommendation_id=new_id, rival_set_id=row.get("rival_set_id"))
+        return new_id
 
     def update_recommendation(self, rec_id: int, changes: dict[str, Any]) -> None:
         self._update("recommendations", rec_id, {**changes, "updated": _now()})
+        # Its figures are refreshed at every test; only a change of status is news.
+        if "status" in changes:
+            self.emit(f"recommendation.{changes['status']}", recommendation_id=rec_id)
 
     def get_recommendation(self, rec_id: int) -> dict[str, Any] | None:
         rows = self._select("recommendations", {"id": rec_id}, "id")
@@ -599,10 +617,17 @@ class MetaStore:
         row = {"created": _now(), **row}
         if row.get("held") is not None:
             row["held"] = int(row["held"])
-        return self._insert("actions", row)
+        new_id = self._insert("actions", row)
+        self.emit(
+            "action.approved", action_id=new_id, recommendation_id=row.get("recommendation_id"),
+            not_before=row.get("not_before"),
+        )  # fmt: skip
+        return new_id
 
     def update_action(self, action_id: int, changes: dict[str, Any]) -> None:
         self._update("actions", action_id, changes)
+        if "status" in changes:
+            self.emit(f"action.{changes['status']}", action_id=action_id)
 
     def get_action(self, action_id: int) -> dict[str, Any] | None:
         rows = self._actions({"id": action_id})
@@ -667,6 +692,8 @@ class MetaStore:
                 "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 [key, value],
             )
+        if key == "actions_halted":
+            self.emit("actions.halted" if value == "1" else "actions.resumed")
 
     def counts(self) -> dict[str, int]:
         with self._lock:

@@ -25,6 +25,7 @@ from horae.pipeline import Pipeline
 from horae.propose import PROPOSAL_SCHEMA, SYSTEM_PROMPT, Proposer
 from horae.replay import Injection, run_replay
 from horae.store import EventStore, MetaStore
+from horae.stream import Broker
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -40,6 +41,8 @@ class Runtime:
             threads=settings.duckdb_threads,
         )
         self.meta = MetaStore(settings.data_dir / "meta.sqlite")
+        self.stream = Broker()
+        self.meta.listener = self.stream.publish
         self.templater = Templater(self.meta)
         self.pipeline = Pipeline(self.events, self.meta, self.templater)
         # All writes go through one thread: the template miner is not
@@ -99,6 +102,7 @@ class Runtime:
 
     async def start(self) -> None:
         s = self.settings
+        self.stream.attach(asyncio.get_running_loop())
         if s.syslog_udp_port or s.syslog_tcp_port:
             self.syslog = SyslogServer(
                 partial(self.ingest, dedupe=False), s.syslog_host, s.syslog_udp_port, s.syslog_tcp_port
@@ -121,6 +125,7 @@ class Runtime:
                 self._investigate = asyncio.create_task(self._investigate_loop())
 
     async def stop(self) -> None:
+        self.stream.close()
         for task in (
             self._retention,
             self._detect,

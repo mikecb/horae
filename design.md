@@ -526,8 +526,8 @@ external integration depends on it.
 
 The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
 back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
-recommendations, interventions, entities, relations and health exist today. The other
-rows are provisional until their milestone.
+recommendations, interventions, actions, the audit log, the event stream, entities,
+relations and health exist today. No row below is provisional any longer.
 
 | Area | Provisional path | Purpose |
 |---|---|---|
@@ -543,7 +543,7 @@ rows are provisional until their milestone.
 | Recommendations | `/v1/recommendations`, `/v1/levers` | List recommended tests and actions with reasons; accept, reject or mark them done. List the declared levers. |
 | Interventions | `/v1/interventions` | Report a stretch in which a condition was deliberately held on or off. |
 | Action requests | `/v1/recommendations/{id}/approve`, `/v1/actions`, `/v1/audit` | Approve a plan; list, claim and report its actions; halt everything; read the audit log. |
-| Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about new anomalies and recommendations without polling. |
+| Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about anomalies, tests, recommendations and actions without polling. Events are notices carrying ids, not records, and are not replayed. |
 | Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
 
 Horae never reaches into the target system. At stage 2 and beyond it publishes an
