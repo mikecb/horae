@@ -35,8 +35,12 @@ allowed actions, which live in *domain packs*.
 | Question | Decision |
 |---|---|
 | Autonomy | Staged. Advise first; the action interface is designed now so approved and then closed-loop actions can be added. |
-| First domains | Two at once, to keep the core honest. Proposed pair: HVAC and SRE (open question 1). |
+| First domains | HVAC and SRE, built together to keep the core honest. |
 | Deployment | Single node, self-hosted, embedded storage. Must be able to grow later. |
+| Model hosting | The GPU is on a separate machine, so all model inference is reached over the network (section 6.4). |
+| LLM providers | Hosted models are allowed; event data may leave the site. Ollama is supported as a local option. |
+| Interface | An HTTP API only. Home Assistant talks to it through an integration kept in a separate repository; this repository has no Home Assistant dependency. |
+| Language | Python, with a rewrite of hot paths later if performance requires. |
 | Time-series model | TimesFM, behind a forecaster interface. |
 | Decision model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). |
 
@@ -62,9 +66,9 @@ allowed actions, which live in *domain packs*.
  sources                  core pipeline                               outputs
 ┌──────────┐   ┌────────┐   ┌───────────┐   ┌────────┐   ┌───────────┐
 │ OTLP     │   │        │   │ normalize │   │        │   │ detect    │
-│ syslog   │──▶│ ingest │──▶│ + template│──▶│ store  │──▶│ anomalies │
-│ MQTT     │   │        │   │ mining    │   │        │   │ (TimesFM) │
-│ HA / BMS │   └────────┘   └───────────┘   └───┬────┘   └─────┬─────┘
+│ HTTP API │──▶│ ingest │──▶│ + template│──▶│ store  │──▶│ anomalies │
+│ syslog   │   │        │   │ mining    │   │        │   │ (TimesFM) │
+│ MQTT     │   └────────┘   └───────────┘   └───┬────┘   └─────┬─────┘
 └──────────┘                                    │              │
                                                 ▼              ▼
 ┌──────────┐   ┌────────┐   ┌───────────┐   ┌────────────────────────┐
@@ -86,7 +90,10 @@ and the result updates their posteriors.
 ### 4.1 Ingest
 
 - OpenTelemetry (OTLP) is the primary wire format for logs, metrics and traces.
-- Adapters for syslog, MQTT, and Home Assistant or a building management system.
+- A generic HTTP ingest API for events and readings. This is how Home Assistant data
+  arrives: the external integration pushes state changes to it. Horae never calls
+  Home Assistant itself.
+- Adapters for syslog and MQTT later.
 - Change events (deploys, config changes, setpoint changes, schedule changes) are
   first-class. In every domain they are the most common true cause, so losing them
   cripples the rest of the pipeline.
@@ -219,6 +226,24 @@ recent preprints, but not, as far as the initial search found, to operational
 telemetry. The baseline is therefore a product requirement and JEPA is an experiment
 run behind the same interface.
 
+### 6.4 Where models run
+
+Horae's core runs without a GPU. Every model is a network client behind its interface.
+
+- **LLM**: a provider interface with three backends.
+  - *Ollama* on the GPU machine, for local use.
+  - *Hosted, by API key.*
+  - *Hosted, by subscription*, which is the preferred hosted route. Whether a
+    subscription can back an unattended service depends on the provider's terms and
+    tooling, so this is open question 2 and the API-key backend is built first.
+- **TimesFM**: Ollama serves language models, not TimesFM, so the GPU machine also
+  runs a small forecast server that ships with this repository. The core falls back
+  to the seasonal baseline when it is unreachable.
+- **JEPA**: trained and served on the GPU machine when that experiment starts.
+
+LLM calls are infrequent (per anomaly, not per event) and forecasts are batched, so a
+remote GPU adds no meaningful latency.
+
 ## 7. Autonomy stages
 
 | Stage | Horae may | Requires |
@@ -240,13 +265,25 @@ Design rules that apply from stage 1 so later stages need no rework:
 
 ### 8.1 HVAC
 
-- **Sources**: Home Assistant or BMS sensors, thermostat and equipment state, weather,
-  occupancy, energy meter.
-- **Topology**: zones, air handlers, dampers and plant, ideally from a Brick schema.
-- **Hypothesis templates**: stuck damper, sensor drift, simultaneous heating and
-  cooling, short cycling, schedule mismatch with occupancy.
-- **Actions**: setpoint and schedule changes within comfort limits.
+- **Sources**, all pushed by the external Home Assistant integration: HVAC running
+  status, indoor temperature and humidity at several locations, outdoor temperature
+  and humidity, and power usage.
+- **Topology**: Home Assistant does not describe which equipment serves which space,
+  so the pack declares it in a small config file: rooms, the sensors in each, and the
+  unit that conditions them. Entity names follow Brick terms so a fuller model can
+  replace it later.
+- **Hypothesis templates**, limited to what these signals can distinguish: short
+  cycling, falling capacity (longer runtime for the same temperature change at the
+  same outdoor conditions), a room that lags or overshoots the others, sensor drift
+  against neighbouring sensors, humidity not falling during cooling, and power draw
+  out of line with running status.
+- **Actions**: none at stage 1. Later: setpoint and schedule changes within comfort
+  limits, requested through the API and carried out by the integration.
 - **Objective**: energy per degree-day at held comfort.
+
+Setpoints and occupancy are not in the initial data. Without setpoints Horae cannot
+tell "the system failed to reach its target" from "the target changed", so adding the
+thermostat setpoint is the most valuable next signal (open question 1).
 
 ### 8.2 SRE
 
@@ -275,19 +312,40 @@ source, and sources can be weighted for trust.
 
 ## 10. Implementation sketch
 
-- **Language**: Python for the first version. TimesFM, the probabilistic programming
-  libraries and the Drain implementation are all Python, and single-node volume does
-  not need more. Ingest is the piece most likely to be rewritten in a compiled language.
-- **Process model**: one process with an internal async bus between stages. Model
-  inference runs in a worker so a slow model cannot stall ingest.
-- **Interfaces**: `Source`, `Store`, `Forecaster`, `Proposer`, `Likelihood`,
-  `Planner`, `Actuator`. Domain packs and models implement these.
-- **Surface**: a CLI and an HTTP API first; a web view of hypotheses and their evidence
-  after.
+- **Language**: Python. TimesFM, the probabilistic programming libraries and the Drain
+  implementation are all Python, and single-node volume does not need more. Ingest is
+  the piece most likely to be rewritten in a compiled language.
+- **Process model**: one core process with an internal async bus between stages, plus
+  the forecast server on the GPU machine. Model calls are asynchronous so a slow or
+  unreachable model cannot stall ingest.
+- **Interfaces**: `Source`, `Store`, `Forecaster`, `LLMProvider`, `Proposer`,
+  `Likelihood`, `Planner`, `Actuator`. Domain packs and models implement these.
+
+### 10.1 API
+
+The HTTP API is the only way in or out, and is versioned from the start because an
+external integration depends on it.
+
+| Area | Purpose |
+|---|---|
+| Ingest | Push events and readings, singly or in batches. |
+| Entities and topology | Declare and read entities and their relations. |
+| Anomalies | List and read detected anomalies. |
+| Hypotheses | List and read hypotheses with their posterior, rivals and evidence. |
+| Recommendations | List recommended tests and actions with reasons; accept or reject them. |
+| Action requests | Stage 2+: actions Horae wants carried out, and a way to report the result. |
+| Subscriptions | A webhook or event stream so a client hears about new anomalies and recommendations without polling. |
+| Health | Status of stores, model backends and ingest lag. |
+
+Horae never reaches into the target system. At stage 2 and beyond it publishes an
+action request, and the client (the Home Assistant integration, for HVAC) performs it
+and reports back. This keeps actuation credentials out of Horae.
+
+Authentication is a bearer token per client.
 
 ## 11. Milestones
 
-1. **Skeleton**: event model, stores, OTLP and Home Assistant ingest, template mining.
+1. **Skeleton**: event model, stores, HTTP and OTLP ingest, read API, template mining.
 2. **Detect**: baseline and TimesFM forecasters, anomaly records, replay harness.
 3. **Believe**: hypothesis records, likelihood library, rival sets, posterior updates
    from historical queries.
@@ -312,15 +370,14 @@ source, and sources can be weighted for trust.
 
 ## 13. Open questions
 
-1. Which two domains first? This draft assumes HVAC and SRE: HVAC is slow, safe to
-   experiment on and has a clear metric; SRE is log-heavy and has public benchmarks.
-2. Which HVAC system and data source is the first real target, and does it expose a
-   topology or must one be written by hand?
-3. Is a GPU available on the target machine? This sets whether TimesFM and a local LLM
-   run in-process or whether the LLM is a hosted API.
-4. May event data leave the site for a hosted LLM, or must everything run locally?
-5. How should people interact with Horae day to day: chat, dashboard, notifications?
-6. Is Python acceptable for the core?
+1. Can the thermostat setpoint and mode be added to the HVAC data? (section 8.1)
+2. Which hosted LLM provider, and does its subscription permit use from an unattended
+   service? (section 6.4)
+3. What is the first SRE target: a real system of yours, or public benchmark data only?
+4. How much history does Home Assistant hold that could be back-filled at the start?
+   Priors and baselines are much better with a full heating and cooling season.
+5. Where does the Home Assistant integration live, and who builds it? The API in
+   section 10.1 is its contract.
 
 ## 14. Prior work consulted
 
