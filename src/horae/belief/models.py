@@ -100,6 +100,10 @@ class RivalSet(BaseModel):
     window_seconds: int
     stratify: str
     exclude: list[dict[str, Any]]
+    notes: list[dict[str, Any]] = Field(
+        default_factory=list,
+        description="Remarks from the proposer, including proposals that could not be made testable.",
+    )
     anomaly_id: int | None = None
     status: Literal["open", "closed"]
     created: datetime

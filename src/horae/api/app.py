@@ -397,6 +397,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await _test(rt, found["rival_set_id"])
         return rt.meta.get_hypothesis(hypothesis_id)
 
+    @v1.post("/anomalies/{anomaly_id}/investigate", tags=["hypotheses"])
+    async def investigate_anomaly(anomaly_id: int, rt: Rt) -> dict[str, Any]:
+        """Propose hypotheses for an anomaly and test them.
+
+        Things that happened shortly before the anomaly are added as candidate
+        causes at once. If an LLM is configured it is consulted in the background
+        and its proposals appear in the rival set when it answers."""
+        try:
+            return await rt.investigate(anomaly_id)
+        except KeyError:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly")
+
     # Replay
 
     @v1.post("/replays", response_model=ReplayJob, status_code=status.HTTP_202_ACCEPTED, tags=["replay"])
@@ -439,6 +451,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 **rt.detector.status,
                 "forecast_server": await _forecast_server_status(rt),
             },
+            "llm": rt.llm.status() if rt.llm else {"backend": None, "error": rt.llm_error},
             "syslog": {
                 "enabled": syslog is not None,
                 "udp_port": syslog.udp_port if syslog else None,

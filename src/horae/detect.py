@@ -7,7 +7,7 @@ import logging
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import numpy as np
 
@@ -198,6 +198,8 @@ class Detector:
         self.tracker = RunTracker(cfg)
         self._forecast: OriginForecast | None = None
         self._lock = threading.Lock()
+        # Called with the anomaly id when one opens. May be called from any thread.
+        self.on_open: Callable[[int], None] | None = None
         self.status: dict[str, Any] = {
             "last_run": None, "scored_until": None, "series": 0, "model": None, "error": None,
         }
@@ -275,6 +277,8 @@ class Detector:
         if change == "open":
             run.id = self.meta.insert_anomaly(run.record(self.cfg.bucket, status="open", origin="live"))
             log.info("anomaly %d opened on %s", run.id, run.series)
+            if self.on_open:
+                self.on_open(run.id)
         else:
             status = "closed" if change == "close" else "open"
             self.meta.update_anomaly(run.id, run.record(self.cfg.bucket, status=status, origin="live"))

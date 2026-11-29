@@ -8,6 +8,12 @@ services:
       # Forecast server on the GPU machine. Leave unset to use the baseline only.
       HORAE_FORECAST_URL: ${HORAE_FORECAST_URL:-}
       HORAE_FORECAST_TOKEN: ${HORAE_FORECAST_TOKEN:-}
+      # LLM that proposes hypotheses: claude-code, anthropic or ollama. Unset for none.
+      HORAE_LLM_BACKEND: ${HORAE_LLM_BACKEND:-}
+      HORAE_LLM_MODEL: ${HORAE_LLM_MODEL:-}
+      HORAE_OLLAMA_URL: ${HORAE_OLLAMA_URL:-}
+      # For claude-code: a subscription token made with `claude setup-token`.
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
     ports:
       - "8750:8750"
       # Devices send syslog to the standard port; Horae listens unprivileged.

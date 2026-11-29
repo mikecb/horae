@@ -10,6 +10,7 @@ from functools import partial
 from typing import Any, Callable, TypeVar
 
 from horae.belief.service import Beliefs
+from horae import llm
 from horae.config import Settings
 from horae.detect import DetectConfig, Detector
 from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
@@ -17,6 +18,7 @@ from horae.ingest.syslog import SyslogServer
 from horae.models import EventIn, IngestResult
 from horae.normalize import Templater
 from horae.pipeline import Pipeline
+from horae.propose import PROPOSAL_SCHEMA, SYSTEM_PROMPT, Proposer
 from horae.replay import Injection, run_replay
 from horae.store import EventStore, MetaStore
 
@@ -61,6 +63,20 @@ class Runtime:
         self._detect: asyncio.Task | None = None
         self.beliefs = Beliefs(self.events, self.meta, settings.bucket_seconds, settings.history_days)
         self._believe: asyncio.Task | None = None
+        self.proposer = Proposer(self.events, self.meta, self.beliefs, settings.propose_lookback)
+        self.llm: llm.Limited | None = None
+        self.llm_error: str | None = None
+        try:
+            self.llm = llm.build(
+                settings.llm_backend, settings.llm_model, settings.ollama_url, settings.llm_max_per_hour
+            )
+        except llm.LLMError as exc:
+            # A misconfigured LLM must not stop ingest and detection.
+            self.llm_error = str(exc)
+            log.error("LLM backend unavailable: %s", exc)
+        self._investigations: asyncio.Queue[int] = asyncio.Queue(maxsize=100)
+        self._investigate: asyncio.Task | None = None
+        self._llm_tasks: set[asyncio.Task] = set()
         self.replays: dict[int, dict[str, Any]] = {}
         self._replay_task: asyncio.Task | None = None
 
@@ -83,9 +99,18 @@ class Runtime:
         if s.detect_enabled:
             self._detect = asyncio.create_task(self._detect_loop())
             self._believe = asyncio.create_task(self._believe_loop())
+            if s.propose_auto:
+                loop = asyncio.get_running_loop()
+
+                def queue(anomaly_id: int) -> None:  # called from the detection thread
+                    loop.call_soon_threadsafe(self._enqueue, anomaly_id)
+
+                self.detector.on_open = queue
+                self._investigate = asyncio.create_task(self._investigate_loop())
 
     async def stop(self) -> None:
-        for task in (self._retention, self._detect, self._believe, self._replay_task):
+        for task in (self._retention, self._detect, self._believe, self._investigate,
+                     self._replay_task, *self._llm_tasks):
             if task:
                 task.cancel()
         # Detection and replay run in threads that read the stores; let them finish.
@@ -107,6 +132,48 @@ class Runtime:
             except Exception:
                 log.exception("detection pass failed")
             await asyncio.sleep(30)
+
+    def _enqueue(self, anomaly_id: int) -> None:
+        try:
+            self._investigations.put_nowait(anomaly_id)
+        except asyncio.QueueFull:
+            log.warning("too many anomalies to investigate; skipping %d", anomaly_id)
+
+    async def _investigate_loop(self) -> None:
+        while True:
+            anomaly_id = await self._investigations.get()
+            try:
+                await self.investigate(anomaly_id)
+            except Exception:
+                log.exception("investigating anomaly %d failed", anomaly_id)
+
+    async def investigate(self, anomaly_id: int) -> dict[str, Any]:
+        """Propose and test hypotheses for an anomaly.
+
+        The statistical candidates are added before this returns. The LLM, if
+        one is configured, is consulted in the background."""
+        anomaly = self.meta.get_anomaly(anomaly_id)
+        if anomaly is None:
+            raise KeyError(anomaly_id)
+        result = await self.write(self.proposer.propose_statistical, anomaly)
+        result["llm"] = "not_configured"
+        if self.llm is not None:
+            task = asyncio.create_task(self._consult_llm(result["rival_set_id"], anomaly))
+            self._llm_tasks.add(task)
+            task.add_done_callback(self._llm_tasks.discard)
+            result["llm"] = "pending"
+        return result
+
+    async def _consult_llm(self, set_id: int, anomaly: dict[str, Any]) -> None:
+        try:
+            prompt = await asyncio.to_thread(self.proposer.context, set_id, anomaly)
+            output = await asyncio.to_thread(self.llm.complete, SYSTEM_PROMPT, prompt, PROPOSAL_SCHEMA)
+            outcome = await self.write(self.proposer.admit, set_id, anomaly, output)
+            log.info("LLM proposals for rival set %d: %s", set_id, outcome)
+        except llm.LLMError as exc:
+            log.warning("LLM could not be consulted for rival set %d: %s", set_id, exc)
+        except Exception:
+            log.exception("handling LLM proposals for rival set %d failed", set_id)
 
     async def _believe_loop(self) -> None:
         """Re-test open rival sets as new data arrives."""

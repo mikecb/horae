@@ -42,6 +42,14 @@ class Settings:
     forecast_url: str = ""
     forecast_token: str = ""
     forecast_context: int = 2048  # buckets of history sent to the forecast server
+    # Proposing hypotheses when an anomaly opens.
+    propose_auto: bool = True
+    propose_lookback: int = 7200  # seconds before an anomaly searched for candidate causes
+    # LLM used to propose hypotheses: "", "claude-code", "anthropic" or "ollama".
+    llm_backend: str = ""
+    llm_model: str = ""
+    llm_max_per_hour: int = 6
+    ollama_url: str = "http://127.0.0.1:11434"
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
@@ -70,4 +78,10 @@ class Settings:
             forecast_url=env.get("HORAE_FORECAST_URL", "").rstrip("/"),
             forecast_token=env.get("HORAE_FORECAST_TOKEN", ""),
             forecast_context=_int(env, "HORAE_FORECAST_CONTEXT", 2048),
+            propose_auto=env.get("HORAE_PROPOSE_AUTO", "1") not in ("0", "false", "no"),
+            propose_lookback=_int(env, "HORAE_PROPOSE_LOOKBACK", 7200),
+            llm_backend=env.get("HORAE_LLM_BACKEND", ""),
+            llm_model=env.get("HORAE_LLM_MODEL", ""),
+            llm_max_per_hour=_int(env, "HORAE_LLM_MAX_PER_HOUR", 6),
+            ollama_url=env.get("HORAE_OLLAMA_URL", "http://127.0.0.1:11434"),
         )

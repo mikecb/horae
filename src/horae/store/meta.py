@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS rival_sets (
     window_seconds INTEGER NOT NULL,
     stratify TEXT NOT NULL,
     exclude TEXT NOT NULL DEFAULT '[]',
+    notes TEXT NOT NULL DEFAULT '[]',
     anomaly_id INTEGER,
     status TEXT NOT NULL DEFAULT 'open',
     created TEXT NOT NULL,
@@ -115,6 +116,11 @@ class MetaStore:
         with self._lock, self._conn:
             self._conn.execute("PRAGMA journal_mode = WAL")
             self._conn.executescript(SCHEMA)
+            # Columns added after a table first shipped.
+            for table, column, definition in (("rival_sets", "notes", "TEXT NOT NULL DEFAULT '[]'"),):
+                present = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+                if column not in present:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def close(self) -> None:
         self._conn.close()
@@ -187,6 +193,25 @@ class MetaStore:
         return cur.rowcount > 0
 
     # Relations
+
+    def distances(self, entity_id: str, hops: int = 3) -> dict[str, int]:
+        """Entities within ``hops`` relations of one entity, with how far each is."""
+        with self._lock:
+            edges = self._conn.execute("SELECT subject, object FROM relations").fetchall()
+        near: dict[str, set[str]] = {}
+        for a, b in edges:
+            near.setdefault(a, set()).add(b)
+            near.setdefault(b, set()).add(a)
+        found, frontier = {entity_id: 0}, [entity_id]
+        for d in range(1, hops + 1):
+            reached = []
+            for e in frontier:
+                for n in near.get(e, ()):
+                    if n not in found:
+                        found[n] = d
+                        reached.append(n)
+            frontier = reached
+        return found
 
     def upsert_relations(self, relations: Iterable[dict[str, Any]]) -> int:
         rows = [
@@ -359,7 +384,7 @@ class MetaStore:
 
     # Rival sets, hypotheses and evidence. Structured fields are stored as JSON.
 
-    _JSON = {"effect", "exclude", "condition", "discovered_from"}
+    _JSON = {"effect", "exclude", "notes", "condition", "discovered_from"}
 
     def _insert(self, table: str, row: dict[str, Any]) -> int:
         row = {k: json.dumps(v) if k in self._JSON and v is not None else v for k, v in row.items()}

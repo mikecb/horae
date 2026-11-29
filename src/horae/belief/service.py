@@ -69,8 +69,17 @@ class Beliefs:
             raise KeyError(set_id)
         if spec["lag_max_seconds"] < spec["lag_min_seconds"]:
             raise ValueError("lag_max_seconds must be at least lag_min_seconds")
+        # A condition read off the effect itself would explain it perfectly and
+        # say nothing: "power is high when power is high".
+        effect, condition = rs["effect"], spec["condition"]
+        own = effect.get("series")
+        if own and (
+            condition.get("series") == own
+            or (condition["kind"] == "anomaly" and condition.get("entity") == own.partition(":")[2])
+        ):
+            raise ValueError("a condition cannot be a reading of the effect itself")
         found = _span(spec["discovered_from"]) if spec.get("discovered_from") else None
-        if found:
+        if found and found not in rs["exclude"]:
             # Data that suggested a hypothesis must not also be used to confirm it.
             self.meta.update_rival_set(set_id, {"exclude": rs["exclude"] + [found]})
         return self.meta.insert_hypothesis({

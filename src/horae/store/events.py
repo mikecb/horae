@@ -288,6 +288,19 @@ class EventStore:
         )
         return cur.fetchall()
 
+    def state_transitions(self, start: datetime, end: datetime, limit: int = 200) -> list[dict[str, Any]]:
+        """For each entity that changed state in [start, end): its latest state and when."""
+        cur = self._conn.cursor()
+        cur.execute(
+            "SELECT entity, arg_max(state, time), max(time), count(*) FROM events "
+            "WHERE kind = 'state' AND entity IS NOT NULL AND state IS NOT NULL "
+            "AND time >= ? AND time < ? GROUP BY entity ORDER BY max(time) DESC LIMIT ?",
+            [_naive(start), _naive(end), limit],
+        )
+        return [
+            {"entity": e, "state": s, "time": _aware(t), "changes": n} for e, s, t, n in cur.fetchall()
+        ]
+
     def template_counts(self) -> dict[int, int]:
         cur = self._conn.cursor()
         cur.execute(
