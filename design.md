@@ -1,6 +1,7 @@
 # Horae: design
 
-Status: initial draft, 2026-11-29. Nothing is built yet; everything here is a proposal.
+Status: milestones 1 to 5 are built, which completes stage 1 (advise); see the README.
+Milestones 6 and 7 are proposals.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -35,8 +36,14 @@ allowed actions, which live in *domain packs*.
 | Question | Decision |
 |---|---|
 | Autonomy | Staged. Advise first; the action interface is designed now so approved and then closed-loop actions can be added. |
-| First domains | Two at once, to keep the core honest. Proposed pair: HVAC and SRE (open question 1). |
+| First domains | HVAC and SRE, built together to keep the core honest. |
+| First targets | HVAC as seen by Home Assistant; for SRE, the UniFi network and the Home Assistant instance with its integrations. |
 | Deployment | Single node, self-hosted, embedded storage. Must be able to grow later. |
+| Host | The core runs on a NAS that doubles as a remote dev box, and holds the Claude Code login. It is a 2.13 GHz Intel Celeron with 8 GB of memory and no GPU, running Ubuntu Server. |
+| Model hosting | The GPU is on a separate machine, so all model inference is reached over the network (section 6.4). |
+| LLM providers | Anthropic for hosted models, preferably on a subscription by running through Claude Code, otherwise by API key. Ollama is supported as a local option. Event data may leave the site. |
+| Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/integrations/home-assistant.md`; this repository has no Home Assistant dependency. |
+| Language | Python, with a rewrite of hot paths later if performance requires. |
 | Time-series model | TimesFM, behind a forecaster interface. |
 | Decision model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). |
 
@@ -62,9 +69,9 @@ allowed actions, which live in *domain packs*.
  sources                  core pipeline                               outputs
 ┌──────────┐   ┌────────┐   ┌───────────┐   ┌────────┐   ┌───────────┐
 │ OTLP     │   │        │   │ normalize │   │        │   │ detect    │
-│ syslog   │──▶│ ingest │──▶│ + template│──▶│ store  │──▶│ anomalies │
-│ MQTT     │   │        │   │ mining    │   │        │   │ (TimesFM) │
-│ HA / BMS │   └────────┘   └───────────┘   └───┬────┘   └─────┬─────┘
+│ HTTP API │──▶│ ingest │──▶│ + template│──▶│ store  │──▶│ anomalies │
+│ syslog   │   │        │   │ mining    │   │        │   │ (TimesFM) │
+│ MQTT     │   └────────┘   └───────────┘   └───┬────┘   └─────┬─────┘
 └──────────┘                                    │              │
                                                 ▼              ▼
 ┌──────────┐   ┌────────┐   ┌───────────┐   ┌────────────────────────┐
@@ -86,7 +93,13 @@ and the result updates their posteriors.
 ### 4.1 Ingest
 
 - OpenTelemetry (OTLP) is the primary wire format for logs, metrics and traces.
-- Adapters for syslog, MQTT, and Home Assistant or a building management system.
+- A generic HTTP ingest API for events and readings. This is how Home Assistant data
+  arrives: the external integration pushes state changes to it. Horae never calls
+  Home Assistant itself.
+- A syslog listener, needed from the start for UniFi devices.
+- A back-fill path on the HTTP API for loading history in bulk, marked so it does not
+  trigger live anomaly alerts.
+- MQTT later.
 - Change events (deploys, config changes, setpoint changes, schedule changes) are
   first-class. In every domain they are the most common true cause, so losing them
   cripples the rest of the pipeline.
@@ -102,7 +115,8 @@ and the result updates their posteriors.
 
 Embedded and single-node:
 
-- **Columnar store** (DuckDB over Parquet) for events and series.
+- **Columnar store** (DuckDB) for events and series. It is a single database file
+  for now; moving old data to Parquet is deferred until size calls for it.
 - **Relational store** (SQLite) for entities, topology, hypotheses, evidence and the
   audit log.
 - Raw events age out on a retention policy. Hypotheses and their evidence are kept.
@@ -117,6 +131,26 @@ Postgres without touching the pipeline.
 - TimesFM gives zero-shot forecasts with quantiles, so a new series needs no training.
 - Cheap seasonal baselines run alongside it. They are the fallback when no GPU is
   present and the benchmark TimesFM must beat to justify its cost.
+
+As built:
+
+- A series is either the mean reading per five-minute bucket for an entity, or the
+  count of log lines per bucket for a template.
+- Forecasts are made at fixed origins, one an hour, from data before the origin only.
+  Live detection and replay use the same origins, so a replay shows what live
+  detection would have done.
+- The baseline is a time-of-day shape (weekdays and weekends apart) plus the recent
+  level. Each day's average is removed before the shape is learned, so slow drift is
+  not mistaken for a daily or weekend pattern.
+- A score is the deviation from the forecast median in forecast standard deviations.
+  The spread is floored at the sensor's reporting resolution for readings and at
+  Poisson noise for counts.
+- An anomaly opens after three consecutive buckets beyond four standard deviations.
+- Not yet handled: a source that goes silent, and faults that last long enough for
+  the baseline to absorb them. Both matter for the Bayesian stage and are noted there.
+- TimesFM 3.0 was released while this was being built. The forecast server targets
+  2.5, whose interface is documented; the backend is one small class, so moving to
+  3.0 is a contained change to make once 2.5 has been compared with the baseline.
 
 ### 4.5 Correlate and propose
 
@@ -133,6 +167,22 @@ what filters:
 
 A proposal is only admitted if it compiles to a testable statistical form (section 5.1).
 An LLM claim that cannot be expressed that way is kept as a note, not a hypothesis.
+
+As built:
+
+- An anomaly opening triggers an investigation: a rival set on the affected series,
+  filled with candidates and tested.
+- Statistical candidates are change events, state changes and other anomalies in the
+  two hours before, weighted by closeness in time and topology. Lagged
+  cross-correlation scans and causal discovery are not built.
+- The candidates of each source share one unit of prior, so each shrinks as more are
+  considered (5.3, defence 1). The lead-up and the anomaly itself are excluded from
+  the tests (defence 2).
+- LLM output is a flat, schema-constrained record per proposal. It is compiled to a
+  condition, checked against the entities and series that exist, and rejected if it
+  restates the effect. Rejects are kept as notes with the reason.
+- Domain packs do not exist as code yet, so the model gets no hypothesis templates
+  beyond a general description of the domains.
 
 ### 4.6 Infer, decide, report
 
@@ -176,7 +226,56 @@ Scanning thousands of signal pairs will always find something. Three defences:
 3. The catch-all rival keeps posteriors from summing to false certainty when every
    proposed explanation is poor.
 
-### 5.4 Learning over time
+### 5.4 As built
+
+- **One data set per rival set.** A rival set names an effect and a run of time
+  windows (an hour each by default). Every rival is a model of that same effect in
+  those same windows, which is what makes their evidence comparable.
+- **Rivals.** *Coincidence* models the effect as the same throughout. A *cause*
+  models it as different in windows where its condition held (allowing for a lag).
+  The catch-all models it as varying from one stretch of time to the next. A cause
+  that explains the variation beats the catch-all because it does so with far fewer
+  free parameters.
+- **Causes are not exclusive.** The first version treated the rivals as mutually
+  exclusive, and so marked a real but weaker cause as refuted whenever a stronger one
+  was present. The models compared are now coincidence, the catch-all, each cause
+  alone and each pair of causes together (for the twelve strongest). A cause's
+  posterior is the total probability of the models that include it, and a prior
+  weight is the prior odds that the cause is real.
+- **One form covers the model library.** Rate change, level shift, lagged dependence
+  and threshold exceedance are all "the effect differs when a condition holds", with
+  different signals for the effect and the condition. Bayesian network fragments are
+  not built.
+- **Redundant is not refuted.** When two hypotheses describe the same cause, the
+  sharper one takes the probability. The other is flagged as overshadowed and kept at
+  `testing` if it beats coincidence when considered alone.
+- **Likelihoods are conjugate and closed-form**: Beta-Bernoulli for on/off effects,
+  Gamma-Poisson for counts, Normal-inverse-gamma for readings.
+- **Time of day is controlled** by comparing windows only within the same six-hour
+  block of the local day.
+- **Autocorrelation is discounted.** Neighbouring windows are not independent, so
+  log evidence is scaled by (1 - r) / (1 + r) for the lag-one autocorrelation r left
+  after removing the daily rhythm. This is an approximation, and it under-corrects
+  for counts driven by a hidden autocorrelated process.
+- **A claimed direction** halves what a model allows: right earns up to a factor of
+  two per block, wrong forfeits the evidence that the regimes differ.
+- **Posteriors are recomputed from all admissible history at each test**, not
+  accumulated across tests. Each test is kept as an evidence record, so the history of
+  belief is visible. A second posterior is reported from data after registration only.
+- **Supported** requires 90% and at least three windows where the condition held with
+  the effect, so a single coincidence is never labelled supported.
+- **Priors** are a relative weight per hypothesis, equal by default. Domain base
+  rates and shrinking for the number of candidates scanned belong to milestone 4.
+- **Interventional evidence** comes from stretches reported as deliberately held on
+  or off. It is judged against predictions fixed by the untouched data: forced windows
+  should match untouched windows of the same kind if the condition is a cause, and
+  the pooled data if it is not. A verdict needs three forced windows, overrides the
+  observational status, and is the only way a hypothesis's basis becomes
+  interventional.
+- **Not built:** feeding confirmed hypotheses back into priors and topology (5.5), and
+  control for confounders other than time of day.
+
+### 5.5 Learning over time
 
 Confirmed and refuted hypotheses feed back into the domain pack's priors and into the
 topology (a confirmed dependency becomes an edge). This is how Horae gets better at a
@@ -214,10 +313,54 @@ The planner answers "what should be tested or done next". It is built in two ste
    site's history, predicts the outcome of candidate actions so the planner can roll
    plans forward. This is aimed at control problems such as HVAC scheduling.
 
+As built, the first step works as follows.
+
+- The planner runs after every test of a rival set and keeps its recommendations
+  current: tests, remedies, and a prompt to look further when the catch-all leads.
+- A test's value is found by simulating its outcomes from each world's posterior
+  predictive and measuring the expected drop in uncertainty about whether the
+  condition is a cause, in bits. The same simulation gives the chance the test
+  returns a verdict. Tests are ranked by bits per unit of effort.
+- An association is given a 50% chance of being causal until tested, however strong.
+  Without this the planner would see nothing to learn from testing a hypothesis that
+  watching already supports, which is exactly the case where a test matters most.
+- Cost and risk come from the lever a domain pack declares. Risk is shown to the
+  person but does not yet enter the ranking.
+
 The second step is research. JEPA has been applied to time series and to planning in
 recent preprints, but not, as far as the initial search found, to operational
 telemetry. The baseline is therefore a product requirement and JEPA is an experiment
 run behind the same interface.
+
+### 6.4 Where models run
+
+Horae's core runs without a GPU. Every model is a network client behind its interface.
+
+- **LLM**: a provider interface with three backends.
+  - *Claude Code*, the preferred hosted route. Horae runs Claude Code headless as a
+    subprocess on a machine logged in to the subscription, passes the prompt and reads
+    back structured output. No tools are granted to it: it is used as a text-in,
+    JSON-out model, and all evidence gathering stays in Horae.
+  - *Anthropic API* by key, for when the subscription route is unavailable or rate
+    limited.
+  - *Ollama* on the GPU machine, for local use.
+
+  All three are built. Claude Code is run with `--safe-mode`, no tools and a JSON
+  schema; an API key in the environment is withheld from it so the subscription is
+  used.
+
+  All three return the same structured proposal format, validated against a schema,
+  so the pipeline does not care which one answered. Subscription usage limits make
+  the Claude Code backend unsuitable for bursts, so calls are queued and capped per
+  hour, with fallback to another backend when configured. Authentication uses
+  Claude Code's own OAuth login; Horae never handles the subscription credentials.
+- **TimesFM**: Ollama serves language models, not TimesFM, so the GPU machine also
+  runs a small forecast server that ships with this repository. The core falls back
+  to the seasonal baseline when it is unreachable.
+- **JEPA**: trained and served on the GPU machine when that experiment starts.
+
+LLM calls are infrequent (per anomaly, not per event) and forecasts are batched, so a
+remote GPU adds no meaningful latency.
 
 ## 7. Autonomy stages
 
@@ -240,24 +383,73 @@ Design rules that apply from stage 1 so later stages need no rework:
 
 ### 8.1 HVAC
 
-- **Sources**: Home Assistant or BMS sensors, thermostat and equipment state, weather,
-  occupancy, energy meter.
-- **Topology**: zones, air handlers, dampers and plant, ideally from a Brick schema.
-- **Hypothesis templates**: stuck damper, sensor drift, simultaneous heating and
-  cooling, short cycling, schedule mismatch with occupancy.
-- **Actions**: setpoint and schedule changes within comfort limits.
+- **Sources**, all pushed by the external Home Assistant integration: HVAC running
+  status, thermostat setpoint and mode, indoor temperature and humidity at several
+  locations, outdoor temperature and humidity, power usage, and door and motion
+  sensors (from UniFi Protect, by way of Home Assistant).
+- **Occupancy** is inferred from the door and motion sensors, per room. Coverage is
+  partial and will grow, so occupancy is held as a belief with its own confidence,
+  and a room with no sensor is "unknown", never "empty".
+- **History**: about 90 days at full resolution can be back-filled, which is enough
+  to detect short cycling in the past. It covers one season at most, so
+  seasonal priors start weak and the pack should say so in its reports until a full
+  heating and cooling cycle has been observed.
+- **Topology**: Home Assistant does not describe which equipment serves which space,
+  so the pack declares it in a small config file: rooms, the sensors in each, and the
+  unit that conditions them. Entity names follow Brick terms so a fuller model can
+  replace it later.
+- **Hypothesis templates**, limited to what these signals can distinguish: failure to
+  reach setpoint, short cycling, falling capacity (longer runtime for the same
+  temperature change at the same outdoor conditions), a room that lags or overshoots
+  the others, sensor drift against neighbouring sensors, humidity not falling during
+  cooling, power draw out of line with running status, an exterior door left open
+  while conditioning, and conditioning rooms that are unoccupied.
+- **Actions**: none at stage 1. Later: setpoint and schedule changes within comfort
+  limits, requested through the API and carried out by the integration.
 - **Objective**: energy per degree-day at held comfort.
 
 ### 8.2 SRE
 
-- **Sources**: OTLP logs, metrics and traces; deploy and config change events.
-- **Topology**: service call graph from traces, plus host and cluster containment.
-- **Hypothesis templates**: bad deploy, resource exhaustion, dependency failure,
-  traffic shift, noisy neighbour.
-- **Actions**: none at stage 1. Later: rollback, restart, scale.
-- **Objective**: time to correct root cause.
+The first target is a home network and the automation platform that depends on it.
 
-### 8.3 Security operations (later)
+- **Sources**
+  - *UniFi* (the gateway is a UCG Fiber), by two routes. Device syslog goes straight
+    to Horae's syslog listener. Device and client state (connected, signal, uplink,
+    throughput) comes through Home Assistant's UniFi integration, forwarded like any
+    other entity. A direct poller with a read-only gateway account is deferred until
+    something is found missing from the Home Assistant route.
+    Syslog is kept direct on purpose: Home Assistant is itself a monitored target, so
+    Horae must still see the network when Home Assistant is down.
+  - *Home Assistant*, pushed by the external integration: its error log, integration
+    load and setup failures, entities becoming unavailable, restarts, and version
+    updates of the core and of integrations.
+  - *Change events* from both: firmware and software updates, configuration changes,
+    restarts.
+- **Topology**: UniFi supplies gateway, switches, access points and the clients on
+  each. Home Assistant supplies integrations, their devices and entities. Joining the
+  two (which Home Assistant device is which network client) is the valuable part,
+  since it lets Horae explain an unavailable entity by a network event.
+- **Hypothesis templates**: internet uplink degraded, access point or switch port
+  failing, poor signal or roaming for a client, address conflict or lease exhaustion,
+  a firmware or software update broke something, a cloud service an integration
+  depends on is down, a device dropped off the network.
+- **Actions**: none at stage 1. Later: reload an integration, restart a device.
+- **Objective**: time to correct root cause, and fewer hours of unavailable entities.
+
+This target also links the two domains: a thermostat that goes unavailable is an SRE
+event that degrades HVAC data, and Horae should treat a gap in data as evidence about
+the network, not about the equipment.
+
+### 8.3 As built
+
+Packs are JSON files of *levers*. A lever matches a kind of condition (and optionally
+entity patterns) and states how it is set, the effort, the risk, whether it can only
+be undone, and the remedy to suggest. The `hvac` pack covers openings, switchable
+devices and thermostats; the `network` pack covers undoing a change. Hypothesis
+templates, priors from base rates, and a hand-written equipment-to-room topology are
+not in the packs yet.
+
+### 8.4 Security operations (later)
 
 Deferred because the data is adversarial (an attacker can shape the evidence) and
 ground truth is scarce. The core should not assume benign data: evidence carries its
@@ -265,8 +457,11 @@ source, and sources can be weighted for trust.
 
 ## 9. Evaluation
 
-- **SRE**: public root-cause benchmarks and fault-injection datasets with labelled
-  causes. Metric: correct cause ranked first or in the top three.
+- **SRE**: the home network has no labelled incidents, so evaluation has two parts.
+  Public root-cause benchmarks with labelled causes test the core offline. On the
+  real network, faults are injected by hand (unplug an access point, block a client,
+  disable an integration) and logged as ground truth. Metric: correct cause ranked
+  first or in the top three.
 - **HVAC**: faults injected in simulation or on real equipment (for example, forcing a
   damper), plus measured energy against a TimesFM counterfactual.
 - **Calibration**, in both: when Horae says 80%, it should be right about 80% of the
@@ -275,25 +470,71 @@ source, and sources can be weighted for trust.
 
 ## 10. Implementation sketch
 
-- **Language**: Python for the first version. TimesFM, the probabilistic programming
-  libraries and the Drain implementation are all Python, and single-node volume does
-  not need more. Ingest is the piece most likely to be rewritten in a compiled language.
-- **Process model**: one process with an internal async bus between stages. Model
-  inference runs in a worker so a slow model cannot stall ingest.
-- **Interfaces**: `Source`, `Store`, `Forecaster`, `Proposer`, `Likelihood`,
-  `Planner`, `Actuator`. Domain packs and models implement these.
-- **Surface**: a CLI and an HTTP API first; a web view of hypotheses and their evidence
-  after.
+- **Language**: Python. TimesFM, the probabilistic programming libraries and the Drain
+  implementation are all Python, and single-node volume does not need more. Ingest is
+  the piece most likely to be rewritten in a compiled language.
+- **Process model**: one core process with an internal async bus between stages, plus
+  the forecast server on the GPU machine. Model calls are asynchronous so a slow or
+  unreachable model cannot stall ingest.
+- **Packaging**: a container image and a compose file for the NAS, with the stores on
+  a mounted volume. The forecast server is a second image for the GPU machine.
+  Claude Code runs on the NAS host or in the container with its login mounted in.
+- **Resource budget**: the NAS (Celeron, 8 GB, shared with dev work) sets the limit.
+  - The core targets under 2 GB of memory, with an explicit cap on the columnar
+    store's memory and spill to disk beyond it.
+  - On the NAS, inference is limited to closed-form conjugate updates and the seasonal
+    baseline forecaster. These are cheap enough to run per event.
+  - Anything heavy (posterior sampling, causal discovery, TimesFM, JEPA) is sent to
+    the GPU machine, so the forecast server there becomes a general compute worker.
+    When it is unreachable the work queues; the core keeps ingesting and updating
+    conjugate models.
+  - Retention, batch sizes and the number of series forecast are configurable.
+- **Interfaces**: `Source`, `Store`, `Forecaster`, `LLMProvider`, `Proposer`,
+  `Likelihood`, `Planner`, `Actuator`. Domain packs and models implement these.
+
+### 10.1 API
+
+The HTTP API is the only way in or out, and is versioned from the start because an
+external integration depends on it.
+
+The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
+back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
+recommendations, interventions, entities, relations and health exist today. The other
+rows are provisional until their milestone.
+
+| Area | Provisional path | Purpose |
+|---|---|---|
+| Ingest | `POST /v1/events` | Push events and readings, singly or in batches. |
+| Back-fill | `POST /v1/backfill` | Load history in bulk without raising live alerts. |
+| Events | `GET /v1/events`, `GET /v1/templates` | Read stored events and the log templates mined from them. |
+| Series | `GET /v1/series`, `GET /v1/series/{id}` | List series and read one on its bucket grid. |
+| Replay | `POST /v1/replays`, `GET /v1/replays/{id}` | Run detection over history, optionally with injected faults. |
+| Entities and topology | `/v1/entities`, `/v1/relations` | Declare and read entities and their relations. |
+| Anomalies | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | List and read detected anomalies. |
+| Investigate | `POST /v1/anomalies/{id}/investigate` | Propose hypotheses for an anomaly and test them. |
+| Hypotheses | `/v1/rival-sets`, `/v1/hypotheses` | Pose an effect and its candidate causes; read each hypothesis's posterior, rivals and evidence. |
+| Recommendations | `/v1/recommendations`, `/v1/levers` | List recommended tests and actions with reasons; accept, reject or mark them done. List the declared levers. |
+| Interventions | `/v1/interventions` | Report a stretch in which a condition was deliberately held on or off. |
+| Action requests | `/v1/actions` | Stage 2+: actions Horae wants carried out, and a way to report the result. |
+| Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about new anomalies and recommendations without polling. |
+| Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
+
+Horae never reaches into the target system. At stage 2 and beyond it publishes an
+action request, and the client (the Home Assistant integration, for HVAC) performs it
+and reports back. This keeps actuation credentials out of Horae.
+
+Authentication is a bearer token per client.
 
 ## 11. Milestones
 
-1. **Skeleton**: event model, stores, OTLP and Home Assistant ingest, template mining.
-2. **Detect**: baseline and TimesFM forecasters, anomaly records, replay harness.
-3. **Believe**: hypothesis records, likelihood library, rival sets, posterior updates
+1. **Skeleton** (done): event model, stores, HTTP and syslog ingest, back-fill, read API,
+   template mining. OTLP ingest follows when a source needs it.
+2. **Detect** (done): baseline and TimesFM forecasters, anomaly records, replay harness.
+3. **Believe** (done): hypothesis records, likelihood library, rival sets, posterior updates
    from historical queries.
-4. **Propose**: statistical candidate generation, then LLM proposals compiled to
+4. **Propose** (done): statistical candidate generation, then LLM proposals compiled to
    hypothesis records.
-5. **Decide**: value-of-information planner, recommendations with reasons. Stage 1
+5. **Decide** (done): value-of-information planner, recommendations with reasons. Stage 1
    complete in both domains.
 6. **Act**: action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
 7. **Plan**: JEPA world model experiment for HVAC control.
@@ -312,15 +553,11 @@ source, and sources can be weighted for trust.
 
 ## 13. Open questions
 
-1. Which two domains first? This draft assumes HVAC and SRE: HVAC is slow, safe to
-   experiment on and has a clear metric; SRE is log-heavy and has public benchmarks.
-2. Which HVAC system and data source is the first real target, and does it expose a
-   topology or must one be written by hand?
-3. Is a GPU available on the target machine? This sets whether TimesFM and a local LLM
-   run in-process or whether the LLM is a hosted API.
-4. May event data leave the site for a hosted LLM, or must everything run locally?
-5. How should people interact with Horae day to day: chat, dashboard, notifications?
-6. Is Python acceptable for the core?
+None outstanding for milestone 1. To revisit once there is real data:
+
+1. Is the Home Assistant route enough for UniFi data, or is the direct poller needed?
+2. Does the core stay inside its memory target on the NAS at real event volume?
+3. Does TimesFM beat the seasonal baseline by enough to justify the GPU dependency?
 
 ## 14. Prior work consulted
 

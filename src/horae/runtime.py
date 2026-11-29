@@ -1,0 +1,267 @@
+"""Owns the stores and background tasks for one running Horae core."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from pathlib import Path
+from typing import Any, TypeVar
+
+from horae import llm, packs
+from horae.belief.service import Beliefs
+from horae.config import Settings
+from horae.decide import Planner
+from horae.detect import DetectConfig, Detector
+from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
+from horae.ingest.syslog import SyslogServer
+from horae.models import EventIn, IngestResult
+from horae.normalize import Templater
+from horae.pipeline import Pipeline
+from horae.propose import PROPOSAL_SCHEMA, SYSTEM_PROMPT, Proposer
+from horae.replay import Injection, run_replay
+from horae.store import EventStore, MetaStore
+
+log = logging.getLogger(__name__)
+T = TypeVar("T")
+
+
+class Runtime:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        self.events = EventStore(
+            settings.data_dir / "events.duckdb",
+            memory_limit=settings.duckdb_memory_limit,
+            threads=settings.duckdb_threads,
+        )
+        self.meta = MetaStore(settings.data_dir / "meta.sqlite")
+        self.templater = Templater(self.meta)
+        self.pipeline = Pipeline(self.events, self.meta, self.templater)
+        # All writes go through one thread: the template miner is not
+        # thread-safe and DuckDB wants a single writer.
+        self._writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="horae-writer")
+        self.syslog: SyslogServer | None = None
+        self._retention: asyncio.Task | None = None
+
+        self.detect_config = DetectConfig(
+            bucket=settings.bucket_seconds,
+            horizon=settings.forecast_horizon,
+            history_days=settings.history_days,
+            threshold=settings.detect_threshold,
+            min_buckets=settings.detect_min_buckets,
+        )
+        self.baseline = SeasonalBaseline()
+        self.remote: RemoteForecaster | None = None
+        self.forecaster: Forecaster = self.baseline
+        if settings.forecast_url:
+            self.remote = RemoteForecaster(
+                settings.forecast_url, settings.forecast_token, settings.forecast_context
+            )
+            self.forecaster = FallbackForecaster(self.remote, self.baseline)
+        self.detector = Detector(self.events, self.meta, self.forecaster, self.detect_config)
+        self._detect: asyncio.Task | None = None
+        self.beliefs = Beliefs(self.events, self.meta, settings.bucket_seconds, settings.history_days)
+        self._believe: asyncio.Task | None = None
+        self.levers = packs.load(Path(settings.packs_dir) if settings.packs_dir else None)
+        self.planner = Planner(self.meta, self.levers)
+        # Every test of a rival set is followed by a fresh look at what to recommend.
+        self.beliefs.on_evaluated = self.planner.plan
+        self.proposer = Proposer(self.events, self.meta, self.beliefs, settings.propose_lookback)
+        self.llm: llm.Limited | None = None
+        self.llm_error: str | None = None
+        try:
+            self.llm = llm.build(
+                settings.llm_backend, settings.llm_model, settings.ollama_url, settings.llm_max_per_hour
+            )
+        except llm.LLMError as exc:
+            # A misconfigured LLM must not stop ingest and detection.
+            self.llm_error = str(exc)
+            log.error("LLM backend unavailable: %s", exc)
+        self._investigations: asyncio.Queue[int] = asyncio.Queue(maxsize=100)
+        self._investigate: asyncio.Task | None = None
+        self._llm_tasks: set[asyncio.Task] = set()
+        self.replays: dict[int, dict[str, Any]] = {}
+        self._replay_task: asyncio.Task | None = None
+
+    async def write(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._writer, partial(fn, *args, **kwargs))
+
+    async def ingest(self, batch: list[EventIn], **kwargs: Any) -> IngestResult:
+        return await self.write(self.pipeline.ingest, batch, **kwargs)
+
+    async def start(self) -> None:
+        s = self.settings
+        if s.syslog_udp_port or s.syslog_tcp_port:
+            self.syslog = SyslogServer(
+                partial(self.ingest, dedupe=False), s.syslog_host, s.syslog_udp_port, s.syslog_tcp_port
+            )
+            await self.syslog.start()
+        if s.retention_days > 0:
+            self._retention = asyncio.create_task(self._retention_loop())
+        if s.detect_enabled:
+            self._detect = asyncio.create_task(self._detect_loop())
+            self._believe = asyncio.create_task(self._believe_loop())
+            if s.propose_auto:
+                loop = asyncio.get_running_loop()
+
+                def queue(anomaly_id: int) -> None:  # called from the detection thread
+                    loop.call_soon_threadsafe(self._enqueue, anomaly_id)
+
+                self.detector.on_open = queue
+                self._investigate = asyncio.create_task(self._investigate_loop())
+
+    async def stop(self) -> None:
+        for task in (
+            self._retention,
+            self._detect,
+            self._believe,
+            self._investigate,
+            self._replay_task,
+            *self._llm_tasks,
+        ):
+            if task:
+                task.cancel()
+        # Detection and replay run in threads that read the stores; let them finish.
+        await asyncio.to_thread(self.detector._lock.acquire)
+        self.detector._lock.release()
+        if self._replay_task:
+            await asyncio.gather(self._replay_task, return_exceptions=True)
+        if self.syslog:
+            await self.syslog.stop()
+        await self.write(self.templater.flush)
+        self._writer.shutdown(wait=True)
+        self.events.close()
+        self.meta.close()
+
+    async def _detect_loop(self) -> None:
+        while True:
+            try:
+                await asyncio.to_thread(self.detector.tick)
+            except Exception:
+                log.exception("detection pass failed")
+            await asyncio.sleep(30)
+
+    def _enqueue(self, anomaly_id: int) -> None:
+        try:
+            self._investigations.put_nowait(anomaly_id)
+        except asyncio.QueueFull:
+            log.warning("too many anomalies to investigate; skipping %d", anomaly_id)
+
+    async def _investigate_loop(self) -> None:
+        while True:
+            anomaly_id = await self._investigations.get()
+            try:
+                await self.investigate(anomaly_id)
+            except Exception:
+                log.exception("investigating anomaly %d failed", anomaly_id)
+
+    async def investigate(self, anomaly_id: int) -> dict[str, Any]:
+        """Propose and test hypotheses for an anomaly.
+
+        The statistical candidates are added before this returns. The LLM, if
+        one is configured, is consulted in the background."""
+        anomaly = self.meta.get_anomaly(anomaly_id)
+        if anomaly is None:
+            raise KeyError(anomaly_id)
+        result = await self.write(self.proposer.propose_statistical, anomaly)
+        result["llm"] = "not_configured"
+        if self.llm is not None:
+            task = asyncio.create_task(self._consult_llm(result["rival_set_id"], anomaly))
+            self._llm_tasks.add(task)
+            task.add_done_callback(self._llm_tasks.discard)
+            result["llm"] = "pending"
+        return result
+
+    async def _consult_llm(self, set_id: int, anomaly: dict[str, Any]) -> None:
+        try:
+            prompt = await asyncio.to_thread(self.proposer.context, set_id, anomaly)
+            output = await asyncio.to_thread(self.llm.complete, SYSTEM_PROMPT, prompt, PROPOSAL_SCHEMA)
+            outcome = await self.write(self.proposer.admit, set_id, anomaly, output)
+            log.info("LLM proposals for rival set %d: %s", set_id, outcome)
+        except llm.LLMError as exc:
+            log.warning("LLM could not be consulted for rival set %d: %s", set_id, exc)
+        except Exception:
+            log.exception("handling LLM proposals for rival set %d failed", set_id)
+
+    async def _believe_loop(self) -> None:
+        """Re-test open rival sets as new data arrives."""
+        while True:
+            await asyncio.sleep(3600)
+            try:
+                await self.write(self.beliefs.evaluate_open)
+            except Exception:
+                log.exception("re-testing hypotheses failed")
+
+    def start_replay(self, spec: dict[str, Any]) -> dict[str, Any]:
+        """Start a replay in the background. One runs at a time."""
+        if self._replay_task and not self._replay_task.done():
+            raise RuntimeError("a replay is already running")
+        which = spec.get("forecaster")
+        if which == "baseline":
+            forecaster: Forecaster = self.baseline
+        elif which == "timesfm":
+            if self.remote is None:
+                raise ValueError("no forecast server is configured")
+            forecaster = self.remote  # no fallback, so the comparison is honest
+        else:
+            forecaster = self.forecaster
+        cfg = DetectConfig(
+            bucket=self.detect_config.bucket,
+            horizon=self.detect_config.horizon,
+            history_days=self.detect_config.history_days,
+            threshold=spec.get("threshold") or self.detect_config.threshold,
+            min_buckets=spec.get("min_buckets") or self.detect_config.min_buckets,
+        )
+        job: dict[str, Any] = {
+            "id": len(self.replays) + 1,
+            "status": "running",
+            "progress": 0.0,
+            "request": spec,
+            "report": None,
+            "error": None,
+        }
+        self.replays[job["id"]] = job
+        inject = Injection(**spec["inject"]) if spec.get("inject") else None
+
+        def work() -> dict[str, Any]:
+            return run_replay(
+                self.events,
+                self.meta,
+                forecaster,
+                cfg,
+                since=spec["since"],
+                until=spec["until"],
+                series=spec.get("series"),
+                inject=inject,
+                record=bool(spec.get("record")),
+                progress=lambda p: job.__setitem__("progress", round(p, 3)),
+            )
+
+        async def run() -> None:
+            try:
+                job["report"] = await asyncio.to_thread(work)
+                job["status"] = "done"
+                job["progress"] = 1.0
+            except Exception as exc:
+                log.exception("replay %d failed", job["id"])
+                job["status"] = "failed"
+                job["error"] = f"{type(exc).__name__}: {exc}"
+
+        self._replay_task = asyncio.create_task(run())
+        return job
+
+    async def _retention_loop(self) -> None:
+        while True:
+            cutoff = datetime.now(UTC) - timedelta(days=self.settings.retention_days)
+            try:
+                removed = await self.write(self.events.purge_before, cutoff)
+                if removed:
+                    log.info("retention removed %d events older than %s", removed, cutoff.date())
+            except Exception:
+                log.exception("retention pass failed")
+            await asyncio.sleep(3600)

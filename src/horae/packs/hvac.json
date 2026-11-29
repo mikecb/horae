@@ -1,0 +1,29 @@
+{
+  "name": "hvac",
+  "description": "Heating, cooling and the things in a home that affect them.",
+  "levers": [
+    {
+      "id": "opening",
+      "match": {"kind": "state", "entity": ["binary_sensor.*door*", "binary_sensor.*window*", "cover.*"]},
+      "how": "Open or close it by hand.",
+      "effort": 1,
+      "risk": "low",
+      "remedy": {"on": "Close {name}.", "open": "Close {name}."}
+    },
+    {
+      "id": "switchable",
+      "match": {"kind": "state", "entity": ["switch.*", "fan.*", "light.*", "input_boolean.*"]},
+      "how": "Switch it on or off.",
+      "effort": 1,
+      "risk": "low",
+      "remedy": {"on": "Turn {name} off.", "off": "Turn {name} on."}
+    },
+    {
+      "id": "thermostat",
+      "match": {"kind": "state", "entity": ["climate.*"]},
+      "how": "Set the thermostat mode by hand.",
+      "effort": 2,
+      "risk": "medium: affects comfort while the test runs"
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+"""Seasonal baseline: a time-of-day profile plus the recent level.
+
+It is the fallback when no forecast server is reachable, and the benchmark a
+learned model has to beat to justify its cost.
+"""
+
+from __future__ import annotations
+
+import warnings
+
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+
+from horae.forecast.base import Forecast
+
+_NORMAL_Q90 = 1.2816
+_MAD_TO_SIGMA = 1.4826
+
+
+class SeasonalBaseline:
+    name = "baseline"
+
+    def __init__(self, level_window: int = 72, samples: int = 256, chunk: int = 64, min_slot: int = 48):
+        self.level_window = level_window  # buckets used to estimate the recent level
+        self.samples = samples  # past forecasts sampled to estimate the error spread
+        self.chunk = chunk  # series processed at once, to bound memory
+        self.min_slot = min_slot  # observations a weekday or weekend hour needs to be used
+
+    def forecast(self, histories: np.ndarray, times: np.ndarray, horizon: int, bucket: int) -> Forecast:
+        parts = [
+            self._forecast(histories[i : i + self.chunk], times, horizon, bucket)
+            for i in range(0, len(histories), self.chunk)
+        ]
+        if not parts:
+            empty = np.empty((0, horizon))
+            return Forecast(empty, empty, empty, self.name)
+        median, sigma = (np.concatenate(x) for x in zip(*parts))
+        spread = _NORMAL_Q90 * sigma[:, None]
+        return Forecast(median, median - spread, median + spread, self.name)
+
+    def _forecast(self, y: np.ndarray, times: np.ndarray, horizon: int, bucket: int):
+        length = y.shape[1]
+        hour = (times % 86400) // 3600
+        weekend = ((times // 86400 + 3) % 7) >= 5  # the epoch began on a Thursday
+        slot = hour + 24 * weekend  # weekday and weekend hours apart
+        past = slot[:length]
+        past_hour = hour[:length]
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN slices are expected
+            # The profile is the shape of a day: what each hour adds to that
+            # day's average. Taking each day's average out first keeps slow
+            # drift from being mistaken for a time-of-day or weekend pattern.
+            shape = y - self._daily_mean(y, 86400 // bucket)
+            # A slot with too little data falls back to a coarser profile:
+            # day-type and hour, then hour alone, then no pattern at all.
+            hourly = np.zeros((len(y), 24))
+            for h in np.unique(past_hour):
+                hourly[:, h] = np.nan_to_num(np.nanmedian(shape[:, past_hour == h], axis=1))
+            profile = np.tile(hourly, 2)
+            for k in np.unique(past):
+                block = shape[:, past == k]
+                enough = np.isfinite(block).sum(axis=1) >= self.min_slot
+                profile[:, k] = np.where(enough, np.nanmedian(block, axis=1), profile[:, k])
+
+            expected = self._interpolate(profile, times, weekend)
+            residual = y - expected[:, :length]
+            w = min(self.level_window, length)
+            level = np.nan_to_num(np.nanmedian(residual[:, -w:], axis=1))
+            median = expected[:, length:] + level[:, None]
+            sigma = self._error_spread(residual, horizon)
+        return median, sigma
+
+    @staticmethod
+    def _daily_mean(y: np.ndarray, day: int) -> np.ndarray:
+        """Mean of the day centred on each point; NaN where under 80% of that day has data."""
+        length = y.shape[1]
+        zero = np.zeros((len(y), 1))
+        total = np.concatenate([zero, np.cumsum(np.nan_to_num(y), axis=1)], axis=1)
+        count = np.concatenate([zero, np.cumsum(np.isfinite(y), axis=1)], axis=1)
+        lo = np.clip(np.arange(length) - day // 2, 0, length)
+        hi = np.clip(np.arange(length) + day - day // 2, 0, length)
+        n = count[:, hi] - count[:, lo]
+        return np.where(n >= 0.8 * day, (total[:, hi] - total[:, lo]) / np.maximum(n, 1), np.nan)
+
+    @staticmethod
+    def _interpolate(profile: np.ndarray, times: np.ndarray, weekend: np.ndarray) -> np.ndarray:
+        """Read the hourly profile at each time, blending neighbouring hours so
+        the expectation is a smooth curve and not a staircase."""
+        position = (times % 86400) / 3600 - 0.5  # hours since the centre of hour 0
+        before = np.floor(position).astype(int)
+        weight = position - before
+        base = 24 * weekend
+        return (1 - weight) * profile[:, base + before % 24] + weight * profile[:, base + (before + 1) % 24]
+
+    def _error_spread(self, residual: np.ndarray, horizon: int) -> np.ndarray:
+        """Robust spread of the errors this method would have made in the past,
+        at lead times spread across the horizon."""
+        length = residual.shape[1]
+        w = self.level_window
+        if length < w + 2:
+            errors = residual
+        else:
+            origins = np.unique(np.linspace(w, length - 1, self.samples).astype(int))
+            targets = np.minimum(origins + np.arange(len(origins)) % horizon, length - 1)
+            windows = sliding_window_view(residual, w, axis=1)[:, origins - w]
+            errors = residual[:, targets] - np.nanmedian(windows, axis=2)
+        centre = np.nanmedian(errors, axis=1, keepdims=True)
+        sigma = _MAD_TO_SIGMA * np.nanmedian(np.abs(errors - centre), axis=1)
+        # A series that barely moves has a zero median deviation; fall back.
+        std = np.nanstd(errors, axis=1)
+        sigma = np.where(sigma > 0, sigma, std)
+        return np.nan_to_num(sigma)

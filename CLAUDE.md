@@ -1,0 +1,45 @@
+# Horae
+
+An eventing engine that turns event streams into tested beliefs about a system.
+`design.md` is the design and says which milestones are built. `README.md` is the
+user's guide.
+
+## Commands
+
+```sh
+python -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/pytest                     # all tests, about 15 seconds
+.venv/bin/ruff check . && .venv/bin/ruff format .
+HORAE_AUTH_DISABLED=1 .venv/bin/horae serve
+```
+
+CI runs lint, tests on Python 3.11 to 3.13, and a build and smoke test of the image,
+on every pull request and on `main`. Changes go in by pull request to `main`.
+
+## Layout
+
+- `src/horae/api/` – the HTTP API, the only way in or out besides syslog.
+- `src/horae/store/` – DuckDB for events, SQLite for everything else.
+- `src/horae/ingest/`, `normalize.py`, `pipeline.py` – ingest and log templates.
+- `src/horae/series.py`, `forecast/`, `detect.py`, `replay.py` – detection.
+- `src/horae/signals.py`, `belief/` – hypotheses and their Bayesian comparison.
+- `src/horae/propose.py`, `llm.py` – candidate causes, statistical and from an LLM.
+- `src/horae/decide.py`, `packs/` – recommendations, and what may be recommended.
+- `src/horae/worker/` – the forecast server for the GPU machine.
+
+## Rules
+
+- No Home Assistant code or dependency here. It talks to Horae through the API, and
+  its integration is built elsewhere from `docs/integrations/home-assistant.md`.
+- Horae never acts on the system it watches. It may only recommend what a domain pack
+  declares as a lever.
+- The LLM proposes and explains. It never computes a probability or decides that a
+  hypothesis is true, and it is given no tools.
+- Evidence from watching is labelled observational. Only a deliberate test makes a
+  hypothesis interventional.
+- The core runs on a small machine without a GPU. Keep heavy work off the ingest path.
+- All writes to the stores go through `Runtime.write`, which is a single thread.
+- When behaviour changes, update the README, the "as built" notes in `design.md`, and
+  the Home Assistant brief in the same change.
+- A statistical method is not done until a test shows it recovering a known answer
+  from synthetic data, and its false-positive rate has been measured.

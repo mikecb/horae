@@ -1,0 +1,88 @@
+"""Runtime settings, read from HORAE_* environment variables."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+def _int(env: dict[str, str], name: str, default: int) -> int:
+    raw = env.get(name)
+    return int(raw) if raw not in (None, "") else default
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path = Path("data")
+    host: str = "0.0.0.0"
+    port: int = 8750
+    # Bearer tokens accepted by the API. Empty means every request is refused
+    # unless auth_disabled is set.
+    tokens: frozenset[str] = field(default_factory=frozenset)
+    auth_disabled: bool = False
+    # Syslog listener. A port of 0 disables that transport.
+    syslog_host: str = "0.0.0.0"
+    syslog_udp_port: int = 5514
+    syslog_tcp_port: int = 5514
+    # The host is small and shared, so the columnar store is capped.
+    duckdb_memory_limit: str = "512MB"
+    duckdb_threads: int = 2
+    # Raw events older than this are deleted. 0 keeps everything.
+    retention_days: int = 0
+    # Series are events aggregated into buckets of this many seconds.
+    bucket_seconds: int = 300
+    # Anomaly detection.
+    detect_enabled: bool = True
+    detect_threshold: float = 4.0  # deviation, in forecast standard deviations
+    detect_min_buckets: int = 3  # consecutive buckets beyond the threshold
+    history_days: int = 28  # history a forecast is made from
+    forecast_horizon: int = 12  # buckets forecast from each origin
+    # Forecast server (TimesFM on the GPU machine). Empty uses the baseline only.
+    forecast_url: str = ""
+    forecast_token: str = ""
+    forecast_context: int = 2048  # buckets of history sent to the forecast server
+    # Proposing hypotheses when an anomaly opens.
+    propose_auto: bool = True
+    propose_lookback: int = 7200  # seconds before an anomaly searched for candidate causes
+    # LLM used to propose hypotheses: "", "claude-code", "anthropic" or "ollama".
+    llm_backend: str = ""
+    llm_model: str = ""
+    llm_max_per_hour: int = 6
+    ollama_url: str = "http://127.0.0.1:11434"
+    # Directory of extra domain packs (JSON). Empty uses the built-in ones only.
+    packs_dir: str = ""
+
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> Settings:
+        env = dict(os.environ) if env is None else env
+        tokens = frozenset(t.strip() for t in env.get("HORAE_TOKENS", "").split(",") if t.strip())
+        return cls(
+            data_dir=Path(env.get("HORAE_DATA_DIR", "data")),
+            host=env.get("HORAE_HOST", "0.0.0.0"),
+            port=_int(env, "HORAE_PORT", 8750),
+            tokens=tokens,
+            auth_disabled=env.get("HORAE_AUTH_DISABLED", "") in ("1", "true", "yes"),
+            syslog_host=env.get("HORAE_SYSLOG_HOST", "0.0.0.0"),
+            syslog_udp_port=_int(env, "HORAE_SYSLOG_UDP_PORT", 5514),
+            syslog_tcp_port=_int(env, "HORAE_SYSLOG_TCP_PORT", 5514),
+            duckdb_memory_limit=env.get("HORAE_DUCKDB_MEMORY_LIMIT", "512MB"),
+            duckdb_threads=_int(env, "HORAE_DUCKDB_THREADS", 2),
+            retention_days=_int(env, "HORAE_RETENTION_DAYS", 0),
+            bucket_seconds=_int(env, "HORAE_BUCKET_SECONDS", 300),
+            detect_enabled=env.get("HORAE_DETECT_ENABLED", "1") not in ("0", "false", "no"),
+            detect_threshold=float(env.get("HORAE_DETECT_THRESHOLD") or 4.0),
+            detect_min_buckets=_int(env, "HORAE_DETECT_MIN_BUCKETS", 3),
+            history_days=_int(env, "HORAE_HISTORY_DAYS", 28),
+            forecast_horizon=_int(env, "HORAE_FORECAST_HORIZON", 12),
+            forecast_url=env.get("HORAE_FORECAST_URL", "").rstrip("/"),
+            forecast_token=env.get("HORAE_FORECAST_TOKEN", ""),
+            forecast_context=_int(env, "HORAE_FORECAST_CONTEXT", 2048),
+            propose_auto=env.get("HORAE_PROPOSE_AUTO", "1") not in ("0", "false", "no"),
+            propose_lookback=_int(env, "HORAE_PROPOSE_LOOKBACK", 7200),
+            llm_backend=env.get("HORAE_LLM_BACKEND", ""),
+            llm_model=env.get("HORAE_LLM_MODEL", ""),
+            llm_max_per_hour=_int(env, "HORAE_LLM_MAX_PER_HOUR", 6),
+            ollama_url=env.get("HORAE_OLLAMA_URL", "http://127.0.0.1:11434"),
+            packs_dir=env.get("HORAE_PACKS_DIR", ""),
+        )

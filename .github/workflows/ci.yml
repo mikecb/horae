@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install ruff
+      - run: ruff check --output-format github .
+      - run: ruff format --check .
+
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: pip install -e '.[dev]'
+      - run: pytest
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the core image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: horae:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Start it and check that it answers
+        run: |
+          docker run -d --name horae -e HORAE_TOKENS=ci-token -p 8750:8750 horae:ci
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8750/healthz && break
+            sleep 1
+          done
+          curl -fsS -H 'Authorization: Bearer ci-token' http://127.0.0.1:8750/v1/health
+          curl -fsS -H 'Authorization: Bearer ci-token' -H 'Content-Type: application/json' \
+            -d '{"events":[{"time":"2026-01-01T00:00:00Z","source":"ci","entity":"sensor.x","value":1}]}' \
+            http://127.0.0.1:8750/v1/events
+          docker exec horae claude --version
+      - name: Show the container log on failure
+        if: failure()
+        run: docker logs horae

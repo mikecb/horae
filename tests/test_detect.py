@@ -1,0 +1,333 @@
+import time
+from datetime import UTC, datetime, timedelta
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from conftest import AUTH, make_settings
+from horae.api import create_app
+from horae.detect import DetectConfig, Detector, RunTracker
+from horae.forecast import FallbackForecaster, RemoteForecaster, SeasonalBaseline
+from horae.replay import Injection, run_replay
+from horae.series import load_frame, local_times
+from horae.store import EventStore, MetaStore
+from horae.store.events import EventRow
+from horae.worker.app import create_worker_app
+
+BUCKET = 300
+T0 = datetime(2026, 11, 1, tzinfo=UTC)
+DAYS = 10
+NOW = T0 + timedelta(days=DAYS)
+
+
+def row(t, entity=None, value=None, message=None, template_id=None):
+    return EventRow(
+        time=t,
+        received=t,
+        source="test",
+        entity=entity,
+        kind="reading" if value is not None else "log",
+        value=value,
+        state=None,
+        unit=None,
+        message=message,
+        severity=None,
+        template_id=template_id,
+        attributes={},
+        backfill=False,
+        resolution=None,
+    )
+
+
+def temperature(n, seed=0, start=0):
+    """A daily cycle with noise, one reading per bucket."""
+    rng = np.random.default_rng(seed)
+    i = np.arange(start, start + n)
+    return 21 + 2 * np.sin(2 * np.pi * i / 288) + rng.normal(0, 0.1, n)
+
+
+@pytest.fixture
+def stores(tmp_path):
+    events = EventStore(tmp_path / "e.duckdb")
+    meta = MetaStore(tmp_path / "m.sqlite")
+    yield events, meta
+    events.close()
+    meta.close()
+
+
+def fill(events, entities=("sensor.a", "sensor.b"), days=DAYS):
+    n = days * 288
+    for k, entity in enumerate(entities):
+        values = temperature(n, seed=k)
+        events.insert(
+            [row(T0 + timedelta(seconds=BUCKET * i + 10), entity, float(v)) for i, v in enumerate(values)],
+            dedupe=False,
+        )
+
+
+def add(events, entity, start_bucket, values):
+    events.insert(
+        [
+            row(T0 + timedelta(seconds=BUCKET * (start_bucket + i) + 10), entity, float(v))
+            for i, v in enumerate(values)
+        ],
+        dedupe=False,
+    )
+
+
+CFG = DetectConfig(bucket=BUCKET)
+
+
+def test_frame_buckets_and_fills(stores):
+    events, _ = stores
+    events.insert(
+        [
+            row(T0 + timedelta(minutes=1), "s", 1.0),
+            row(T0 + timedelta(minutes=2), "s", 3.0),
+            row(T0 + timedelta(minutes=21), "s", 5.0),
+            row(T0 + timedelta(minutes=6), None, message="x", template_id=7),
+        ],
+        dedupe=False,
+    )
+    b0 = int(T0.timestamp()) // BUCKET
+    frame = load_frame(events, b0, b0 + 6, BUCKET, min_template_events=1)
+    assert frame.ids == ["reading:s", "template:7"]
+    # Readings are averaged per bucket and carried forward; counts default to zero.
+    assert frame.values[0].tolist() == [2.0, 2.0, 2.0, 2.0, 5.0, 5.0]
+    assert frame.values[1].tolist() == [0, 1, 0, 0, 0, 0]
+    assert frame.is_count.tolist() == [False, True]
+
+
+def test_baseline_follows_daily_cycle():
+    n, horizon = 7 * 288, 12
+    y = temperature(n + horizon, seed=1)
+    b0 = int(T0.timestamp()) // BUCKET
+    fc = SeasonalBaseline().forecast(y[None, :n], local_times(b0, b0 + n + horizon, BUCKET), horizon, BUCKET)
+    assert fc.median.shape == (1, horizon)
+    assert np.abs(fc.median[0] - y[n:]).max() < 0.6
+    assert 0.05 < fc.scale[0, 0] < 0.5
+    assert (fc.q10 < fc.median).all() and (fc.median < fc.q90).all()
+
+
+def test_baseline_handles_gaps_and_flat_series():
+    n = 3 * 288
+    y = np.vstack([temperature(n), np.full(n, 5.0)])
+    y[0, 100:400] = np.nan
+    b0 = int(T0.timestamp()) // BUCKET
+    fc = SeasonalBaseline().forecast(y, local_times(b0, b0 + n + 12, BUCKET), 12, BUCKET)
+    assert np.isfinite(fc.median).all() and np.isfinite(fc.scale).all()
+    assert np.allclose(fc.median[1], 5.0) and np.allclose(fc.scale[1], 0.0)
+
+
+def test_run_tracker_opens_and_closes():
+    tracker = RunTracker(DetectConfig(min_buckets=3, gap=2, threshold=4))
+    feed = lambda b, z: tracker.feed("s", b, z, 1.0, 0.0, "m")
+    assert feed(0, 9) is None and feed(1, 9) is None
+    assert feed(2, 1) is None  # broken before it became an anomaly
+    assert feed(3, 5) is None and feed(4, -12) is None
+    change, run = feed(5, 6)
+    assert change == "open" and run.start == 3 and run.peak_z == -12
+    assert feed(6, 0) is None and feed(7, 0) is None  # within the allowed gap
+    assert feed(8, 7)[0] == "update"
+    assert feed(9, 0) is None and feed(10, float("nan")) is None
+    change, run = feed(11, 0)
+    assert change == "close" and run.last == 8
+    assert tracker.runs == {}
+
+
+def test_live_detection_opens_and_closes_an_anomaly(stores):
+    events, meta = stores
+    fill(events)
+    detector = Detector(events, meta, SeasonalBaseline(), CFG)
+    end = DAYS * 288
+    at = lambda bucket: T0 + timedelta(seconds=BUCKET * bucket + 90)
+
+    assert detector.tick(at(end)) == 1  # first run scores only the newest bucket
+    assert detector.tick(at(end)) == 0
+    assert meta.list_anomalies() == []
+
+    # sensor.a jumps by three degrees; sensor.b carries on as usual.
+    add(events, "sensor.a", end, temperature(6, start=end) + 3)
+    add(events, "sensor.b", end, temperature(6, seed=1, start=end))
+    for b in range(end + 1, end + 7):
+        detector.tick(at(b))
+    (anomaly,) = meta.list_anomalies()
+    assert anomaly["series"] == "reading:sensor.a" and anomaly["entity"] == "sensor.a"
+    assert anomaly["status"] == "open" and anomaly["direction"] == "high"
+    assert anomaly["start_time"] == (T0 + timedelta(seconds=BUCKET * end)).isoformat()
+    assert anomaly["peak_score"] > 10 and anomaly["model"] == "baseline"
+    assert 2.5 < anomaly["peak_observed"] - anomaly["peak_expected"] < 3.5
+
+    # A restart picks the open anomaly up, and it closes once readings return.
+    detector = Detector(events, meta, SeasonalBaseline(), CFG)
+    add(events, "sensor.a", end + 6, temperature(6, start=end + 6))
+    for b in range(end + 7, end + 13):
+        detector.tick(at(b))
+    (closed,) = meta.list_anomalies()
+    assert closed["id"] == anomaly["id"] and closed["status"] == "closed"
+    assert closed["end_time"] == (T0 + timedelta(seconds=BUCKET * (end + 6))).isoformat()
+
+
+def test_log_burst_is_detected(stores):
+    events, meta = stores
+    rng = np.random.default_rng(3)
+    lines = []
+    for b in range(DAYS * 288):  # a template that normally fires about once per bucket
+        lines += [
+            row(T0 + timedelta(seconds=BUCKET * b + 5 + j), message="m", template_id=1)
+            for j in range(rng.poisson(1.0))
+        ]
+    end = DAYS * 288
+    for b in range(end, end + 5):
+        lines += [row(T0 + timedelta(seconds=BUCKET * b + j), message="m", template_id=1) for j in range(40)]
+    events.insert(lines, dedupe=False)
+    detector = Detector(events, meta, SeasonalBaseline(), CFG)
+    detector.tick(T0 + timedelta(seconds=BUCKET * end + 90))
+    for b in range(end + 1, end + 6):
+        detector.tick(T0 + timedelta(seconds=BUCKET * b + 90))
+    (anomaly,) = meta.list_anomalies()
+    assert anomaly["series"] == "template:1" and anomaly["template_id"] == 1
+    assert anomaly["direction"] == "high" and anomaly["entity"] is None
+
+
+def test_long_gap_starts_afresh(stores):
+    events, meta = stores
+    fill(events)
+    detector = Detector(events, meta, SeasonalBaseline(), CFG)
+    end = DAYS * 288
+    detector.tick(T0 + timedelta(seconds=BUCKET * end + 90))
+    add(events, "sensor.a", end, temperature(4, start=end) + 3)
+    for b in range(end + 1, end + 5):
+        detector.tick(T0 + timedelta(seconds=BUCKET * b + 90))
+    assert meta.list_anomalies()[0]["status"] == "open"
+    # Two days later, with nothing scored in between, the open anomaly is closed.
+    assert detector.tick(T0 + timedelta(days=DAYS + 2)) == 1
+    assert meta.list_anomalies()[0]["status"] == "closed"
+
+
+def test_replay_finds_injected_faults(stores):
+    events, meta = stores
+    fill(events, entities=("sensor.a", "sensor.b", "sensor.c"))
+    report = run_replay(
+        events,
+        meta,
+        SeasonalBaseline(),
+        CFG,
+        since=T0 + timedelta(days=4),
+        until=NOW,
+        inject=Injection(per_series=4, magnitude=1.0, duration=12, seed=1),
+    )
+    # The shift is one standard deviation of the daily cycle, ~14x the noise.
+    inj = report["injection"]
+    assert report["series_scored"] == 3 and report["models"] == ["baseline"]
+    assert inj["faults"] >= 9
+    assert inj["recall"] >= 0.9
+    assert inj["median_delay_seconds"] == 3 * BUCKET
+    assert inj["other_anomalies"] <= 2
+    assert meta.list_anomalies(origin="replay") == []
+
+    clean = run_replay(events, meta, SeasonalBaseline(), CFG, since=T0 + timedelta(days=4), until=NOW)
+    assert clean["anomalies"] <= 1
+
+
+def test_replay_matches_live_and_records(stores):
+    events, meta = stores
+    fill(events)
+    end = DAYS * 288
+    add(events, "sensor.a", end, temperature(8, start=end) + 3)
+    add(events, "sensor.b", end, temperature(8, seed=1, start=end))
+    kwargs = dict(since=NOW - timedelta(hours=2), until=NOW + timedelta(minutes=40), record=True)
+    report = run_replay(events, meta, SeasonalBaseline(), CFG, series="reading:sensor.*", **kwargs)
+    assert report["recorded"] and report["anomalies"] == 1
+    run_replay(events, meta, SeasonalBaseline(), CFG, **kwargs)  # recording again replaces
+    (a,) = meta.list_anomalies(origin="replay")
+    assert a["series"] == "reading:sensor.a" and a["status"] == "open"
+    assert a["start_time"] == NOW.isoformat()
+    with pytest.raises(ValueError):
+        run_replay(events, meta, SeasonalBaseline(), CFG, inject=Injection(), **kwargs)
+
+
+class FakeBackend:
+    name = "fake-model"
+    max_horizon = 64
+
+    def forecast(self, histories, horizon):
+        last = np.array([h[-1] for h in histories])[:, None] * np.ones((1, horizon))
+        return last, last - 1, last + 1
+
+
+def test_remote_forecaster_and_fallback():
+    with TestClient(
+        create_worker_app(FakeBackend(), token="w"), headers={"Authorization": "Bearer w"}
+    ) as http:
+        remote = RemoteForecaster("http://testserver", context=50)
+        remote._client = http
+        y = np.vstack([temperature(100), temperature(100, seed=2)])
+        y[0, :5] = np.nan
+        y[1, 60:70] = np.nan
+        fc = remote.forecast(y, np.arange(112), 12, BUCKET)
+        assert fc.model == "fake-model" and fc.median.shape == (2, 12)
+        assert np.allclose(fc.median[:, 0], y[:, -1])
+        assert np.allclose(fc.scale, 2 / 2.5631)
+        assert remote.health()["model"] == "fake-model"
+
+        assert http.post("/v1/forecast", json={"histories": [[1.0] * 5], "horizon": 3}).status_code == 422
+        assert http.post("/v1/forecast", json={"histories": [[1.0] * 40], "horizon": 999}).status_code == 422
+        assert http.get("/v1/health", headers={"Authorization": "Bearer no"}).status_code == 401
+
+    down = RemoteForecaster("http://127.0.0.1:9", timeout=0.5)
+    both = FallbackForecaster(down, SeasonalBaseline())
+    fc = both.forecast(y, local_times(0, 112, BUCKET), 12, BUCKET)
+    assert fc.model == "baseline" and both.last_error
+
+
+def test_series_anomaly_and_replay_api(tmp_path):
+    now = datetime.now(UTC).replace(microsecond=0)
+    start = now - timedelta(days=4)
+    n = 4 * 288
+    values = temperature(n)
+    values[-150:-138] += 3
+    events = [
+        {
+            "time": (start + timedelta(seconds=BUCKET * i)).isoformat(),
+            "source": "test",
+            "entity": "sensor.a",
+            "value": float(v),
+        }
+        for i, v in enumerate(values)
+    ]
+    with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
+        assert c.post("/v1/backfill", json={"events": events}).json()["stored"] == n
+
+        (info,) = c.get("/v1/series").json()
+        assert info["id"] == "reading:sensor.a" and info["events"] == n
+        data = c.get("/v1/series/reading:sensor.a").json()
+        assert data["bucket_seconds"] == BUCKET and 287 <= len(data["points"]) <= 289
+        assert c.get("/v1/series/reading:nope").status_code == 404
+
+        body = {"since": (now - timedelta(days=2)).isoformat(), "until": now.isoformat(), "record": True}
+        job = c.post("/v1/replays", json=body)
+        assert job.status_code == 202
+        job = job.json()
+        deadline = time.time() + 30
+        while job["status"] == "running" and time.time() < deadline:
+            time.sleep(0.1)
+            job = c.get(f"/v1/replays/{job['id']}").json()
+        assert job["status"] == "done", job
+        assert job["report"]["anomalies"] == 1 and job["report"]["recorded"]
+
+        assert c.get("/v1/anomalies").json() == []  # live only, by default
+        (a,) = c.get("/v1/anomalies", params={"origin": "replay"}).json()
+        assert a["entity"] == "sensor.a" and a["direction"] == "high" and a["status"] == "closed"
+        assert c.get(f"/v1/anomalies/{a['id']}").json()["series"] == "reading:sensor.a"
+        assert c.get("/v1/anomalies/999").status_code == 404
+        assert c.get("/v1/anomalies", params={"since": now.isoformat()}).json() == []
+
+        bad = {**body, "inject": {}}
+        assert c.post("/v1/replays", json=bad).status_code == 422
+        assert (
+            c.post("/v1/replays", json={**body, "record": False, "forecaster": "timesfm"}).status_code == 422
+        )
+        health = c.get("/v1/health").json()["detection"]
+        assert health["enabled"] is False and health["forecast_server"] == {"configured": False}

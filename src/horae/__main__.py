@@ -1,0 +1,125 @@
+"""Command line entry point."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import secrets
+import sys
+import time
+
+from horae.config import Settings
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+
+
+def _serve() -> int:
+    settings = Settings.from_env()
+    if not settings.tokens and not settings.auth_disabled:
+        print(
+            "No API tokens configured. Set HORAE_TOKENS (create one with `horae token`), "
+            "or set HORAE_AUTH_DISABLED=1 for local development.",
+            file=sys.stderr,
+        )
+        return 2
+
+    import uvicorn
+
+    from horae.api import create_app
+
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    uvicorn.run(create_app(settings), host=settings.host, port=settings.port)
+    return 0
+
+
+def _worker() -> int:
+    import uvicorn
+
+    from horae.worker.app import create_worker_app
+
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    uvicorn.run(
+        create_worker_app(),
+        host=os.environ.get("HORAE_WORKER_HOST", "0.0.0.0"),
+        port=int(os.environ.get("HORAE_WORKER_PORT", "8760")),
+    )
+    return 0
+
+
+def _replay(args: argparse.Namespace) -> int:
+    """Ask a running Horae to replay history, wait, and print the report."""
+    import httpx
+
+    url = os.environ.get("HORAE_URL", "http://127.0.0.1:8750").rstrip("/")
+    token = os.environ.get("HORAE_TOKENS", "").split(",")[0].strip()
+    body: dict = {"since": args.since, "until": args.until, "record": args.record}
+    for key in ("series", "forecaster", "threshold", "min_buckets"):
+        if getattr(args, key) is not None:
+            body[key] = getattr(args, key)
+    if args.inject:
+        body["inject"] = {
+            "per_series": args.per_series,
+            "magnitude": args.magnitude,
+            "duration": args.duration,
+            "seed": args.seed,
+        }
+    with httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=30) as http:
+        response = http.post("/v1/replays", json=body)
+        if response.status_code != 202:
+            print(response.text, file=sys.stderr)
+            return 1
+        job = response.json()
+        while job["status"] == "running":
+            print(f"\r{job['progress']:.0%}", end="", file=sys.stderr, flush=True)
+            time.sleep(1)
+            job = http.get(f"/v1/replays/{job['id']}").json()
+        print("\r", end="", file=sys.stderr)
+    if job["status"] != "done":
+        print(job["error"], file=sys.stderr)
+        return 1
+    report = job["report"]
+    if not args.list:
+        report.pop("anomaly_list", None)
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="horae", description="The Horae eventing engine.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("serve", help="run the Horae core")
+    sub.add_parser("worker", help="run the forecast server (on the GPU machine)")
+    sub.add_parser("token", help="print a new random bearer token")
+    r = sub.add_parser(
+        "replay",
+        help="run detection over stored history on a running Horae (HORAE_URL, HORAE_TOKENS)",
+    )
+    r.add_argument("--since", required=True, help="start of the range, ISO 8601")
+    r.add_argument("--until", required=True, help="end of the range, ISO 8601")
+    r.add_argument("--series", help="glob over series ids, e.g. 'reading:sensor.*'")
+    r.add_argument("--forecaster", choices=["baseline", "timesfm"])
+    r.add_argument("--threshold", type=float)
+    r.add_argument("--min-buckets", type=int, dest="min_buckets")
+    r.add_argument("--record", action="store_true", help="store the anomalies found")
+    r.add_argument("--list", action="store_true", help="print each anomaly found")
+    r.add_argument("--inject", action="store_true", help="add synthetic faults and measure detection")
+    r.add_argument("--per-series", type=int, default=3, dest="per_series")
+    r.add_argument("--magnitude", type=float, default=5.0)
+    r.add_argument("--duration", type=int, default=12)
+    r.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args(argv)
+
+    if args.command == "token":
+        print(secrets.token_urlsafe(32))
+        return 0
+    if args.command == "worker":
+        return _worker()
+    if args.command == "replay":
+        return _replay(args)
+    return _serve()
+
+
+if __name__ == "__main__":
+    sys.exit(main())
