@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 import warnings
-from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import numpy as np
 
@@ -48,23 +49,25 @@ class Beliefs:
     # Records
 
     def create_set(self, spec: dict[str, Any], now: datetime | None = None) -> int:
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         if spec["window_seconds"] % self.bucket:
             raise ValueError(f"window_seconds must be a multiple of {self.bucket}")
         since = spec.get("since") or now - timedelta(days=self.history_days)
         until = spec.get("until")
         if until and until <= since:
             raise ValueError("until must be after since")
-        set_id = self.meta.insert_rival_set({
-            "title": spec["title"],
-            "effect": spec["effect"],
-            "since": since.isoformat(),
-            "until": until.isoformat() if until else None,
-            "window_seconds": spec["window_seconds"],
-            "stratify": spec["stratify"],
-            "exclude": [_span(s) for s in spec.get("exclude", [])],
-            "anomaly_id": spec.get("anomaly_id"),
-        })
+        set_id = self.meta.insert_rival_set(
+            {
+                "title": spec["title"],
+                "effect": spec["effect"],
+                "since": since.isoformat(),
+                "until": until.isoformat() if until else None,
+                "window_seconds": spec["window_seconds"],
+                "stratify": spec["stratify"],
+                "exclude": [_span(s) for s in spec.get("exclude", [])],
+                "anomaly_id": spec.get("anomaly_id"),
+            }
+        )
         # Every set carries these two, so belief is never forced onto a listed cause.
         for kind, title in (("null", NULL_TITLE), ("catch_all", CATCH_ALL_TITLE)):
             self.meta.insert_hypothesis(
@@ -93,19 +96,21 @@ class Beliefs:
         if found and found not in rs["exclude"]:
             # Data that suggested a hypothesis must not also be used to confirm it.
             self.meta.update_rival_set(set_id, {"exclude": rs["exclude"] + [found]})
-        return self.meta.insert_hypothesis({
-            "rival_set_id": set_id,
-            "kind": "cause",
-            "title": spec["title"],
-            "condition": _plain(spec["condition"]),
-            "lag_min_seconds": spec["lag_min_seconds"],
-            "lag_max_seconds": spec["lag_max_seconds"],
-            "direction": spec.get("direction"),
-            "prior": spec.get("prior", 1.0),
-            "rationale": spec.get("rationale"),
-            "source": spec.get("source", "user"),
-            "discovered_from": found,
-        })
+        return self.meta.insert_hypothesis(
+            {
+                "rival_set_id": set_id,
+                "kind": "cause",
+                "title": spec["title"],
+                "condition": _plain(spec["condition"]),
+                "lag_min_seconds": spec["lag_min_seconds"],
+                "lag_max_seconds": spec["lag_max_seconds"],
+                "direction": spec.get("direction"),
+                "prior": spec.get("prior", 1.0),
+                "rationale": spec.get("rationale"),
+                "source": spec.get("source", "user"),
+                "discovered_from": found,
+            }
+        )
 
     def describe(self, set_id: int) -> dict[str, Any] | None:
         rs = self.meta.get_rival_set(set_id)
@@ -120,7 +125,7 @@ class Beliefs:
 
     def evaluate(self, set_id: int, now: datetime | None = None) -> dict[str, Any]:
         """Test every rival against history and store the resulting evidence."""
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         rs = self.meta.get_rival_set(set_id)
         if rs is None:
             raise KeyError(set_id)
@@ -207,7 +212,9 @@ class Beliefs:
                     "posteriors": {str(k): round(r.posterior, 4) for k, r in later_results.items()},
                 }
 
-        tried = self._interventional(set_id, causes, rivals, y, kind, valid, starts, rs["window_seconds"], day_phase)
+        tried = self._interventional(
+            set_id, causes, rivals, y, kind, valid, starts, rs["window_seconds"], day_phase
+        )
 
         body = {
             "test": "history",
@@ -220,7 +227,11 @@ class Beliefs:
             "excluded_windows": int(count - valid.sum()),
             **facts,
             "results": {
-                str(k): {"posterior": round(r.posterior, 4), "log_evidence": round(r.log_evidence, 3), **r.detail}
+                str(k): {
+                    "posterior": round(r.posterior, 4),
+                    "log_evidence": round(r.log_evidence, 3),
+                    **r.detail,
+                }
                 for k, r in results.items()
             },
             "after_registration": after,
@@ -235,27 +246,31 @@ class Beliefs:
                 status = "testing"  # the data cannot speak to it either way
             elif r.posterior <= REFUTED:
                 status = "refuted"
-            elif r.posterior >= SUPPORTED and facts["windows"] >= MIN_WINDOWS:
-                if h["kind"] != "cause" or enough_support(r, facts["windows"]):
-                    status = "supported"
+            elif (
+                r.posterior >= SUPPORTED
+                and facts["windows"] >= MIN_WINDOWS
+                and (h["kind"] != "cause" or enough_support(r, facts["windows"]))
+            ):
+                status = "supported"
             # A deliberate test outranks any amount of watching: it is the only
             # evidence that separates a cause from something that travels with it.
             basis = "observational"
             verdict = tried.get(h["id"], {}).get("verdict")
             if verdict:
                 status, basis = verdict, "interventional"
-            self.meta.update_hypothesis(
-                h["id"], {"posterior": r.posterior, "status": status, "basis": basis}
-            )
+            self.meta.update_hypothesis(h["id"], {"posterior": r.posterior, "status": status, "basis": basis})
         self.meta.update_rival_set(set_id, {"evaluated_at": now.isoformat()})
         if self.on_evaluated:
-            self.on_evaluated(set_id, {
-                "y": y[valid].astype(float),
-                "kind": kind,
-                "conditions": {r.id: r.condition[valid] for r in rivals if r.condition is not None},
-                "discount": facts["discount"],
-                "window_seconds": rs["window_seconds"],
-            })
+            self.on_evaluated(
+                set_id,
+                {
+                    "y": y[valid].astype(float),
+                    "kind": kind,
+                    "conditions": {r.id: r.condition[valid] for r in rivals if r.condition is not None},
+                    "discount": facts["discount"],
+                    "window_seconds": rs["window_seconds"],
+                },
+            )
         return body
 
     def _interventional(
@@ -297,7 +312,7 @@ class Beliefs:
                 seen_on, seen_off = yv[free & natural[h["id"]]], yv[free & ~natural[h["id"]]]
                 family = FAMILIES[kind](yv[free])
 
-                def predicted(new: np.ndarray, seen: np.ndarray) -> float:
+                def predicted(new: np.ndarray, seen: np.ndarray, family=family) -> float:
                     return family.logml(np.concatenate([seen, new])) - family.logml(seen)
 
                 new_on, new_off = yv[valid & forced[True]], yv[valid & forced[False]]
@@ -327,15 +342,17 @@ class Beliefs:
         h = self.meta.get_hypothesis(spec["hypothesis_id"])
         if h is None or h["kind"] != "cause":
             raise KeyError(spec["hypothesis_id"])
-        return self.meta.insert_intervention({
-            "rival_set_id": h["rival_set_id"],
-            "hypothesis_id": h["id"],
-            "since": spec["since"].isoformat(),
-            "until": spec["until"].isoformat(),
-            "held": spec["held"],
-            "recommendation_id": spec.get("recommendation_id"),
-            "note": spec.get("note"),
-        })
+        return self.meta.insert_intervention(
+            {
+                "rival_set_id": h["rival_set_id"],
+                "hypothesis_id": h["id"],
+                "since": spec["since"].isoformat(),
+                "until": spec["until"].isoformat(),
+                "held": spec["held"],
+                "recommendation_id": spec.get("recommendation_id"),
+                "note": spec.get("note"),
+            }
+        )
 
     def evaluate_open(self, now: datetime | None = None) -> int:
         """Re-test every open set that is still taking in new data."""

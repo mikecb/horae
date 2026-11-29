@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Any, Literal, Union
+from typing import Annotated, Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
@@ -35,7 +35,7 @@ class ExceedsSignal(BaseModel):
     below: float | None = None
 
     @model_validator(mode="after")
-    def _check(self) -> "ExceedsSignal":
+    def _check(self) -> ExceedsSignal:
         if self.above is None and self.below is None:
             raise ValueError("give above, below or both")
         return self
@@ -49,7 +49,7 @@ class AnomalySignal(BaseModel):
     entity: str | None = None
 
     @model_validator(mode="after")
-    def _check(self) -> "AnomalySignal":
+    def _check(self) -> AnomalySignal:
         if (self.series is None) == (self.entity is None):
             raise ValueError("give exactly one of series or entity")
         return self
@@ -74,10 +74,9 @@ class EventSignal(BaseModel):
     contains: str | None = Field(default=None, description="Text the message must contain.")
 
     @model_validator(mode="after")
-    def _check(self) -> "EventSignal":
+    def _check(self) -> EventSignal:
         if all(
-            v is None
-            for v in (self.source, self.entity, self.event_kind, self.template_id, self.contains)
+            v is None for v in (self.source, self.entity, self.event_kind, self.template_id, self.contains)
         ):
             raise ValueError("an event signal needs at least one filter")
         return self
@@ -90,17 +89,17 @@ class AfterSignal(BaseModel):
     time: datetime
 
     @model_validator(mode="after")
-    def _check(self) -> "AfterSignal":
+    def _check(self) -> AfterSignal:
         self.time = to_utc(self.time)
         return self
 
 
 Effect = Annotated[
-    Union[SeriesSignal, ExceedsSignal, AnomalySignal, StateSignal, EventSignal],
+    SeriesSignal | ExceedsSignal | AnomalySignal | StateSignal | EventSignal,
     Field(discriminator="kind"),
 ]
 Condition = Annotated[
-    Union[ExceedsSignal, AnomalySignal, StateSignal, EventSignal, AfterSignal],
+    ExceedsSignal | AnomalySignal | StateSignal | EventSignal | AfterSignal,
     Field(discriminator="kind"),
 ]
 
@@ -142,8 +141,11 @@ def evaluate(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> tuple[np.n
     if kind == "anomaly":
         out = np.zeros(n, dtype=bool)
         rows = ctx.meta.list_anomalies(
-            series=spec.get("series"), entity=spec.get("entity"),
-            since=start.isoformat(), until=end.isoformat(), limit=100_000,
+            series=spec.get("series"),
+            entity=spec.get("entity"),
+            since=start.isoformat(),
+            until=end.isoformat(),
+            limit=100_000,
         )
         for a in rows:
             a_lo = int(datetime.fromisoformat(a["start_time"]).timestamp()) // ctx.bucket
@@ -170,7 +172,11 @@ def evaluate(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> tuple[np.n
         return out, "count"
 
     if kind == "after":
-        at = int(to_utc(datetime.fromisoformat(spec["time"]) if isinstance(spec["time"], str) else spec["time"]).timestamp())
+        at = int(
+            to_utc(
+                datetime.fromisoformat(spec["time"]) if isinstance(spec["time"], str) else spec["time"]
+            ).timestamp()
+        )
         return (np.arange(lo, hi) * ctx.bucket) >= at, "bool"
 
     raise ValueError(f"unknown signal kind {kind!r}")

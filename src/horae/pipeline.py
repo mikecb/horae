@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from horae.models import EventIn, IngestResult
 from horae.normalize import Templater
@@ -27,7 +27,7 @@ class Pipeline:
         backfill: bool = False,
         resolution: str | None = None,
     ) -> IngestResult:
-        received = datetime.now(timezone.utc)
+        received = datetime.now(UTC)
         rows: list[EventRow] = []
         unseen: dict[str, str] = {}
         for e in batch:

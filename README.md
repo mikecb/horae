@@ -1,5 +1,7 @@
 # Horae
 
+[![CI](https://github.com/mikecb/horae/actions/workflows/ci.yml/badge.svg)](https://github.com/mikecb/horae/actions/workflows/ci.yml)
+
 An eventing engine that turns event streams into explained, tested beliefs about a
 system. Named after the Greek goddesses of the seasons and natural order.
 
@@ -294,8 +296,13 @@ Syslog has no authentication, so expose its port only on a trusted network.
 RFC 3164 timestamps carry no time zone and are read in the zone of the machine
 running Horae; set `TZ` to match the devices that send them.
 
-## Test
+## Develop
 
 ```sh
 .venv/bin/pytest
+.venv/bin/ruff check . && .venv/bin/ruff format .
 ```
+
+`pre-commit install` runs the same lint and formatting before each commit. Every push
+runs them in CI too, with the tests on Python 3.11 to 3.13 and a build and smoke test
+of the container image.

@@ -1,25 +1,23 @@
 import json
-import os
 import stat
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import AUTH, make_settings
 from horae import llm
 from horae.api import create_app
 from horae.belief.service import Beliefs
 from horae.propose import PROPOSAL_SCHEMA, Proposer
 from horae.store import EventStore, MetaStore
-
-from conftest import AUTH, make_settings
 from test_belief import ev
 
 BUCKET = 300
-T0 = datetime(2026, 11, 2, tzinfo=timezone.utc)
+T0 = datetime(2026, 11, 2, tzinfo=UTC)
 DAYS = 21
 HOURS = DAYS * 24
 NOW = T0 + timedelta(days=DAYS, minutes=30)  # the anomaly is running at this moment
@@ -58,16 +56,31 @@ def scene(tmp_path):
     ]
     rows += [ev(START + timedelta(minutes=m), "sensor.hall", value=19.0) for m in range(0, 30, 5)]
     events.insert(rows, dedupe=False)
-    meta.upsert_entities([{"id": i} for i in ("sensor.hall", "binary_sensor.back_door", "switch.decoy", "gateway", "area.hall")])
-    meta.upsert_relations([
-        {"subject": "sensor.hall", "predicate": "located_in", "object": "area.hall"},
-        {"subject": "binary_sensor.back_door", "predicate": "located_in", "object": "area.hall"},
-    ])
+    meta.upsert_entities(
+        [
+            {"id": i}
+            for i in ("sensor.hall", "binary_sensor.back_door", "switch.decoy", "gateway", "area.hall")
+        ]
+    )
+    meta.upsert_relations(
+        [
+            {"subject": "sensor.hall", "predicate": "located_in", "object": "area.hall"},
+            {"subject": "binary_sensor.back_door", "predicate": "located_in", "object": "area.hall"},
+        ]
+    )
     anomaly = {
-        "series": "reading:sensor.hall", "entity": "sensor.hall",
-        "start_time": START.isoformat(), "end_time": (START + timedelta(minutes=25)).isoformat(),
-        "status": "open", "direction": "low", "peak_score": 9.5, "peak_time": START.isoformat(),
-        "peak_observed": 19.0, "peak_expected": 21.0, "model": "baseline", "origin": "live",
+        "series": "reading:sensor.hall",
+        "entity": "sensor.hall",
+        "start_time": START.isoformat(),
+        "end_time": (START + timedelta(minutes=25)).isoformat(),
+        "status": "open",
+        "direction": "low",
+        "peak_score": 9.5,
+        "peak_time": START.isoformat(),
+        "peak_observed": 19.0,
+        "peak_expected": 21.0,
+        "model": "baseline",
+        "origin": "live",
     }
     anomaly["id"] = meta.insert_anomaly(anomaly)
     beliefs = Beliefs(events, meta, BUCKET, 28)
@@ -86,7 +99,8 @@ def test_candidates_are_weighted_by_time_and_topology(scene):
     titles = [c.title for c in found]
     assert titles[0] == "binary_sensor.back_door is on"  # same room, minutes before
     assert set(titles) == {
-        "binary_sensor.back_door is on", "switch.decoy is on",
+        "binary_sensor.back_door is on",
+        "switch.decoy is on",
         "Since the change on gateway: firmware updated to 4.1",
     }
     door, decoy = found[0], next(c for c in found if c.entity == "switch.decoy")
@@ -134,14 +148,23 @@ def test_llm_proposals_are_compiled_grounded_or_kept_as_notes(scene):
     set_id = proposer.propose_statistical(anomaly, NOW)["rival_set_id"]
     output = {
         "hypotheses": [
-            proposal(title="Cold hall follows a roam burst", condition_kind="event", template_id=3,
-                     lag_max_seconds=900, direction="decreases", rationale="x" * 900),
-            proposal(title="Outdoor cold snap", condition_kind="exceeds",
-                     series="reading:sensor.outdoor", below=0),
-            proposal(title="Window left open", condition_kind="state",
-                     entity="binary_sensor.window", state="on"),
-            proposal(title="Door again", condition_kind="state",
-                     entity="binary_sensor.back_door", state="on"),
+            proposal(
+                title="Cold hall follows a roam burst",
+                condition_kind="event",
+                template_id=3,
+                lag_max_seconds=900,
+                direction="decreases",
+                rationale="x" * 900,
+            ),
+            proposal(
+                title="Outdoor cold snap", condition_kind="exceeds", series="reading:sensor.outdoor", below=0
+            ),
+            proposal(
+                title="Window left open", condition_kind="state", entity="binary_sensor.window", state="on"
+            ),
+            proposal(
+                title="Door again", condition_kind="state", entity="binary_sensor.back_door", state="on"
+            ),
             proposal(title="Bad limit", condition_kind="exceeds", series="reading:sensor.hall"),
             proposal(title="Too early", condition_kind="after", time="2020-01-01T00:00:00Z"),
         ][:5],
@@ -170,10 +193,15 @@ def test_context_describes_the_scene(scene):
     set_id = proposer.propose_statistical(anomaly, NOW)["rival_set_id"]
     text = proposer.context(set_id, anomaly)
     for expected in (
-        "series: reading:sensor.hall", "direction: low", "binary_sensor.back_door | unknown |  | 2",
-        "relation: sensor.hall located_in area.hall", "reading:sensor.hall\n",
-        "binary_sensor.back_door | on |", "| change | gateway | None | firmware updated to 4.1",
-        "| log | ap.hall | 3 | client roamed", "<already_proposed>\nbinary_sensor.back_door is on",
+        "series: reading:sensor.hall",
+        "direction: low",
+        "binary_sensor.back_door | unknown |  | 2",
+        "relation: sensor.hall located_in area.hall",
+        "reading:sensor.hall\n",
+        "binary_sensor.back_door | on |",
+        "| change | gateway | None | firmware updated to 4.1",
+        "| log | ap.hall | 3 | client roamed",
+        "<already_proposed>\nbinary_sensor.back_door is on",
     ):
         assert expected in text, expected
     assert len(text) < 6000
@@ -194,14 +222,25 @@ def test_claude_code_provider(tmp_path, monkeypatch):
     record = tmp_path / "seen"
     script = (
         f'printf "%s\\n" "$@" > {record}; echo "key=${{ANTHROPIC_API_KEY:-unset}} cwd=$(pwd)" >> {record}; '
-        f'cat >> {record}; '
-        'echo \'{"type":"result","is_error":false,"result":"ok","structured_output":{"hypotheses":[],"notes":["n"]}}\''
+        f"cat >> {record}; "
+        'echo \'{"type":"result","is_error":false,"result":"ok",'
+        '"structured_output":{"hypotheses":[],"notes":["n"]}}\''
     )
     provider = llm.ClaudeCode(model="opus", binary=fake_cli(tmp_path, script))
-    assert provider.complete("SYSTEM", "the prompt body", PROPOSAL_SCHEMA) == {"hypotheses": [], "notes": ["n"]}
+    assert provider.complete("SYSTEM", "the prompt body", PROPOSAL_SCHEMA) == {
+        "hypotheses": [],
+        "notes": ["n"],
+    }
     seen = record.read_text()
     args = seen.splitlines()
-    for flag in ("--print", "--output-format", "--json-schema", "--safe-mode", "--no-session-persistence", "--tools"):
+    for flag in (
+        "--print",
+        "--output-format",
+        "--json-schema",
+        "--safe-mode",
+        "--no-session-persistence",
+        "--tools",
+    ):
         assert flag in args
     assert args[args.index("--system-prompt") + 1] == "SYSTEM"
     assert args[args.index("--tools") + 1] == "" and args[args.index("--model") + 1] == "opus"
@@ -209,7 +248,9 @@ def test_claude_code_provider(tmp_path, monkeypatch):
     assert "key=unset" in seen and "horae-llm-" in seen  # no API key, run in an empty directory
     assert seen.endswith("the prompt body")  # the prompt arrives on standard input
 
-    failing = llm.ClaudeCode(binary=fake_cli(tmp_path, 'echo \'{"is_error":true,"result":"usage limit reached"}\''))
+    failing = llm.ClaudeCode(
+        binary=fake_cli(tmp_path, 'echo \'{"is_error":true,"result":"usage limit reached"}\'')
+    )
     with pytest.raises(llm.LLMError, match="usage limit reached"):
         failing.complete("s", "p", {})
     garbled = llm.ClaudeCode(binary=fake_cli(tmp_path, "echo not logged in >&2; exit 1"))
@@ -276,7 +317,7 @@ def test_rate_cap_and_build():
 
 
 def test_investigate_endpoint_with_llm(tmp_path):
-    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    now = datetime.now(UTC).replace(second=0, microsecond=0)
     start = now - timedelta(days=10)
     rng = np.random.default_rng(2)
     fan = rng.random(240) < 0.2
@@ -284,27 +325,75 @@ def test_investigate_endpoint_with_llm(tmp_path):
     for h in range(240):
         t = start + timedelta(hours=h)
         if fan[h] != (fan[h - 1] if h else False):
-            events.append({"time": t.isoformat(), "source": "t", "entity": "fan.attic", "state": "on" if fan[h] else "off"})
+            events.append(
+                {
+                    "time": t.isoformat(),
+                    "source": "t",
+                    "entity": "fan.attic",
+                    "state": "on" if fan[h] else "off",
+                }
+            )
         for m in range(0, 60, 10):
-            events.append({"time": (t + timedelta(minutes=m)).isoformat(), "source": "t", "entity": "sensor.power",
-                           "value": float(300 + 150 * fan[h] + rng.normal(0, 10))})
-    events.append({"time": (now - timedelta(minutes=30)).isoformat(), "source": "t", "entity": "fan.attic", "state": "on"})
-    scripted = Scripted({"hypotheses": [proposal(title="Fan running", condition_kind="state", entity="fan.attic",
-                                                   state="on", direction="increases"),
-                                          proposal(title="Power above 400", condition_kind="exceeds",
-                                                   series="reading:sensor.power", above=400),
-                                          proposal(title="Fan idle", condition_kind="state", entity="fan.attic",
-                                                   state="off", direction="decreases")],
-                         "notes": ["Check the tariff."]})
+            events.append(
+                {
+                    "time": (t + timedelta(minutes=m)).isoformat(),
+                    "source": "t",
+                    "entity": "sensor.power",
+                    "value": float(300 + 150 * fan[h] + rng.normal(0, 10)),
+                }
+            )
+    events.append(
+        {
+            "time": (now - timedelta(minutes=30)).isoformat(),
+            "source": "t",
+            "entity": "fan.attic",
+            "state": "on",
+        }
+    )
+    scripted = Scripted(
+        {
+            "hypotheses": [
+                proposal(
+                    title="Fan running",
+                    condition_kind="state",
+                    entity="fan.attic",
+                    state="on",
+                    direction="increases",
+                ),
+                proposal(
+                    title="Power above 400",
+                    condition_kind="exceeds",
+                    series="reading:sensor.power",
+                    above=400,
+                ),
+                proposal(
+                    title="Fan idle",
+                    condition_kind="state",
+                    entity="fan.attic",
+                    state="off",
+                    direction="decreases",
+                ),
+            ],
+            "notes": ["Check the tariff."],
+        }
+    )
     with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
         rt = c.app.state.runtime
         c.post("/v1/backfill", json={"events": events})
-        anomaly_id = rt.meta.insert_anomaly({
-            "series": "reading:sensor.power", "entity": "sensor.power",
-            "start_time": (now - timedelta(minutes=20)).isoformat(), "end_time": now.isoformat(),
-            "status": "open", "direction": "high", "peak_score": 12.0,
-            "peak_time": (now - timedelta(minutes=20)).isoformat(), "model": "baseline", "origin": "live",
-        })
+        anomaly_id = rt.meta.insert_anomaly(
+            {
+                "series": "reading:sensor.power",
+                "entity": "sensor.power",
+                "start_time": (now - timedelta(minutes=20)).isoformat(),
+                "end_time": now.isoformat(),
+                "status": "open",
+                "direction": "high",
+                "peak_score": 12.0,
+                "peak_time": (now - timedelta(minutes=20)).isoformat(),
+                "model": "baseline",
+                "origin": "live",
+            }
+        )
         assert c.get("/v1/health").json()["llm"] == {"backend": None, "error": None}
         first = c.post(f"/v1/anomalies/{anomaly_id}/investigate").json()
         assert first["added"] == 1 and first["llm"] == "not_configured"
@@ -326,8 +415,11 @@ def test_investigate_endpoint_with_llm(tmp_path):
         assert titles["fan.attic is on"]["status"] == "supported"
         assert rs["notes"] == [
             {"source": "llm", "text": "Check the tariff."},
-            {"source": "llm", "text": "Power above 400",
-             "not_testable_because": "a condition cannot be a reading of the effect itself"},
+            {
+                "source": "llm",
+                "text": "Power above 400",
+                "not_testable_because": "a condition cannot be a reading of the effect itself",
+            },
         ]
         assert "<anomaly>" in scripted.prompts[0] and "fan.attic | on" in scripted.prompts[0]
         assert c.get("/v1/health").json()["llm"]["calls_last_hour"] == 1

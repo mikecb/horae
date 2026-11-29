@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time as _time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 
@@ -16,7 +16,7 @@ MAX_FILL = 72
 
 
 def bucket_time(b: int, bucket: int) -> datetime:
-    return datetime.fromtimestamp(b * bucket, timezone.utc)
+    return datetime.fromtimestamp(b * bucket, UTC)
 
 
 def local_times(b_lo: int, b_hi: int, bucket: int) -> np.ndarray:

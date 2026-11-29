@@ -1,21 +1,20 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import AUTH, make_settings
 from horae import packs
 from horae.api import create_app
 from horae.belief.likelihood import Bernoulli, Normal, Poisson
 from horae.belief.service import Beliefs
 from horae.decide import Planner, expected_gain
 from horae.store import EventStore, MetaStore
-
-from conftest import AUTH, make_settings
 from test_belief import ev
 
 BUCKET = 300
-T0 = datetime(2026, 11, 2, tzinfo=timezone.utc)
+T0 = datetime(2026, 11, 2, tzinfo=UTC)
 DAYS = 14
 HOURS = DAYS * 24
 END = T0 + timedelta(days=DAYS)
@@ -54,26 +53,55 @@ def house(tmp_path):
             rows.append(ev(hour(h, 20), "ap.hall", message="client roamed", template_id=4))
     events.insert(rows, dedupe=False)
     meta.upsert_entities([{"id": "fan.attic", "name": "Attic fan"}, {"id": "switch.pump", "name": "Pump"}])
-    anomaly_id = meta.insert_anomaly({
-        "series": "reading:sensor.power", "entity": "sensor.power", "start_time": END.isoformat(),
-        "end_time": END.isoformat(), "status": "open", "direction": "high", "peak_score": 8.0,
-        "peak_time": END.isoformat(), "model": "baseline", "origin": "live",
-    })
+    anomaly_id = meta.insert_anomaly(
+        {
+            "series": "reading:sensor.power",
+            "entity": "sensor.power",
+            "start_time": END.isoformat(),
+            "end_time": END.isoformat(),
+            "status": "open",
+            "direction": "high",
+            "peak_score": 8.0,
+            "peak_time": END.isoformat(),
+            "model": "baseline",
+            "origin": "live",
+        }
+    )
     beliefs = Beliefs(events, meta, BUCKET, 28)
     planner = Planner(meta, packs.load())
     beliefs.on_evaluated = planner.plan
-    set_id = beliefs.create_set({
-        "title": "What moves power?", "effect": {"kind": "series", "series": "reading:sensor.power"},
-        "since": T0, "window_seconds": 3600, "stratify": "time_of_day", "anomaly_id": anomaly_id,
-        "hypotheses": [
-            {"title": "fan", "condition": {"kind": "state", "entity": "fan.attic", "state": "on"},
-             "direction": "increases", "lag_min_seconds": 0, "lag_max_seconds": 0},
-            {"title": "pump", "condition": {"kind": "state", "entity": "switch.pump", "state": "on"},
-             "direction": "increases", "lag_min_seconds": 0, "lag_max_seconds": 0},
-            {"title": "roam", "condition": {"kind": "event", "template_id": 4},
-             "lag_min_seconds": 0, "lag_max_seconds": 0},
-        ],
-    })
+    set_id = beliefs.create_set(
+        {
+            "title": "What moves power?",
+            "effect": {"kind": "series", "series": "reading:sensor.power"},
+            "since": T0,
+            "window_seconds": 3600,
+            "stratify": "time_of_day",
+            "anomaly_id": anomaly_id,
+            "hypotheses": [
+                {
+                    "title": "fan",
+                    "condition": {"kind": "state", "entity": "fan.attic", "state": "on"},
+                    "direction": "increases",
+                    "lag_min_seconds": 0,
+                    "lag_max_seconds": 0,
+                },
+                {
+                    "title": "pump",
+                    "condition": {"kind": "state", "entity": "switch.pump", "state": "on"},
+                    "direction": "increases",
+                    "lag_min_seconds": 0,
+                    "lag_max_seconds": 0,
+                },
+                {
+                    "title": "roam",
+                    "condition": {"kind": "event", "template_id": 4},
+                    "lag_min_seconds": 0,
+                    "lag_max_seconds": 0,
+                },
+            ],
+        }
+    )
     yield events, meta, beliefs, planner, set_id, rng
     events.close()
     meta.close()
@@ -111,7 +139,10 @@ def test_expected_gain():
     # Already sure: nothing left to learn.
     assert expected_gain(on, off, "value", 0.999999, 1.0, 3, 3)[0] < 0.01
     # More windows never teach less, and strong autocorrelation teaches less.
-    assert expected_gain(same, off, "value", 0.5, 1.0, 6, 6)[0] >= expected_gain(same, off, "value", 0.5, 1.0, 3, 3)[0] - 0.05
+    assert (
+        expected_gain(same, off, "value", 0.5, 1.0, 6, 6)[0]
+        >= expected_gain(same, off, "value", 0.5, 1.0, 3, 3)[0] - 0.05
+    )
     assert expected_gain(on, off, "value", 0.5, 0.05, 3, 3)[0] < gain
     # Undoing only (nothing held on) still teaches something.
     assert expected_gain(on, off, "value", 0.5, 1.0, 0, 3)[0] > 0.3
@@ -120,7 +151,10 @@ def test_expected_gain():
 def test_levers_come_from_packs(tmp_path):
     levers = packs.load()
     planner = Planner(None, levers)
-    assert planner.lever_for({"kind": "state", "entity": "binary_sensor.back_door", "state": "on"}).id == "opening"
+    assert (
+        planner.lever_for({"kind": "state", "entity": "binary_sensor.back_door", "state": "on"}).id
+        == "opening"
+    )
     assert planner.lever_for({"kind": "state", "entity": "fan.attic", "state": "on"}).id == "switchable"
     rollback = planner.lever_for({"kind": "after", "time": "2026-11-01T00:00:00+00:00"})
     assert rollback.one_sided and rollback.pack == "network"
@@ -147,8 +181,10 @@ def test_recommends_tests_and_remedies_with_reasons(house):
 
     found = recs(meta, set_id)
     assert set(found) == {
-        ("test", "Test whether Attic fan is a cause"), ("remedy", "Turn Attic fan off."),
-        ("test", "Test whether Pump is a cause"), ("remedy", "Turn Pump off."),
+        ("test", "Test whether Attic fan is a cause"),
+        ("remedy", "Turn Attic fan off."),
+        ("test", "Test whether Pump is a cause"),
+        ("remedy", "Turn Pump off."),
     }  # and nothing for the roam hypothesis: no lever can cause a log line
     test = found[("test", "Test whether Pump is a cause")]
     assert test["hypothesis_id"] == pump["id"] and test["lever"] == "hvac/switchable"
@@ -183,8 +219,14 @@ def test_deliberate_tests_separate_cause_from_fellow_traveller(house):
     events.insert(rows, dedupe=False)
     for which, base in ((pump, HOURS), (fan, HOURS + 6)):
         for i, on in enumerate(pattern):
-            beliefs.add_intervention({"hypothesis_id": which["id"], "since": hour(base + i),
-                                      "until": hour(base + i + 1), "held": on})
+            beliefs.add_intervention(
+                {
+                    "hypothesis_id": which["id"],
+                    "since": hour(base + i),
+                    "until": hour(base + i + 1),
+                    "held": on,
+                }
+            )
     evidence = beliefs.evaluate(set_id, hour(HOURS + 12, 5))
 
     tried = evidence["interventional"]
@@ -213,7 +255,7 @@ def test_decisions_are_respected(house):
     found = recs(meta, set_id)
     declined = found[("remedy", "Turn Pump off.")]
     taken = found[("test", "Test whether Pump is a cause")]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     assert planner.decide(declined["id"], "rejected", "It has to run.", now)["outcome"] == "It has to run."
     assert planner.decide(taken["id"], "accepted", None, now)["status"] == "accepted"
     with pytest.raises(ValueError):
@@ -241,20 +283,33 @@ def test_unexplained_effect_and_rollback(tmp_path):
     rows = []
     bad = np.repeat(rng.random(HOURS // 6) < 0.2, 6)  # whole stretches go bad, for no listed reason
     for h in range(HOURS):
-        rows += [ev(hour(h, int(m)), message="m", template_id=9)
-                 for m in rng.integers(0, 60, rng.poisson(15.0 if bad[h] else 1.0))]
+        rows += [
+            ev(hour(h, int(m)), message="m", template_id=9)
+            for m in rng.integers(0, 60, rng.poisson(15.0 if bad[h] else 1.0))
+        ]
     updated = hour(HOURS - 30)
     rows.append(ev(updated, "gateway", message="firmware 4.1", kind="change"))
     events.insert(rows, dedupe=False)
     beliefs = Beliefs(events, meta, BUCKET, 28)
     planner = Planner(meta, packs.load())
     beliefs.on_evaluated = planner.plan
-    set_id = beliefs.create_set({
-        "title": "errors", "effect": {"kind": "series", "series": "template:9"}, "since": T0,
-        "window_seconds": 3600, "stratify": "time_of_day",
-        "hypotheses": [{"title": "since the update", "condition": {"kind": "after", "time": updated},
-                        "lag_min_seconds": 0, "lag_max_seconds": 0}],
-    })
+    set_id = beliefs.create_set(
+        {
+            "title": "errors",
+            "effect": {"kind": "series", "series": "template:9"},
+            "since": T0,
+            "window_seconds": 3600,
+            "stratify": "time_of_day",
+            "hypotheses": [
+                {
+                    "title": "since the update",
+                    "condition": {"kind": "after", "time": updated},
+                    "lag_min_seconds": 0,
+                    "lag_max_seconds": 0,
+                }
+            ],
+        }
+    )
     beliefs.evaluate(set_id, END)
     found = recs(meta, set_id)
     look = found[("investigate", "Look for other causes")]
@@ -266,7 +321,9 @@ def test_unexplained_effect_and_rollback(tmp_path):
         assert test["effort"] == 4 and "Undo the change" in test["plan"]["steps"]
 
     update = hyp(meta, set_id, "since the update")
-    beliefs.add_intervention({"hypothesis_id": update["id"], "since": hour(HOURS - 6), "until": END, "held": False})
+    beliefs.add_intervention(
+        {"hypothesis_id": update["id"], "since": hour(HOURS - 6), "until": END, "held": False}
+    )
     tried = beliefs.evaluate(set_id, END + timedelta(minutes=5))["interventional"][str(update["id"])]
     assert tried["design"] == "reversal" and tried["windows_not_held"] == 6 and tried["windows_held"] == 24
     with pytest.raises(KeyError):
@@ -276,7 +333,7 @@ def test_unexplained_effect_and_rollback(tmp_path):
 
 
 def test_api_flow(tmp_path):
-    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     start = now - timedelta(days=10)
     rng = np.random.default_rng(7)
     fan = rng.random(240) < 0.2
@@ -284,29 +341,56 @@ def test_api_flow(tmp_path):
     for h in range(240):
         t = start + timedelta(hours=h)
         if h == 0 or fan[h] != fan[h - 1]:
-            events.append({"time": t.isoformat(), "source": "t", "entity": "fan.attic", "state": "on" if fan[h] else "off"})
+            events.append(
+                {
+                    "time": t.isoformat(),
+                    "source": "t",
+                    "entity": "fan.attic",
+                    "state": "on" if fan[h] else "off",
+                }
+            )
         for m in range(0, 60, 10):
-            events.append({"time": (t + timedelta(minutes=m)).isoformat(), "source": "t", "entity": "sensor.power",
-                           "value": float(300 + 150 * fan[h] + rng.normal(0, 10))})
+            events.append(
+                {
+                    "time": (t + timedelta(minutes=m)).isoformat(),
+                    "source": "t",
+                    "entity": "sensor.power",
+                    "value": float(300 + 150 * fan[h] + rng.normal(0, 10)),
+                }
+            )
     with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
         c.post("/v1/backfill", json={"events": events})
-        rs = c.post("/v1/rival-sets", json={
-            "title": "power", "effect": {"kind": "series", "series": "reading:sensor.power"},
-            "since": start.isoformat(),
-            "hypotheses": [{"title": "fan", "condition": {"kind": "state", "entity": "fan.attic", "state": "on"}}],
-        }).json()
+        rs = c.post(
+            "/v1/rival-sets",
+            json={
+                "title": "power",
+                "effect": {"kind": "series", "series": "reading:sensor.power"},
+                "since": start.isoformat(),
+                "hypotheses": [
+                    {"title": "fan", "condition": {"kind": "state", "entity": "fan.attic", "state": "on"}}
+                ],
+            },
+        ).json()
         fan_id = rs["hypotheses"][0]["id"]
 
         (rec,) = c.get("/v1/recommendations").json()
         assert rec["kind"] == "test" and rec["status"] == "open" and rec["rival_set_id"] == rs["id"]
-        assert c.get(f"/v1/recommendations/{rec['id']}").json()["title"] == "Test whether fan.attic is a cause"
+        assert (
+            c.get(f"/v1/recommendations/{rec['id']}").json()["title"] == "Test whether fan.attic is a cause"
+        )
         assert c.post(f"/v1/recommendations/{rec['id']}/done").status_code == 409
         assert c.post(f"/v1/recommendations/{rec['id']}/accept").json()["status"] == "accepted"
         assert c.get("/v1/recommendations").json() == []
         assert len(c.get("/v1/recommendations", params={"status": "accepted"}).json()) == 1
 
-        span = {"hypothesis_id": fan_id, "since": (now - timedelta(hours=3)).isoformat(),
-                "until": now.isoformat(), "held": True, "recommendation_id": rec["id"], "note": "by hand"}
+        span = {
+            "hypothesis_id": fan_id,
+            "since": (now - timedelta(hours=3)).isoformat(),
+            "until": now.isoformat(),
+            "held": True,
+            "recommendation_id": rec["id"],
+            "note": "by hand",
+        }
         made = c.post("/v1/interventions", json=span)
         assert made.status_code == 201 and made.json()["rival_set_id"] == rs["id"]
         assert len(c.get("/v1/interventions", params={"hypothesis_id": fan_id}).json()) == 1

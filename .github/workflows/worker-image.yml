@@ -1,0 +1,21 @@
+# The forecast server image pulls in PyTorch and is several gigabytes, so it
+# is built only when asked for.
+name: Worker image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.worker
+          tags: horae-worker:ci

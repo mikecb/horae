@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "ruff>=0.8"]
 # For the forecast server on the GPU machine.
 worker = ["timesfm[torch]"]
 # For the Anthropic API as the LLM backend (Claude Code and Ollama need nothing extra).
@@ -32,3 +32,25 @@ packages = ["src/horae"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+    # Raised inside the test client, not by this project.
+    "ignore:Using `httpx` with `starlette.testclient`",
+    "ignore:You should not use the 'timeout' argument with the TestClient",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+ignore = [
+    "B008",    # FastAPI declares dependencies as argument defaults
+    "B905",    # zip() without strict= is used on purpose
+    "SIM105",  # try/except/pass reads more plainly than contextlib.suppress
+    "SIM108",  # an if/else block is sometimes clearer than a ternary
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E731"]  # small lambdas keep test set-up short

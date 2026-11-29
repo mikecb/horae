@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Callable, Iterator
+from datetime import UTC, datetime
+from typing import Any
 
 import numpy as np
 
@@ -63,9 +64,7 @@ def forecast_origin(
     if col <= 0:
         return None
     history = frame.values[:, lo:col]
-    eligible = (col - frame.first >= MIN_HISTORY) & (
-        np.isfinite(history).sum(axis=1) >= MIN_HISTORY // 2
-    )
+    eligible = (col - frame.first >= MIN_HISTORY) & (np.isfinite(history).sum(axis=1) >= MIN_HISTORY // 2)
     rows = np.flatnonzero(eligible)
     if not len(rows):
         return None
@@ -139,9 +138,7 @@ class RunTracker:
         exceeds = np.isfinite(z) and abs(z) >= self.cfg.threshold
         if exceeds:
             if run is None:
-                run = self.runs[series] = Run(
-                    series, bucket, bucket, 1, z, bucket, observed, expected, model
-                )
+                run = self.runs[series] = Run(series, bucket, bucket, 1, z, bucket, observed, expected, model)
             else:
                 run.last, run.count, run.quiet = bucket, run.count + 1, 0
                 if abs(z) > abs(run.peak_z):
@@ -201,7 +198,11 @@ class Detector:
         # Called with the anomaly id when one opens. May be called from any thread.
         self.on_open: Callable[[int], None] | None = None
         self.status: dict[str, Any] = {
-            "last_run": None, "scored_until": None, "series": 0, "model": None, "error": None,
+            "last_run": None,
+            "scored_until": None,
+            "series": 0,
+            "model": None,
+            "error": None,
         }
         self._resume()
 
@@ -213,8 +214,17 @@ class Detector:
             peak = int(datetime.fromisoformat(a["peak_time"]).timestamp()) // self.cfg.bucket
             sign = 1.0 if a["direction"] == "high" else -1.0
             self.tracker.runs[a["series"]] = Run(
-                a["series"], start, last, self.cfg.min_buckets, sign * a["peak_score"], peak,
-                a["peak_observed"], a["peak_expected"], a["model"], id=a["id"], opened=True,
+                a["series"],
+                start,
+                last,
+                self.cfg.min_buckets,
+                sign * a["peak_score"],
+                peak,
+                a["peak_observed"],
+                a["peak_expected"],
+                a["model"],
+                id=a["id"],
+                opened=True,
             )
 
     def _close_all(self) -> None:
@@ -227,7 +237,7 @@ class Detector:
         """Score every completed bucket not yet scored. Returns how many were scored."""
         with self._lock:
             try:
-                scored = self._tick(now or datetime.now(timezone.utc))
+                scored = self._tick(now or datetime.now(UTC))
                 self.status["error"] = None
                 return scored
             except Exception as exc:

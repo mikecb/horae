@@ -16,7 +16,7 @@ class Span(BaseModel):
     until: datetime
 
     @model_validator(mode="after")
-    def _check(self) -> "Span":
+    def _check(self) -> Span:
         self.since, self.until = to_utc(self.since), to_utc(self.until)
         if self.until <= self.since:
             raise ValueError("until must be after since")
@@ -36,7 +36,9 @@ class HypothesisIn(BaseModel):
     direction: Literal["increases", "decreases"] | None = Field(
         default=None, description="Which way the condition is claimed to move the effect."
     )
-    prior: float = Field(default=1.0, gt=0, description="Weight before evidence, relative to the other rivals.")
+    prior: float = Field(
+        default=1.0, gt=0, description="Weight before evidence, relative to the other rivals."
+    )
     rationale: str | None = None
     source: Literal["user", "statistical", "llm"] = "user"
     discovered_from: Span | None = Field(
@@ -55,14 +57,16 @@ class RivalSetIn(BaseModel):
     window_seconds: int = Field(default=3600, ge=60)
     stratify: Literal["time_of_day", "none"] = Field(
         default="time_of_day",
-        description="Compare windows only within the same part of the day, so a daily rhythm cannot pass for a cause.",
+        description=(
+            "Compare windows only within the same part of the day, so a daily rhythm cannot pass for a cause."
+        ),
     )
     anomaly_id: int | None = Field(default=None, description="The anomaly that prompted the question.")
     exclude: list[Span] = Field(default_factory=list)
     hypotheses: list[HypothesisIn] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _check(self) -> "RivalSetIn":
+    def _check(self) -> RivalSetIn:
         self.since = to_utc(self.since) if self.since else None
         self.until = to_utc(self.until) if self.until else None
         return self
@@ -123,7 +127,7 @@ class InterventionIn(BaseModel):
     note: str | None = None
 
     @model_validator(mode="after")
-    def _check(self) -> "InterventionIn":
+    def _check(self) -> InterventionIn:
         self.since, self.until = to_utc(self.since), to_utc(self.until)
         if self.until <= self.since:
             raise ValueError("until must be after since")

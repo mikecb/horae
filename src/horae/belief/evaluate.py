@@ -108,7 +108,6 @@ def compare(
     rng = np.random.default_rng(seed)
     discount = autocorrelation_discount(y.astype(float), phase)
     _, stratum = np.unique(strata, return_inverse=True)
-    by_id = {r.id: r for r in rivals}
     causes = [r for r in rivals if r.kind == "cause"]
 
     results: dict[int, Result] = {}

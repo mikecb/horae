@@ -53,9 +53,7 @@ class Poisson:
     def logml(self, y: np.ndarray) -> float:
         # The factorial terms are the same under every model, so they are left out.
         s, n = float(y.sum()), len(y)
-        return (
-            self.a * log(self.b) - lgamma(self.a) + lgamma(self.a + s) - (self.a + s) * log(self.b + n)
-        )
+        return self.a * log(self.b) - lgamma(self.a) + lgamma(self.a + s) - (self.a + s) * log(self.b + n)
 
     def sample(self, y: np.ndarray, rng: np.random.Generator, size: int) -> np.ndarray:
         return rng.gamma(self.a + float(y.sum()), 1.0 / (self.b + len(y)), size)
@@ -99,8 +97,10 @@ class Normal:
             return 0.0
         _, kappa, alpha, beta = self._posterior(y)
         return (
-            lgamma(alpha) - lgamma(self.alpha)
-            + self.alpha * log(self.beta) - alpha * log(beta)
+            lgamma(alpha)
+            - lgamma(self.alpha)
+            + self.alpha * log(self.beta)
+            - alpha * log(beta)
             + 0.5 * (log(self.kappa) - log(kappa))
             - n / 2 * log(2 * pi)
         )

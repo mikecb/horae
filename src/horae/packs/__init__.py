@@ -53,9 +53,16 @@ def load(extra_dir: Path | None = None) -> list[Lever]:
     levers: list[Lever] = []
     for pack in packs.values():
         for raw in pack.get("levers", []):
-            levers.append(Lever(
-                pack=pack["name"], id=raw["id"], match=raw["match"], how=raw["how"],
-                effort=int(raw["effort"]), risk=raw["risk"],
-                one_sided=bool(raw.get("one_sided", False)), remedy=raw.get("remedy", {}),
-            ))
+            levers.append(
+                Lever(
+                    pack=pack["name"],
+                    id=raw["id"],
+                    match=raw["match"],
+                    how=raw["how"],
+                    effort=int(raw["effort"]),
+                    risk=raw["risk"],
+                    one_sided=bool(raw.get("one_sided", False)),
+                    remedy=raw.get("remedy", {}),
+                )
+            )
     return levers

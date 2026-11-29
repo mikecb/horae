@@ -24,7 +24,9 @@ class Backend(Protocol):
     name: str
     max_horizon: int
 
-    def forecast(self, histories: list[np.ndarray], horizon: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    def forecast(
+        self, histories: list[np.ndarray], horizon: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Return (median, q10, q90), each [S, horizon]."""
         ...
 
@@ -32,8 +34,9 @@ class Backend(Protocol):
 class TimesFM:
     """TimesFM 2.5 (200M, PyTorch)."""
 
-    def __init__(self, repo: str = "google/timesfm-2.5-200m-pytorch",
-                 max_context: int = 2048, max_horizon: int = 256):
+    def __init__(
+        self, repo: str = "google/timesfm-2.5-200m-pytorch", max_context: int = 2048, max_horizon: int = 256
+    ):
         import timesfm
         import torch
 
@@ -94,8 +97,13 @@ def create_worker_app(backend: Backend | None = None, token: str | None = None) 
         app.state.lock = asyncio.Lock()  # one batch on the GPU at a time
         yield
 
-    app = FastAPI(title="Horae forecast server", lifespan=lifespan,
-                  openapi_url="/v1/openapi.json", docs_url="/v1/docs", redoc_url=None)
+    app = FastAPI(
+        title="Horae forecast server",
+        lifespan=lifespan,
+        openapi_url="/v1/openapi.json",
+        docs_url="/v1/docs",
+        redoc_url=None,
+    )
 
     @app.get("/v1/health", dependencies=[Depends(authorize)])
     async def health(request: Request) -> dict:

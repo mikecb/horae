@@ -54,11 +54,9 @@ class Settings:
     packs_dir: str = ""
 
     @classmethod
-    def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
+    def from_env(cls, env: dict[str, str] | None = None) -> Settings:
         env = dict(os.environ) if env is None else env
-        tokens = frozenset(
-            t.strip() for t in env.get("HORAE_TOKENS", "").split(",") if t.strip()
-        )
+        tokens = frozenset(t.strip() for t in env.get("HORAE_TOKENS", "").split(",") if t.strip())
         return cls(
             data_dir=Path(env.get("HORAE_DATA_DIR", "data")),
             host=env.get("HORAE_HOST", "0.0.0.0"),

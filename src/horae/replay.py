@@ -3,10 +3,11 @@ injected faults so that detection can be measured against known answers."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from fnmatch import fnmatchcase
-from typing import Any, Callable
+from typing import Any
 
 import numpy as np
 
@@ -94,8 +95,12 @@ def run_replay(
     if series:
         keep = [i for i, sid in enumerate(frame.ids) if fnmatchcase(sid, series)]
         frame = Frame(
-            frame.b0, frame.bucket, [frame.ids[i] for i in keep],
-            frame.values[keep], frame.is_count[keep], frame.first[keep],
+            frame.b0,
+            frame.bucket,
+            [frame.ids[i] for i in keep],
+            frame.values[keep],
+            frame.is_count[keep],
+            frame.first[keep],
         )
     faults = _inject(frame, lo, hi, inject) if inject else []
 
@@ -127,8 +132,7 @@ def run_replay(
                     found.append(change[1].record(cfg.bucket, status="closed", origin="replay"))
     # Anomalies still running at the end of the range.
     found += [
-        run.record(cfg.bucket, status="open", origin="replay")
-        for run in tracker.runs.values() if run.opened
+        run.record(cfg.bucket, status="open", origin="replay") for run in tracker.runs.values() if run.opened
     ]
     found.sort(key=lambda a: a["start_time"])
 
@@ -144,9 +148,7 @@ def run_replay(
     if inject:
         report["injection"] = _evaluate(found, faults, cfg, report["series_days"])
     if record and meta is not None:
-        meta.replace_replay_anomalies(
-            scored, report["since"].isoformat(), report["until"].isoformat(), found
-        )
+        meta.replace_replay_anomalies(scored, report["since"].isoformat(), report["until"].isoformat(), found)
         report["recorded"] = True
     report["anomaly_list"] = found[:MAX_ANOMALIES_IN_REPORT]
     return report
@@ -165,10 +167,7 @@ def _evaluate(
     matched: set[tuple[str, int]] = set()
     delays: list[int] = []
     for f in faults:
-        hits = [
-            (s, e) for s, e in spans.get(f.series, [])
-            if s < f.end + cfg.gap and e > f.start
-        ]
+        hits = [(s, e) for s, e in spans.get(f.series, []) if s < f.end + cfg.gap and e > f.start]
         if hits:
             first = min(hits)
             # An anomaly is known once it has run for min_buckets.

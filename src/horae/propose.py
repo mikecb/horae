@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import ValidationError
@@ -56,7 +56,8 @@ within LAG seconds. Express the condition with exactly one of these kinds:
 - "exceeds": a reading series is above and/or below a limit. Set "series" and "above" and/or "below".
 - "state": an entity is in a state. Set "entity" and "state".
 - "anomaly": an anomaly is recorded on a series or entity. Set "series" or "entity".
-- "event": a matching event occurred. Set any of "entity", "event_kind" (reading, state, log, change), "template_id", "contains".
+- "event": a matching event occurred. Set any of "entity", "event_kind" (reading, state, log, change), \
+"template_id", "contains".
 - "after": everything from a moment onward, for a one-off change. Set "time" (ISO 8601).
 Set every field you do not use to null. "direction" is "increases", "decreases" or "either".
 
@@ -81,15 +82,27 @@ PROPOSAL_SCHEMA: dict[str, Any] = {
                 "type": "object",
                 "additionalProperties": False,
                 "required": [
-                    "title", "rationale", "condition_kind", "series", "entity", "state", "above",
-                    "below", "event_kind", "template_id", "contains", "time", "lag_max_seconds",
+                    "title",
+                    "rationale",
+                    "condition_kind",
+                    "series",
+                    "entity",
+                    "state",
+                    "above",
+                    "below",
+                    "event_kind",
+                    "template_id",
+                    "contains",
+                    "time",
+                    "lag_max_seconds",
                     "direction",
                 ],
                 "properties": {
                     "title": {"type": "string"},
                     "rationale": {"type": "string"},
                     "condition_kind": {
-                        "type": "string", "enum": ["exceeds", "state", "anomaly", "event", "after"],
+                        "type": "string",
+                        "enum": ["exceeds", "state", "anomaly", "event", "after"],
                     },
                     "series": _NULLABLE_STRING,
                     "entity": _NULLABLE_STRING,
@@ -157,7 +170,10 @@ class Proposer:
         """The data that suggested the candidates: the lead-up to the anomaly
         and everything since. It is kept out of their tests."""
         start = _when(anomaly["start_time"])
-        return {"since": start - timedelta(seconds=self.lookback), "until": max(now, _when(anomaly["end_time"]))}
+        return {
+            "since": start - timedelta(seconds=self.lookback),
+            "until": max(now, _when(anomaly["end_time"])),
+        }
 
     def _add(self, set_id: int, anomaly: dict[str, Any], now: datetime, **fields: Any) -> int | None:
         """Register a hypothesis unless the set already has that condition."""
@@ -198,33 +214,47 @@ class Proposer:
         found: list[Candidate] = []
         for e in self.events.query(kind="change", since=since, until=until, limit=50):
             what = _clip(e["message"] or e["state"] or "change", 80)
-            found.append(Candidate(
-                f"Since the change on {e['entity'] or e['source']}: {what}",
-                {"kind": "after", "time": e["time"]}, 0, weight(e["entity"], e["time"]), e["entity"],
-            ))
+            found.append(
+                Candidate(
+                    f"Since the change on {e['entity'] or e['source']}: {what}",
+                    {"kind": "after", "time": e["time"]},
+                    0,
+                    weight(e["entity"], e["time"]),
+                    e["entity"],
+                )
+            )
         for t in self.events.state_transitions(since, until):
-            found.append(Candidate(
-                f"{t['entity']} is {t['state']}",
-                {"kind": "state", "entity": t["entity"], "state": t["state"]},
-                lag(t["time"]), weight(t["entity"], t["time"]), t["entity"],
-            ))
+            found.append(
+                Candidate(
+                    f"{t['entity']} is {t['state']}",
+                    {"kind": "state", "entity": t["entity"], "state": t["state"]},
+                    lag(t["time"]),
+                    weight(t["entity"], t["time"]),
+                    t["entity"],
+                )
+            )
         seen: set[str] = {anomaly["series"]}
         for a in self.meta.list_anomalies(since=since.isoformat(), until=until.isoformat(), limit=200):
             if a["series"] in seen:
                 continue
             seen.add(a["series"])
             at = _when(a["start_time"])
-            found.append(Candidate(
-                f"An anomaly on {a['series']}",
-                {"kind": "anomaly", "series": a["series"]}, lag(at), weight(a["entity"], at), a["entity"],
-            ))
+            found.append(
+                Candidate(
+                    f"An anomaly on {a['series']}",
+                    {"kind": "anomaly", "series": a["series"]},
+                    lag(at),
+                    weight(a["entity"], at),
+                    a["entity"],
+                )
+            )
         found.sort(key=lambda c: -c.weight)
         return found
 
     def propose_statistical(self, anomaly: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
         """Open (or reuse) the rival set for an anomaly, add the statistical
         candidates and test the set."""
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         set_id = self.open_set(anomaly, now)
         found = self.candidates(anomaly)
         # The candidates share one unit of prior between them, in proportion to
@@ -234,12 +264,21 @@ class Proposer:
         direction = "increases" if anomaly["direction"] == "high" else "decreases"
         added = 0
         for c in found[:MAX_STATISTICAL]:
-            added += self._add(
-                set_id, anomaly, now,
-                title=c.title, condition=c.condition, lag_max_seconds=c.lag_max_seconds,
-                direction=direction, prior=max(c.weight / total, 1e-6), source="statistical",
-                rationale=f"Seen shortly before the anomaly of {anomaly['start_time']}.",
-            ) is not None
+            added += (
+                self._add(
+                    set_id,
+                    anomaly,
+                    now,
+                    title=c.title,
+                    condition=c.condition,
+                    lag_max_seconds=c.lag_max_seconds,
+                    direction=direction,
+                    prior=max(c.weight / total, 1e-6),
+                    source="statistical",
+                    rationale=f"Seen shortly before the anomaly of {anomaly['start_time']}.",
+                )
+                is not None
+            )
         self._test(set_id, now)
         return {"rival_set_id": set_id, "considered": len(found), "added": added}
 
@@ -277,7 +316,9 @@ class Proposer:
         lines += [s["id"] for s in ranked[:40]]
         lines.append("</series>")
 
-        lines.append(f"<states_changed>  (in the {self.lookback // 60} minutes before; entity | now in state | at)")
+        lines.append(
+            f"<states_changed>  (in the {self.lookback // 60} minutes before; entity | now in state | at)"
+        )
         for t in self.events.state_transitions(since, until, limit=30):
             lines.append(f"{t['entity']} | {_clip(t['state'], 40)} | {t['time'].isoformat()}")
         lines.append("</states_changed>")
@@ -304,14 +345,12 @@ class Proposer:
     ) -> dict[str, Any]:
         """Turn the model's output into hypotheses. A proposal that does not
         compile to a testable condition on known signals is kept as a note."""
-        now = now or datetime.now(timezone.utc)
+        now = now or datetime.now(UTC)
         rs = self.meta.get_rival_set(set_id)
         proposals = list(output.get("hypotheses") or [])[:MAX_LLM]
         known_entities = self.meta.entity_ids()
         known_series = {s["id"] for s in self.events.series_summary(_when(rs["since"]), now)}
-        notes = [
-            {"source": "llm", "text": _clip(str(n), 500)} for n in (output.get("notes") or [])[:10]
-        ]
+        notes = [{"source": "llm", "text": _clip(str(n), 500)} for n in (output.get("notes") or [])[:10]]
         added = 0
         for p in proposals:
             title = _clip(str(p.get("title") or "Untitled"), 160)
@@ -319,8 +358,14 @@ class Proposer:
                 fields = self._compile(p, known_entities, known_series, _when(rs["since"]), now)
                 # The proposals share one unit of prior, however many compile.
                 created = self._add(
-                    set_id, anomaly, now, title=title, prior=1.0 / len(proposals), source="llm",
-                    rationale=_clip(str(p.get("rationale") or ""), 500) or None, **fields,
+                    set_id,
+                    anomaly,
+                    now,
+                    title=title,
+                    prior=1.0 / len(proposals),
+                    source="llm",
+                    rationale=_clip(str(p.get("rationale") or ""), 500) or None,
+                    **fields,
                 )
                 added += created is not None
             except (ValueError, TypeError, ValidationError) as exc:
@@ -349,7 +394,7 @@ class Proposer:
             raise ValueError(f"no entity {condition['entity']!r} is known")
         if kind == "after":
             at = datetime.fromisoformat(str(condition.get("time", "")).replace("Z", "+00:00"))
-            at = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+            at = at if at.tzinfo else at.replace(tzinfo=UTC)
             if not since <= at <= now:
                 raise ValueError("the change point is outside the data being tested")
         direction = p.get("direction")
@@ -362,4 +407,6 @@ class Proposer:
 
 def _stored(condition: dict[str, Any]) -> dict[str, Any]:
     """A condition as the store keeps it, for comparing with existing ones."""
-    return {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in condition.items() if v is not None}
+    return {
+        k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in condition.items() if v is not None
+    }

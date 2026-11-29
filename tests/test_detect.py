@@ -1,10 +1,11 @@
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import AUTH, make_settings
 from horae.api import create_app
 from horae.detect import DetectConfig, Detector, RunTracker
 from horae.forecast import FallbackForecaster, RemoteForecaster, SeasonalBaseline
@@ -14,20 +15,28 @@ from horae.store import EventStore, MetaStore
 from horae.store.events import EventRow
 from horae.worker.app import create_worker_app
 
-from conftest import AUTH, make_settings
-
 BUCKET = 300
-T0 = datetime(2026, 11, 1, tzinfo=timezone.utc)
+T0 = datetime(2026, 11, 1, tzinfo=UTC)
 DAYS = 10
 NOW = T0 + timedelta(days=DAYS)
 
 
 def row(t, entity=None, value=None, message=None, template_id=None):
     return EventRow(
-        time=t, received=t, source="test", entity=entity,
-        kind="reading" if value is not None else "log", value=value, state=None, unit=None,
-        message=message, severity=None, template_id=template_id, attributes={},
-        backfill=False, resolution=None,
+        time=t,
+        received=t,
+        source="test",
+        entity=entity,
+        kind="reading" if value is not None else "log",
+        value=value,
+        state=None,
+        unit=None,
+        message=message,
+        severity=None,
+        template_id=template_id,
+        attributes={},
+        backfill=False,
+        resolution=None,
     )
 
 
@@ -59,8 +68,10 @@ def fill(events, entities=("sensor.a", "sensor.b"), days=DAYS):
 
 def add(events, entity, start_bucket, values):
     events.insert(
-        [row(T0 + timedelta(seconds=BUCKET * (start_bucket + i) + 10), entity, float(v))
-         for i, v in enumerate(values)],
+        [
+            row(T0 + timedelta(seconds=BUCKET * (start_bucket + i) + 10), entity, float(v))
+            for i, v in enumerate(values)
+        ],
         dedupe=False,
     )
 
@@ -71,9 +82,12 @@ CFG = DetectConfig(bucket=BUCKET)
 def test_frame_buckets_and_fills(stores):
     events, _ = stores
     events.insert(
-        [row(T0 + timedelta(minutes=1), "s", 1.0), row(T0 + timedelta(minutes=2), "s", 3.0),
-         row(T0 + timedelta(minutes=21), "s", 5.0),
-         row(T0 + timedelta(minutes=6), None, message="x", template_id=7)],
+        [
+            row(T0 + timedelta(minutes=1), "s", 1.0),
+            row(T0 + timedelta(minutes=2), "s", 3.0),
+            row(T0 + timedelta(minutes=21), "s", 5.0),
+            row(T0 + timedelta(minutes=6), None, message="x", template_id=7),
+        ],
         dedupe=False,
     )
     b0 = int(T0.timestamp()) // BUCKET
@@ -89,9 +103,7 @@ def test_baseline_follows_daily_cycle():
     n, horizon = 7 * 288, 12
     y = temperature(n + horizon, seed=1)
     b0 = int(T0.timestamp()) // BUCKET
-    fc = SeasonalBaseline().forecast(
-        y[None, :n], local_times(b0, b0 + n + horizon, BUCKET), horizon, BUCKET
-    )
+    fc = SeasonalBaseline().forecast(y[None, :n], local_times(b0, b0 + n + horizon, BUCKET), horizon, BUCKET)
     assert fc.median.shape == (1, horizon)
     assert np.abs(fc.median[0] - y[n:]).max() < 0.6
     assert 0.05 < fc.scale[0, 0] < 0.5
@@ -162,8 +174,10 @@ def test_log_burst_is_detected(stores):
     rng = np.random.default_rng(3)
     lines = []
     for b in range(DAYS * 288):  # a template that normally fires about once per bucket
-        lines += [row(T0 + timedelta(seconds=BUCKET * b + 5 + j), message="m", template_id=1)
-                  for j in range(rng.poisson(1.0))]
+        lines += [
+            row(T0 + timedelta(seconds=BUCKET * b + 5 + j), message="m", template_id=1)
+            for j in range(rng.poisson(1.0))
+        ]
     end = DAYS * 288
     for b in range(end, end + 5):
         lines += [row(T0 + timedelta(seconds=BUCKET * b + j), message="m", template_id=1) for j in range(40)]
@@ -196,8 +210,12 @@ def test_replay_finds_injected_faults(stores):
     events, meta = stores
     fill(events, entities=("sensor.a", "sensor.b", "sensor.c"))
     report = run_replay(
-        events, meta, SeasonalBaseline(), CFG,
-        since=T0 + timedelta(days=4), until=NOW,
+        events,
+        meta,
+        SeasonalBaseline(),
+        CFG,
+        since=T0 + timedelta(days=4),
+        until=NOW,
         inject=Injection(per_series=4, magnitude=1.0, duration=12, seed=1),
     )
     # The shift is one standard deviation of the daily cycle, ~14x the noise.
@@ -240,7 +258,9 @@ class FakeBackend:
 
 
 def test_remote_forecaster_and_fallback():
-    with TestClient(create_worker_app(FakeBackend(), token="w"), headers={"Authorization": "Bearer w"}) as http:
+    with TestClient(
+        create_worker_app(FakeBackend(), token="w"), headers={"Authorization": "Bearer w"}
+    ) as http:
         remote = RemoteForecaster("http://testserver", context=50)
         remote._client = http
         y = np.vstack([temperature(100), temperature(100, seed=2)])
@@ -263,14 +283,18 @@ def test_remote_forecaster_and_fallback():
 
 
 def test_series_anomaly_and_replay_api(tmp_path):
-    now = datetime.now(timezone.utc).replace(microsecond=0)
+    now = datetime.now(UTC).replace(microsecond=0)
     start = now - timedelta(days=4)
     n = 4 * 288
     values = temperature(n)
     values[-150:-138] += 3
     events = [
-        {"time": (start + timedelta(seconds=BUCKET * i)).isoformat(), "source": "test",
-         "entity": "sensor.a", "value": float(v)}
+        {
+            "time": (start + timedelta(seconds=BUCKET * i)).isoformat(),
+            "source": "test",
+            "entity": "sensor.a",
+            "value": float(v),
+        }
         for i, v in enumerate(values)
     ]
     with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
@@ -302,6 +326,8 @@ def test_series_anomaly_and_replay_api(tmp_path):
 
         bad = {**body, "inject": {}}
         assert c.post("/v1/replays", json=bad).status_code == 422
-        assert c.post("/v1/replays", json={**body, "record": False, "forecaster": "timesfm"}).status_code == 422
+        assert (
+            c.post("/v1/replays", json={**body, "record": False, "forecaster": "timesfm"}).status_code == 422
+        )
         health = c.get("/v1/health").json()["detection"]
         assert health["enabled"] is False and health["forecast_server"] == {"configured": False}

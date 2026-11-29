@@ -13,7 +13,7 @@ Horae only recommends. A person decides, acts, and reports back.
 from __future__ import annotations
 
 from datetime import datetime
-from math import exp, log2
+from math import exp
 from typing import Any
 
 import numpy as np
@@ -38,8 +38,14 @@ def _entropy(p: np.ndarray | float) -> np.ndarray:
 
 
 def expected_gain(
-    y_on: np.ndarray, y_off: np.ndarray, kind: str, belief: float, discount: float,
-    n_on: int, n_off: int, seed: int = 0,
+    y_on: np.ndarray,
+    y_off: np.ndarray,
+    kind: str,
+    belief: float,
+    discount: float,
+    n_on: int,
+    n_off: int,
+    seed: int = 0,
 ) -> tuple[float, float]:
     """What a test with ``n_on`` windows held on and ``n_off`` held off is
     expected to achieve, by simulating its possible outcomes.
@@ -66,8 +72,10 @@ def expected_gain(
         new = np.concatenate([new_on, new_off])
         # How the new windows shift overall belief, given everything already seen.
         shift = (
-            family.logml(np.concatenate([y_on, new_on])) - base["on"]
-            + family.logml(np.concatenate([y_off, new_off])) - base["off"]
+            family.logml(np.concatenate([y_on, new_on]))
+            - base["on"]
+            + family.logml(np.concatenate([y_off, new_off]))
+            - base["off"]
             - (family.logml(np.concatenate([y_all, new])) - base["all"])
         )
         odds = prior_odds * exp(min(max(discount * shift, -700), 700))
@@ -109,7 +117,9 @@ class Planner:
             if unlisted and (unlisted["posterior"] or 0) >= 0.5:
                 wanted.append(self._investigate(rs, unlisted))
 
-        existing = {(r["kind"], r["hypothesis_id"]): r for r in self.meta.list_recommendations(rival_set_id=set_id)}
+        existing = {
+            (r["kind"], r["hypothesis_id"]): r for r in self.meta.list_recommendations(rival_set_id=set_id)
+        }
         for rec in wanted:
             old = existing.pop((rec["kind"], rec["hypothesis_id"]), None)
             if old is None:
@@ -140,8 +150,11 @@ class Planner:
         hours = rs["window_seconds"] / 3600
         name = self._name(h["condition"])
         common = {
-            "hypothesis_id": h["id"], "lever": f"{lever.pack}/{lever.id}",
-            "effort": lever.effort, "risk": lever.risk, "posterior_at": belief,
+            "hypothesis_id": h["id"],
+            "lever": f"{lever.pack}/{lever.id}",
+            "effort": lever.effort,
+            "risk": lever.risk,
+            "posterior_at": belief,
         }
         out: list[dict[str, Any]] = []
 
@@ -166,58 +179,80 @@ class Planner:
                         f"windows of {hours:g} hours and the opposite for {n}, at times chosen "
                         f"without regard to the effect. Report each stretch to Horae."
                     )
-                out.append({
-                    **common, "kind": "test",
-                    "title": f"Test whether {name} is a cause",
-                    "reason": (
-                        f"“{h['title']}” stands at {belief:.0%} from watching alone, which cannot tell a "
-                        f"cause from something that travels with one. This test is expected to yield "
-                        f"{gain:.2f} bits and has a {settles:.0%} chance of settling it either way."
-                    ),
-                    "plan": {"steps": steps, "windows_held": n_on, "windows_not_held": n,
-                             "window_seconds": rs["window_seconds"]},
-                    "expected_information_bits": round(gain, 3),
-                    "chance_decisive": round(settles, 3),
-                    "score": round(gain / (1 + lever.effort), 4),
-                })
+                out.append(
+                    {
+                        **common,
+                        "kind": "test",
+                        "title": f"Test whether {name} is a cause",
+                        "reason": (
+                            f"“{h['title']}” stands at {belief:.0%} from watching alone, which cannot tell a "
+                            f"cause from something that travels with one. This test is expected to yield "
+                            f"{gain:.2f} bits and has a {settles:.0%} chance of settling it either way."
+                        ),
+                        "plan": {
+                            "steps": steps,
+                            "windows_held": n_on,
+                            "windows_not_held": n,
+                            "window_seconds": rs["window_seconds"],
+                        },
+                        "expected_information_bits": round(gain, 3),
+                        "chance_decisive": round(settles, 3),
+                        "score": round(gain / (1 + lever.effort), 4),
+                    }
+                )
 
         advice = lever.remedy_for(h["condition"])
         difference = float(y[held].mean() - y[~held].mean()) if held.any() and (~held).any() else 0.0
         unwanted = anomaly is not None and (difference > 0) == (anomaly["direction"] == "high")
         if advice and h["status"] == "supported" and belief >= SUPPORTED and unwanted:
-            sure = "shown by a deliberate test" if h["basis"] == "interventional" else "associated, not yet shown to cause it"
+            sure = (
+                "shown by a deliberate test"
+                if h["basis"] == "interventional"
+                else "associated, not yet shown to cause it"
+            )
             when = h["condition"].get("time")
-            out.append({
-                **common, "kind": "remedy",
-                "title": advice.format(name=name, time=when),
-                "reason": (
-                    f"“{h['title']}” is supported at {belief:.0%} ({sure}). When it holds, the effect is "
-                    f"{difference:+.3g} per window, in the direction of the anomaly that raised this."
-                ),
-                "plan": {"steps": advice.format(name=name, time=when)},
-                "expected_information_bits": None, "chance_decisive": None,
-                # A remedy for a supported cause outranks any test.
-                "score": round(1 + belief / (1 + lever.effort), 4),
-            })
+            out.append(
+                {
+                    **common,
+                    "kind": "remedy",
+                    "title": advice.format(name=name, time=when),
+                    "reason": (
+                        f"“{h['title']}” is supported at {belief:.0%} ({sure}). When it holds, the effect is "
+                        f"{difference:+.3g} per window, in the direction of the anomaly that raised this."
+                    ),
+                    "plan": {"steps": advice.format(name=name, time=when)},
+                    "expected_information_bits": None,
+                    "chance_decisive": None,
+                    # A remedy for a supported cause outranks any test.
+                    "score": round(1 + belief / (1 + lever.effort), 4),
+                }
+            )
         return out
 
     @staticmethod
     def _investigate(rs, unlisted) -> dict[str, Any]:
         p = unlisted["posterior"]
         return {
-            "hypothesis_id": unlisted["id"], "kind": "investigate",
+            "hypothesis_id": unlisted["id"],
+            "kind": "investigate",
             "title": "Look for other causes",
             "reason": (
                 f"No listed cause explains the effect: “a cause that has not been proposed” stands at "
                 f"{p:.0%}. The effect comes and goes in a way none of them accounts for."
             ),
-            "plan": {"steps": (
-                "Add hypotheses to the rival set, declare relations between the affected entity and "
-                "its neighbours, or run the investigation again with an LLM configured."
-            )},
-            "lever": None, "effort": None, "risk": None,
-            "expected_information_bits": None, "chance_decisive": None,
-            "score": round(p, 4), "posterior_at": p,
+            "plan": {
+                "steps": (
+                    "Add hypotheses to the rival set, declare relations between the affected entity and "
+                    "its neighbours, or run the investigation again with an LLM configured."
+                )
+            },
+            "lever": None,
+            "effort": None,
+            "risk": None,
+            "expected_information_bits": None,
+            "chance_decisive": None,
+            "score": round(p, 4),
+            "posterior_at": p,
         }
 
     def decide(self, rec_id: int, status: str, outcome: str | None, now: datetime) -> dict[str, Any] | None:

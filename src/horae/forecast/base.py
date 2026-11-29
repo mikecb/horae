@@ -28,9 +28,7 @@ class Forecast:
 class Forecaster(Protocol):
     name: str
 
-    def forecast(
-        self, histories: np.ndarray, times: np.ndarray, horizon: int, bucket: int
-    ) -> Forecast:
+    def forecast(self, histories: np.ndarray, times: np.ndarray, horizon: int, bucket: int) -> Forecast:
         """Forecast ``horizon`` buckets past the end of each history.
 
         ``histories`` is [S, L] and may hold NaN. ``times`` is [L + horizon]:

@@ -1,9 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from conftest import AUTH, make_settings
 from horae.api import create_app
 from horae.belief.evaluate import Rival, autocorrelation_discount, compare
 from horae.belief.likelihood import Bernoulli, Normal, Poisson
@@ -11,10 +12,8 @@ from horae.belief.service import Beliefs
 from horae.store import EventStore, MetaStore
 from horae.store.events import EventRow
 
-from conftest import AUTH, make_settings
-
 BUCKET = 300
-T0 = datetime(2026, 11, 2, tzinfo=timezone.utc)  # a Monday
+T0 = datetime(2026, 11, 2, tzinfo=UTC)  # a Monday
 DAYS = 21
 END = T0 + timedelta(days=DAYS)
 HOURS = DAYS * 24
@@ -23,9 +22,20 @@ HOURS = DAYS * 24
 def ev(t, entity=None, value=None, state=None, message=None, template_id=None, kind=None):
     kind = kind or ("reading" if value is not None else "state" if state is not None else "log")
     return EventRow(
-        time=t, received=t, source="test", entity=entity, kind=kind, value=value, state=state,
-        unit=None, message=message, severity=None, template_id=template_id, attributes={},
-        backfill=False, resolution=None,
+        time=t,
+        received=t,
+        source="test",
+        entity=entity,
+        kind=kind,
+        value=value,
+        state=state,
+        unit=None,
+        message=message,
+        severity=None,
+        template_id=template_id,
+        attributes={},
+        backfill=False,
+        resolution=None,
     )
 
 
@@ -47,9 +57,16 @@ def posteriors(beliefs, set_id):
 
 
 def new_set(beliefs, effect, hypotheses=(), **extra):
-    spec = {"title": "t", "effect": effect, "since": T0, "until": END, "window_seconds": 3600,
-            "stratify": "time_of_day", "hypotheses": [
-                {"lag_min_seconds": 0, "lag_max_seconds": 0, **h} for h in hypotheses], **extra}
+    spec = {
+        "title": "t",
+        "effect": effect,
+        "since": T0,
+        "until": END,
+        "window_seconds": 3600,
+        "stratify": "time_of_day",
+        "hypotheses": [{"lag_min_seconds": 0, "lag_max_seconds": 0, **h} for h in hypotheses],
+        **extra,
+    }
     set_id = beliefs.create_set(spec)
     return set_id, beliefs.evaluate(set_id)
 
@@ -65,7 +82,11 @@ def test_evidence_is_consistent_under_splitting():
     fam = Bernoulli(y)
     first = fam.logml(y[:1])
     assert np.isclose(np.exp(first), fam.a / (fam.a + fam.b) if y[0] else fam.b / (fam.a + fam.b))
-    for family, data in ((Bernoulli, y), (Poisson, rng.poisson(3, 40).astype(float)), (Normal, rng.normal(5, 2, 40))):
+    for family, data in (
+        (Bernoulli, y),
+        (Poisson, rng.poisson(3, 40).astype(float)),
+        (Normal, rng.normal(5, 2, 40)),
+    ):
         f = family(data)
         assert f.logml(data[:0]) == 0
         assert np.isfinite(f.logml(data))
@@ -80,9 +101,14 @@ def test_normal_evidence_matches_numerical_integration():
     variances = np.exp(np.linspace(-6, 7, 1301))
     M, V = np.meshgrid(mus, variances, indexing="ij")
     from math import lgamma
+
     log_prior = (
-        0.5 * np.log(f.kappa / (2 * np.pi * V)) - f.kappa * (M - f.mu) ** 2 / (2 * V)
-        + f.alpha * np.log(f.beta) - lgamma(f.alpha) - (f.alpha + 1) * np.log(V) - f.beta / V
+        0.5 * np.log(f.kappa / (2 * np.pi * V))
+        - f.kappa * (M - f.mu) ** 2 / (2 * V)
+        + f.alpha * np.log(f.beta)
+        - lgamma(f.alpha)
+        - (f.alpha + 1) * np.log(V)
+        - f.beta / V
     )
     log_like = sum(-0.5 * np.log(2 * np.pi * V) - (v - M) ** 2 / (2 * V) for v in y)
     integrand = np.exp(log_prior + log_like) * V  # integrating over log variance
@@ -120,9 +146,13 @@ def test_true_cause_beats_decoy_and_coincidence():
     # Causes are not exclusive, so the decoy is judged on what it adds to the
     # real cause: nothing, which leaves it below the even odds it started with.
     assert post[2] > 0.99 and post[3] < 0.3 and post[0] < 0.01
-    _, facts = compare(y.astype(float), "bool", [Rival(0, "null"), Rival(2, "cause", condition=cause),
-                                                  Rival(3, "cause", condition=decoy)],
-                       (np.arange(n) % 24) // 6, np.arange(n) // 6)
+    _, facts = compare(
+        y.astype(float),
+        "bool",
+        [Rival(0, "null"), Rival(2, "cause", condition=cause), Rival(3, "cause", condition=decoy)],
+        (np.arange(n) % 24) // 6,
+        np.arange(n) // 6,
+    )
     assert facts["models"][0]["causes"] == [2]  # the real cause alone is the best account
 
 
@@ -177,17 +207,29 @@ def test_door_explains_temperature_drops(world):
     for h in range(HOURS):
         base = 21 + 1.5 * np.sin(2 * np.pi * (h % 24) / 24)
         for m in range(0, 60, 5):
-            rows.append(ev(hour(h, m), "sensor.hall", value=float(base - (1.0 if door_open[h] else 0) + rng.normal(0, 0.15))))
+            rows.append(
+                ev(
+                    hour(h, m),
+                    "sensor.hall",
+                    value=float(base - (1.0 if door_open[h] else 0) + rng.normal(0, 0.15)),
+                )
+            )
         for name, flags in (("binary_sensor.door", door_open), ("switch.decoy", decoy_on)):
             if flags[h] != (flags[h - 1] if h else False):
                 rows.append(ev(hour(h), name, state="on" if flags[h] else "off"))
     events.insert(rows, dedupe=False)
 
     set_id, evidence = new_set(
-        beliefs, {"kind": "series", "series": "reading:sensor.hall"},
-        [{"title": "door", "condition": {"kind": "state", "entity": "binary_sensor.door", "state": "on"},
-          "direction": "decreases"},
-         {"title": "decoy", "condition": {"kind": "state", "entity": "switch.decoy", "state": "on"}}],
+        beliefs,
+        {"kind": "series", "series": "reading:sensor.hall"},
+        [
+            {
+                "title": "door",
+                "condition": {"kind": "state", "entity": "binary_sensor.door", "state": "on"},
+                "direction": "decreases",
+            },
+            {"title": "decoy", "condition": {"kind": "state", "entity": "switch.decoy", "state": "on"}},
+        ],
     )
     p = posteriors(beliefs, set_id)
     assert p["door"]["posterior"] > 0.99 and p["door"]["status"] == "supported"
@@ -208,14 +250,18 @@ def test_stratifying_stops_a_clock_follower_taking_credit(world):
     rows = []
     for h in range(HOURS):
         evening = 18 <= h % 24 < 24
-        rows += [ev(hour(h, int(m)), message="m", template_id=5)
-                 for m in rng.integers(0, 60, rng.poisson(9.0 if evening else 2.0))]
+        rows += [
+            ev(hour(h, int(m)), message="m", template_id=5)
+            for m in rng.integers(0, 60, rng.poisson(9.0 if evening else 2.0))
+        ]
         if h % 24 == 18:
             rows.append(ev(hour(h), "light.porch", state="on"))
         if h % 24 == 0:
             rows.append(ev(hour(h), "light.porch", state="off"))
     events.insert(rows, dedupe=False)
-    hypothesis = [{"title": "porch light", "condition": {"kind": "state", "entity": "light.porch", "state": "on"}}]
+    hypothesis = [
+        {"title": "porch light", "condition": {"kind": "state", "entity": "light.porch", "state": "on"}}
+    ]
     effect = {"kind": "series", "series": "template:5"}
 
     naive, _ = new_set(beliefs, effect, hypothesis, stratify="none")
@@ -246,11 +292,27 @@ def test_change_point_and_lagged_event(world):
     events.insert(rows, dedupe=False)
 
     set_id, evidence = new_set(
-        beliefs, {"kind": "state", "entity": "sensor.x", "state": "unavailable"},
-        [{"title": "since the update", "condition": {"kind": "after", "time": update_at}, "direction": "increases"},
-         {"title": "after a roam", "condition": {"kind": "event", "template_id": 1},
-          "lag_min_seconds": 0, "lag_max_seconds": 900, "direction": "increases"},
-         {"title": "before the update", "condition": {"kind": "after", "time": update_at}, "direction": "decreases"}],
+        beliefs,
+        {"kind": "state", "entity": "sensor.x", "state": "unavailable"},
+        [
+            {
+                "title": "since the update",
+                "condition": {"kind": "after", "time": update_at},
+                "direction": "increases",
+            },
+            {
+                "title": "after a roam",
+                "condition": {"kind": "event", "template_id": 1},
+                "lag_min_seconds": 0,
+                "lag_max_seconds": 900,
+                "direction": "increases",
+            },
+            {
+                "title": "before the update",
+                "condition": {"kind": "after", "time": update_at},
+                "direction": "decreases",
+            },
+        ],
     )
     p = posteriors(beliefs, set_id)
     assert evidence["family"] == "bernoulli"
@@ -275,18 +337,32 @@ def test_anomaly_effect_and_discovery_window_is_excluded(world):
             rows.append(ev(hour(h, 5), "pump", state="on"))
             rows.append(ev(hour(h, 50), "pump", state="off"))
             start = hour(h, 10)
-            meta.insert_anomaly({
-                "series": "reading:sensor.power", "entity": "sensor.power",
-                "start_time": start.isoformat(), "end_time": (start + timedelta(minutes=20)).isoformat(),
-                "status": "closed", "direction": "high", "peak_score": 9.0,
-                "peak_time": start.isoformat(), "model": "baseline", "origin": "replay",
-            })
+            meta.insert_anomaly(
+                {
+                    "series": "reading:sensor.power",
+                    "entity": "sensor.power",
+                    "start_time": start.isoformat(),
+                    "end_time": (start + timedelta(minutes=20)).isoformat(),
+                    "status": "closed",
+                    "direction": "high",
+                    "peak_score": 9.0,
+                    "peak_time": start.isoformat(),
+                    "model": "baseline",
+                    "origin": "replay",
+                }
+            )
     events.insert(rows, dedupe=False)
     found_in = {"since": hour(0), "until": hour(48)}
     set_id, evidence = new_set(
-        beliefs, {"kind": "anomaly", "entity": "sensor.power"},
-        [{"title": "pump", "condition": {"kind": "state", "entity": "pump", "state": "on"},
-          "discovered_from": found_in}],
+        beliefs,
+        {"kind": "anomaly", "entity": "sensor.power"},
+        [
+            {
+                "title": "pump",
+                "condition": {"kind": "state", "entity": "pump", "state": "on"},
+                "discovered_from": found_in,
+            }
+        ],
     )
     assert evidence["excluded_windows"] == 48 and evidence["windows"] == HOURS - 48
     assert posteriors(beliefs, set_id)["pump"]["status"] == "supported"
@@ -296,14 +372,23 @@ def test_anomaly_effect_and_discovery_window_is_excluded(world):
 def test_single_coincidence_is_not_called_supported(world):
     events, meta, beliefs = world
     events.insert(
-        [ev(hour(200), "gateway", message="rebooted", kind="change"),
-         ev(hour(200, 20), "sensor.x", state="unavailable"), ev(hour(200, 30), "sensor.x", state="ok")],
+        [
+            ev(hour(200), "gateway", message="rebooted", kind="change"),
+            ev(hour(200, 20), "sensor.x", state="unavailable"),
+            ev(hour(200, 30), "sensor.x", state="ok"),
+        ],
         dedupe=False,
     )
     set_id, _ = new_set(
-        beliefs, {"kind": "state", "entity": "sensor.x", "state": "unavailable"},
-        [{"title": "reboot", "condition": {"kind": "event", "event_kind": "change", "entity": "gateway"},
-          "lag_max_seconds": 3600}],
+        beliefs,
+        {"kind": "state", "entity": "sensor.x", "state": "unavailable"},
+        [
+            {
+                "title": "reboot",
+                "condition": {"kind": "event", "event_kind": "change", "entity": "gateway"},
+                "lag_max_seconds": 3600,
+            }
+        ],
     )
     reboot = posteriors(beliefs, set_id)["reboot"]
     assert reboot["posterior"] > 0.5  # it is the best explanation on offer
@@ -311,7 +396,7 @@ def test_single_coincidence_is_not_called_supported(world):
 
 
 def test_api_flow(tmp_path):
-    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     start = now - timedelta(days=10)
     rng = np.random.default_rng(11)
     events = []
@@ -319,19 +404,36 @@ def test_api_flow(tmp_path):
     for h in range(240):
         t = start + timedelta(hours=h)
         if fan[h] != (fan[h - 1] if h else False):
-            events.append({"time": t.isoformat(), "source": "test", "entity": "fan.attic",
-                           "state": "on" if fan[h] else "off"})
+            events.append(
+                {
+                    "time": t.isoformat(),
+                    "source": "test",
+                    "entity": "fan.attic",
+                    "state": "on" if fan[h] else "off",
+                }
+            )
         for m in range(0, 60, 10):
-            events.append({"time": (t + timedelta(minutes=m)).isoformat(), "source": "test",
-                           "entity": "sensor.power", "value": float(300 + (150 if fan[h] else 0) + rng.normal(0, 10))})
+            events.append(
+                {
+                    "time": (t + timedelta(minutes=m)).isoformat(),
+                    "source": "test",
+                    "entity": "sensor.power",
+                    "value": float(300 + (150 if fan[h] else 0) + rng.normal(0, 10)),
+                }
+            )
     with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
         c.post("/v1/backfill", json={"events": events})
         body = {
             "title": "Why does power use jump?",
             "effect": {"kind": "series", "series": "reading:sensor.power"},
             "since": start.isoformat(),
-            "hypotheses": [{"title": "Attic fan", "direction": "increases",
-                            "condition": {"kind": "state", "entity": "fan.attic", "state": "on"}}],
+            "hypotheses": [
+                {
+                    "title": "Attic fan",
+                    "direction": "increases",
+                    "condition": {"kind": "state", "entity": "fan.attic", "state": "on"},
+                }
+            ],
         }
         r = c.post("/v1/rival-sets", json=body)
         assert r.status_code == 201, r.text
@@ -343,16 +445,24 @@ def test_api_flow(tmp_path):
         assert rs["evidence"]["mode"] == "observational"
         assert abs(sum(h["posterior"] for h in rs["hypotheses"]) - 1) < 1e-6
 
-        r = c.post(f"/v1/rival-sets/{rs['id']}/hypotheses", json={
-            "title": "Nothing to do with it",
-            "condition": {"kind": "exceeds", "series": "reading:sensor.none", "above": 1}})
+        r = c.post(
+            f"/v1/rival-sets/{rs['id']}/hypotheses",
+            json={
+                "title": "Nothing to do with it",
+                "condition": {"kind": "exceeds", "series": "reading:sensor.none", "above": 1},
+            },
+        )
         assert r.status_code == 201
         added = next(h for h in r.json()["hypotheses"] if h["title"] == "Nothing to do with it")
         assert added["status"] == "testing"
         assert len(c.get(f"/v1/rival-sets/{rs['id']}/evidence").json()) == 2
-        assert "untestable" in c.post(f"/v1/rival-sets/{rs['id']}/evaluate").json()["results"][str(added["id"])]
+        assert (
+            "untestable" in c.post(f"/v1/rival-sets/{rs['id']}/evaluate").json()["results"][str(added["id"])]
+        )
 
-        assert [h["title"] for h in c.get("/v1/hypotheses", params={"status": "supported"}).json()] == ["Attic fan"]
+        assert [h["title"] for h in c.get("/v1/hypotheses", params={"status": "supported"}).json()] == [
+            "Attic fan"
+        ]
         assert c.patch(f"/v1/hypotheses/{added['id']}", json={"status": "stale"}).json()["status"] == "stale"
         null = next(h for h in rs["hypotheses"] if h["kind"] == "null")
         assert c.patch(f"/v1/hypotheses/{null['id']}", json={"status": "stale"}).status_code == 422
@@ -362,7 +472,14 @@ def test_api_flow(tmp_path):
         assert c.get("/v1/rival-sets", params={"status": "open"}).json() == []
         assert c.get("/v1/rival-sets/99").status_code == 404
         assert c.post("/v1/rival-sets", json={**body, "window_seconds": 100}).status_code == 422
-        assert c.post("/v1/rival-sets", json={**body, "effect": {"kind": "after", "time": now.isoformat()}}).status_code == 422
+        assert (
+            c.post(
+                "/v1/rival-sets", json={**body, "effect": {"kind": "after", "time": now.isoformat()}}
+            ).status_code
+            == 422
+        )
         # A set with no data yet is created and waits.
-        empty = c.post("/v1/rival-sets", json={"title": "x", "effect": {"kind": "series", "series": "reading:none"}})
+        empty = c.post(
+            "/v1/rival-sets", json={"title": "x", "effect": {"kind": "series", "series": "reading:none"}}
+        )
         assert empty.status_code == 201 and empty.json()["evidence"] is None

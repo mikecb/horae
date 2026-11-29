@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,11 +33,11 @@ DEDUPE_KEY = ("time", "source", "entity", "kind", "value", "state", "message")
 
 
 def _naive(t: datetime) -> datetime:
-    return t.astimezone(timezone.utc).replace(tzinfo=None)
+    return t.astimezone(UTC).replace(tzinfo=None)
 
 
 def _aware(t: datetime | None) -> datetime | None:
-    return None if t is None else t.replace(tzinfo=timezone.utc)
+    return None if t is None else t.replace(tzinfo=UTC)
 
 
 @dataclass
@@ -271,7 +271,9 @@ class EventStore:
         where = ["time >= ?", "time < ?"]
         params: list[Any] = [_naive(start), _naive(end)]
         for column, key in (
-            ("source", "source"), ("entity", "entity"), ("kind", "event_kind"),
+            ("source", "source"),
+            ("entity", "entity"),
+            ("kind", "event_kind"),
             ("template_id", "template_id"),
         ):
             if filters.get(key) is not None:
@@ -297,15 +299,11 @@ class EventStore:
             "AND time >= ? AND time < ? GROUP BY entity ORDER BY max(time) DESC LIMIT ?",
             [_naive(start), _naive(end), limit],
         )
-        return [
-            {"entity": e, "state": s, "time": _aware(t), "changes": n} for e, s, t, n in cur.fetchall()
-        ]
+        return [{"entity": e, "state": s, "time": _aware(t), "changes": n} for e, s, t, n in cur.fetchall()]
 
     def template_counts(self) -> dict[int, int]:
         cur = self._conn.cursor()
-        cur.execute(
-            "SELECT template_id, count(*) FROM events WHERE template_id IS NOT NULL GROUP BY 1"
-        )
+        cur.execute("SELECT template_id, count(*) FROM events WHERE template_id IS NOT NULL GROUP BY 1")
         return dict(cur.fetchall())
 
     def stats(self) -> dict[str, Any]:

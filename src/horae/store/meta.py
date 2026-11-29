@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS entities (
@@ -139,7 +140,7 @@ CREATE TABLE IF NOT EXISTS blobs (
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class MetaStore:
@@ -163,8 +164,13 @@ class MetaStore:
 
     def upsert_entities(self, entities: Iterable[dict[str, Any]]) -> int:
         rows = [
-            (e["id"], e.get("kind") or "unknown", e.get("name"), e.get("source"),
-             json.dumps(e.get("attributes") or {}))
+            (
+                e["id"],
+                e.get("kind") or "unknown",
+                e.get("name"),
+                e.get("source"),
+                json.dumps(e.get("attributes") or {}),
+            )
             for e in entities
         ]
         with self._lock, self._conn:
@@ -180,9 +186,7 @@ class MetaStore:
     def ensure_entities(self, seen: Iterable[tuple[str, str]]) -> None:
         """Record (id, source) pairs for entities not yet declared, as placeholders."""
         with self._lock, self._conn:
-            self._conn.executemany(
-                "INSERT OR IGNORE INTO entities (id, source) VALUES (?, ?)", list(seen)
-            )
+            self._conn.executemany("INSERT OR IGNORE INTO entities (id, source) VALUES (?, ?)", list(seen))
 
     def entity_ids(self) -> set[str]:
         with self._lock:
@@ -249,8 +253,13 @@ class MetaStore:
 
     def upsert_relations(self, relations: Iterable[dict[str, Any]]) -> int:
         rows = [
-            (r["subject"], r["predicate"], r["object"], r.get("source"),
-             json.dumps(r.get("attributes") or {}))
+            (
+                r["subject"],
+                r["predicate"],
+                r["object"],
+                r.get("source"),
+                json.dumps(r.get("attributes") or {}),
+            )
             for r in relations
         ]
         with self._lock, self._conn:
@@ -337,8 +346,19 @@ class MetaStore:
     # Anomalies. Times are ISO 8601 strings in UTC, so they sort as text.
 
     _ANOMALY_FIELDS = (
-        "series", "entity", "template_id", "start_time", "end_time", "status", "direction",
-        "peak_score", "peak_time", "peak_observed", "peak_expected", "model", "origin",
+        "series",
+        "entity",
+        "template_id",
+        "start_time",
+        "end_time",
+        "status",
+        "direction",
+        "peak_score",
+        "peak_time",
+        "peak_observed",
+        "peak_expected",
+        "model",
+        "origin",
     )
 
     def insert_anomaly(self, anomaly: dict[str, Any]) -> int:
@@ -379,7 +399,10 @@ class MetaStore:
         """Newest first. ``since`` and ``until`` select anomalies that overlap the range."""
         where, params = [], []
         for column, value in (
-            ("status", status), ("series", series), ("entity", entity), ("origin", origin),
+            ("status", status),
+            ("series", series),
+            ("entity", entity),
+            ("origin", origin),
         ):
             if value is not None:
                 where.append(f"{column} = ?")
@@ -430,16 +453,16 @@ class MetaStore:
         return cur.lastrowid
 
     def _update(self, table: str, row_id: int, changes: dict[str, Any]) -> None:
-        changes = {
-            k: json.dumps(v) if k in self._JSON and v is not None else v for k, v in changes.items()
-        }
+        changes = {k: json.dumps(v) if k in self._JSON and v is not None else v for k, v in changes.items()}
         with self._lock, self._conn:
             self._conn.execute(
                 f"UPDATE {table} SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?",
                 list(changes.values()) + [row_id],
             )
 
-    def _select(self, table: str, where: dict[str, Any], order: str, limit: int = 10_000) -> list[dict[str, Any]]:
+    def _select(
+        self, table: str, where: dict[str, Any], order: str, limit: int = 10_000
+    ) -> list[dict[str, Any]]:
         where = {k: v for k, v in where.items() if v is not None}
         clause = f"WHERE {' AND '.join(f'{k} = ?' for k in where)}" if where else ""
         with self._lock:
@@ -482,9 +505,7 @@ class MetaStore:
     def list_hypotheses(
         self, rival_set_id: int | None = None, status: str | None = None, limit: int = 10_000
     ) -> list[dict[str, Any]]:
-        return self._select(
-            "hypotheses", {"rival_set_id": rival_set_id, "status": status}, "id", limit
-        )
+        return self._select("hypotheses", {"rival_set_id": rival_set_id, "status": status}, "id", limit)
 
     def insert_evidence(self, rival_set_id: int, body: dict[str, Any]) -> int:
         return self._insert(

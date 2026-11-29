@@ -6,8 +6,8 @@ import asyncio
 import logging
 import re
 import socket
-from datetime import datetime, timedelta, timezone
-from typing import Awaitable, Callable
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 
 from horae.models import EventIn
 
@@ -15,12 +15,8 @@ log = logging.getLogger(__name__)
 
 SEVERITIES = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
 
-_RFC5424 = re.compile(
-    r"^<(\d{1,3})>1 (\S+) (\S+) (\S+) (\S+) (\S+) (-|(?:\[.*?\])+) ?(.*)$", re.DOTALL
-)
-_RFC3164 = re.compile(
-    r"^<(\d{1,3})>([A-Z][a-z]{2}\s+\d{1,2} \d{2}:\d{2}:\d{2}) (\S+) (.*)$", re.DOTALL
-)
+_RFC5424 = re.compile(r"^<(\d{1,3})>1 (\S+) (\S+) (\S+) (\S+) (\S+) (-|(?:\[.*?\])+) ?(.*)$", re.DOTALL)
+_RFC3164 = re.compile(r"^<(\d{1,3})>([A-Z][a-z]{2}\s+\d{1,2} \d{2}:\d{2}:\d{2}) (\S+) (.*)$", re.DOTALL)
 _TAG = re.compile(r"^([^\s:\[]+)(?:\[(\d+)\])?: ?(.*)$", re.DOTALL)
 _BARE = re.compile(r"^<(\d{1,3})>(.*)$", re.DOTALL)
 
@@ -37,7 +33,7 @@ def _rfc3164_time(stamp: str, now: datetime) -> datetime:
     t = parsed.replace(tzinfo=local_now.tzinfo)
     if t > local_now + timedelta(days=1):
         t = t.replace(year=t.year - 1)
-    return t.astimezone(timezone.utc)
+    return t.astimezone(UTC)
 
 
 def parse_syslog(data: bytes, peer: str | None = None, now: datetime | None = None) -> EventIn | None:
@@ -45,7 +41,7 @@ def parse_syslog(data: bytes, peer: str | None = None, now: datetime | None = No
 
     Lines that match neither RFC are kept whole, stamped with the arrival time.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     line = data.decode("utf-8", errors="replace").strip("\r\n\x00 ")
     if not line:
         return None
@@ -145,9 +141,7 @@ class SyslogServer:
             # Devices log in bursts. Ask for a large receive buffer so the kernel
             # holds a burst while we catch up; it grants at most net.core.rmem_max.
             try:
-                self._udp.get_extra_info("socket").setsockopt(
-                    socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20
-                )
+                self._udp.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
             except OSError:
                 pass
         if self._tcp_port:
@@ -171,7 +165,7 @@ class SyslogServer:
 
     def submit(self, data: bytes, peer: str | None) -> None:
         try:
-            self._queue.put_nowait((data, peer, datetime.now(timezone.utc)))
+            self._queue.put_nowait((data, peer, datetime.now(UTC)))
             self.received += 1
         except asyncio.QueueFull:
             self.dropped += 1

@@ -49,13 +49,19 @@ class ClaudeCode:
 
     def complete(self, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
         command = [
-            self.binary, "--print",
+            self.binary,
+            "--print",
             "Follow the system prompt, using the material on standard input.",
-            "--output-format", "json",
-            "--json-schema", json.dumps(schema),
-            "--system-prompt", system,
-            "--tools", "",
-            "--disallowedTools", "mcp__*",
+            "--output-format",
+            "json",
+            "--json-schema",
+            json.dumps(schema),
+            "--system-prompt",
+            system,
+            "--tools",
+            "",
+            "--disallowedTools",
+            "mcp__*",
             "--safe-mode",  # no project files, skills, hooks or MCP servers
             "--no-session-persistence",
         ]
@@ -67,8 +73,13 @@ class ClaudeCode:
         try:
             with tempfile.TemporaryDirectory(prefix="horae-llm-") as empty:
                 done = subprocess.run(
-                    command, input=prompt, capture_output=True, text=True,
-                    timeout=self.timeout, cwd=empty, env=env,
+                    command,
+                    input=prompt,
+                    capture_output=True,
+                    text=True,
+                    timeout=self.timeout,
+                    cwd=empty,
+                    env=env,
                 )
         except FileNotFoundError as exc:
             raise LLMError(f"the {self.binary!r} command is not installed") from exc

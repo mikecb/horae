@@ -1,8 +1,7 @@
 from fastapi.testclient import TestClient
 
-from horae.api import create_app
-
 from conftest import AUTH, make_settings
+from horae.api import create_app
 
 
 def reading(minute, value, entity="sensor.living_room_temperature"):
@@ -52,8 +51,12 @@ def test_query_filters(client):
                 reading(1, 20.0),
                 reading(2, 21.0),
                 reading(3, 45.0, entity="sensor.humidity"),
-                {"time": "2026-11-29T14:04:00Z", "source": "home_assistant",
-                 "entity": "climate.main", "state": "heating"},
+                {
+                    "time": "2026-11-29T14:04:00Z",
+                    "source": "home_assistant",
+                    "entity": "climate.main",
+                    "state": "heating",
+                },
             ]
         },
     )
@@ -100,7 +103,9 @@ def test_retried_upload_is_deduplicated(client):
     client.post("/v1/events", json=batch)
     again = {"events": batch["events"] + [reading(3, 21.8), reading(3, 21.8)]}
     assert client.post("/v1/events", json=again).json() == {
-        "accepted": 4, "stored": 1, "duplicates": 3,
+        "accepted": 4,
+        "stored": 1,
+        "duplicates": 3,
     }
     assert len(client.get("/v1/events").json()["events"]) == 3
 
@@ -119,14 +124,26 @@ def test_backfill_is_marked_and_resumable(client):
 
 def test_log_templates_are_mined(client):
     logs = [
-        {"time": f"2026-11-29T14:00:{i:02d}Z", "source": "home_assistant", "kind": "log",
-         "message": f"Setup of integration unifi took {i + 3}.5 seconds"}
+        {
+            "time": f"2026-11-29T14:00:{i:02d}Z",
+            "source": "home_assistant",
+            "kind": "log",
+            "message": f"Setup of integration unifi took {i + 3}.5 seconds",
+        }
         for i in range(5)
     ] + [
-        {"time": "2026-11-29T14:01:00Z", "source": "home_assistant", "kind": "log",
-         "message": "Connection to 192.168.1.20 lost"},
-        {"time": "2026-11-29T14:01:01Z", "source": "home_assistant", "kind": "log",
-         "message": "Connection to 192.168.1.31 lost"},
+        {
+            "time": "2026-11-29T14:01:00Z",
+            "source": "home_assistant",
+            "kind": "log",
+            "message": "Connection to 192.168.1.20 lost",
+        },
+        {
+            "time": "2026-11-29T14:01:01Z",
+            "source": "home_assistant",
+            "kind": "log",
+            "message": "Connection to 192.168.1.31 lost",
+        },
     ]
     client.post("/v1/events", json={"events": logs})
 
@@ -138,13 +155,21 @@ def test_log_templates_are_mined(client):
     tid = by_text["Connection to <IP> lost"]["id"]
     matched = client.get("/v1/events", params={"template_id": tid}).json()["events"]
     assert {e["message"] for e in matched} == {
-        "Connection to 192.168.1.20 lost", "Connection to 192.168.1.31 lost",
+        "Connection to 192.168.1.20 lost",
+        "Connection to 192.168.1.31 lost",
     }
 
 
 def test_templates_survive_restart(tmp_path):
-    log = lambda s, ip: {"events": [{"time": f"2026-11-29T14:00:{s:02d}Z", "source": "s",
-                                     "message": f"Connection to 10.0.0.{ip} lost"}]}
+    log = lambda s, ip: {
+        "events": [
+            {
+                "time": f"2026-11-29T14:00:{s:02d}Z",
+                "source": "s",
+                "message": f"Connection to 10.0.0.{ip} lost",
+            }
+        ]
+    }
     settings = make_settings(tmp_path)
     with TestClient(create_app(settings), headers=AUTH) as c:
         c.post("/v1/events", json=log(1, 1))
@@ -160,8 +185,13 @@ def test_templates_survive_restart(tmp_path):
 
 def test_entities_and_relations(client):
     entities = [
-        {"id": "climate.main", "kind": "HVAC_Equipment", "name": "Main unit",
-         "source": "home_assistant", "attributes": {"mac": "aa:bb:cc:dd:ee:ff"}},
+        {
+            "id": "climate.main",
+            "kind": "HVAC_Equipment",
+            "name": "Main unit",
+            "source": "home_assistant",
+            "attributes": {"mac": "aa:bb:cc:dd:ee:ff"},
+        },
         {"id": "room.living", "kind": "Room"},
     ]
     assert client.post("/v1/entities", json={"entities": entities}).json() == {"count": 2}
@@ -175,7 +205,9 @@ def test_entities_and_relations(client):
     assert len(client.get("/v1/relations", params={"entity": "room.living"}).json()) == 1
 
     # Re-declaring replaces.
-    client.post("/v1/entities", json={"entities": [{"id": "room.living", "kind": "Room", "name": "Living room"}]})
+    client.post(
+        "/v1/entities", json={"entities": [{"id": "room.living", "kind": "Room", "name": "Living room"}]}
+    )
     assert client.get("/v1/entities/room.living").json()["name"] == "Living room"
 
     # Deleting an entity removes its relations.

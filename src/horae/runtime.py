@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any, Callable, TypeVar
-
-from horae.belief.service import Beliefs
 from pathlib import Path
+from typing import Any, TypeVar
 
 from horae import llm, packs
+from horae.belief.service import Beliefs
 from horae.config import Settings
 from horae.decide import Planner
 from horae.detect import DetectConfig, Detector
@@ -116,8 +116,14 @@ class Runtime:
                 self._investigate = asyncio.create_task(self._investigate_loop())
 
     async def stop(self) -> None:
-        for task in (self._retention, self._detect, self._believe, self._investigate,
-                     self._replay_task, *self._llm_tasks):
+        for task in (
+            self._retention,
+            self._detect,
+            self._believe,
+            self._investigate,
+            self._replay_task,
+            *self._llm_tasks,
+        ):
             if task:
                 task.cancel()
         # Detection and replay run in threads that read the stores; let them finish.
@@ -212,17 +218,27 @@ class Runtime:
             min_buckets=spec.get("min_buckets") or self.detect_config.min_buckets,
         )
         job: dict[str, Any] = {
-            "id": len(self.replays) + 1, "status": "running", "progress": 0.0,
-            "request": spec, "report": None, "error": None,
+            "id": len(self.replays) + 1,
+            "status": "running",
+            "progress": 0.0,
+            "request": spec,
+            "report": None,
+            "error": None,
         }
         self.replays[job["id"]] = job
         inject = Injection(**spec["inject"]) if spec.get("inject") else None
 
         def work() -> dict[str, Any]:
             return run_replay(
-                self.events, self.meta, forecaster, cfg,
-                since=spec["since"], until=spec["until"], series=spec.get("series"),
-                inject=inject, record=bool(spec.get("record")),
+                self.events,
+                self.meta,
+                forecaster,
+                cfg,
+                since=spec["since"],
+                until=spec["until"],
+                series=spec.get("series"),
+                inject=inject,
+                record=bool(spec.get("record")),
                 progress=lambda p: job.__setitem__("progress", round(p, 3)),
             )
 
@@ -241,7 +257,7 @@ class Runtime:
 
     async def _retention_loop(self) -> None:
         while True:
-            cutoff = datetime.now(timezone.utc) - timedelta(days=self.settings.retention_days)
+            cutoff = datetime.now(UTC) - timedelta(days=self.settings.retention_days)
             try:
                 removed = await self.write(self.events.purge_before, cutoff)
                 if removed:

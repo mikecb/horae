@@ -60,8 +60,10 @@ def _replay(args: argparse.Namespace) -> int:
             body[key] = getattr(args, key)
     if args.inject:
         body["inject"] = {
-            "per_series": args.per_series, "magnitude": args.magnitude,
-            "duration": args.duration, "seed": args.seed,
+            "per_series": args.per_series,
+            "magnitude": args.magnitude,
+            "duration": args.duration,
+            "seed": args.seed,
         }
     with httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=30) as http:
         response = http.post("/v1/replays", json=body)

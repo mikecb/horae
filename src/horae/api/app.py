@@ -6,7 +6,7 @@ import asyncio
 import math
 import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
@@ -15,12 +15,12 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from horae import __version__
 from horae.belief.models import (
     Decision,
-    Intervention,
-    InterventionIn,
-    Recommendation,
     Hypothesis,
     HypothesisIn,
     HypothesisPatch,
+    Intervention,
+    InterventionIn,
+    Recommendation,
     RivalSet,
     RivalSetIn,
     RivalSetPatch,
@@ -28,12 +28,6 @@ from horae.belief.models import (
 from horae.config import Settings
 from horae.models import (
     Anomaly,
-    ReplayJob,
-    ReplayRequest,
-    SeriesData,
-    SeriesInfo,
-    SeriesPoint,
-    to_utc,
     BackfillBatch,
     Count,
     Entity,
@@ -45,7 +39,13 @@ from horae.models import (
     Kind,
     Relation,
     RelationBatch,
+    ReplayJob,
+    ReplayRequest,
+    SeriesData,
+    SeriesInfo,
+    SeriesPoint,
     Template,
+    to_utc,
 )
 from horae.runtime import Runtime
 from horae.series import bucket_time, load_frame
@@ -129,9 +129,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def post_backfill(batch: BackfillBatch, rt: Rt) -> IngestResult:
         """Load history in bulk. Stored events are marked as back-fill so they
         never raise live alerts. Safe to resume: repeats are skipped."""
-        return await rt.ingest(
-            batch.events, dedupe=True, backfill=True, resolution=batch.resolution
-        )
+        return await rt.ingest(batch.events, dedupe=True, backfill=True, resolution=batch.resolution)
 
     @v1.get("/events", response_model=EventPage, tags=["events"])
     async def get_events(
@@ -163,9 +161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_templates(rt: Rt) -> list[Template]:
         """List the log templates mined so far, with how many stored events match each."""
         counts = await asyncio.to_thread(rt.events.template_counts)
-        return [
-            Template(**t, count=counts.get(t["id"], 0)) for t in rt.meta.list_templates()
-        ]
+        return [Template(**t, count=counts.get(t["id"], 0)) for t in rt.meta.list_templates()]
 
     # Entities and topology
 
@@ -221,8 +217,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[dict[str, Any]]:
         return rt.meta.list_relations(
-            subject=subject, predicate=predicate, object=object, entity=entity,
-            limit=limit, offset=offset,
+            subject=subject,
+            predicate=predicate,
+            object=object,
+            entity=entity,
+            limit=limit,
+            offset=offset,
         )
 
     @v1.delete("/relations", status_code=status.HTTP_204_NO_CONTENT, tags=["topology"])
@@ -235,10 +235,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @v1.get("/series", response_model=list[SeriesInfo], tags=["detect"])
     async def get_series(
         rt: Rt,
-        since: Annotated[datetime | None, Query(description="Defaults to the detection history window.")] = None,
+        since: Annotated[
+            datetime | None, Query(description="Defaults to the detection history window.")
+        ] = None,
     ) -> list[dict[str, Any]]:
         """List the series that events are aggregated into."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         start = to_utc(since) if since else now - timedelta(days=rt.settings.history_days)
         return await asyncio.to_thread(rt.events.series_summary, start, now)
 
@@ -251,7 +253,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> SeriesData:
         """One series on its bucket grid, as detection sees it."""
         bucket = rt.settings.bucket_seconds
-        end = to_utc(until) if until else datetime.now(timezone.utc)
+        end = to_utc(until) if until else datetime.now(UTC)
         start = to_utc(since) if since else end - timedelta(days=1)
         lo, hi = int(start.timestamp()) // bucket, math.ceil(end.timestamp() / bucket)
         if not 0 < hi - lo <= 20_000:
@@ -275,13 +277,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         series: str | None = None,
         entity: str | None = None,
         origin: Annotated[str, Query(pattern="^(live|replay|any)$")] = "live",
-        since: Annotated[datetime | None, Query(description="Only anomalies still running after this.")] = None,
+        since: Annotated[
+            datetime | None, Query(description="Only anomalies still running after this.")
+        ] = None,
         until: Annotated[datetime | None, Query(description="Only anomalies that began before this.")] = None,
         limit: Annotated[int, Query(ge=1, le=10_000)] = 100,
     ) -> list[Anomaly]:
         """List anomalies, newest first."""
         rows = rt.meta.list_anomalies(
-            status=status_, series=series, entity=entity,
+            status=status_,
+            series=series,
+            entity=entity,
             origin=None if origin == "any" else origin,
             since=to_utc(since).isoformat() if since else None,
             until=to_utc(until).isoformat() if until else None,
@@ -319,7 +325,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             set_id = await rt.write(rt.beliefs.create_set, body.model_dump())
         except (KeyError, ValueError) as exc:
-            raise _problem(exc)
+            raise _problem(exc) from exc
         await _test(rt, set_id)
         return rt.beliefs.describe(set_id)
 
@@ -344,14 +350,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         await rt.write(rt.meta.update_rival_set, set_id, {"status": body.status})
         return rt.beliefs.describe(set_id)
 
-    @v1.post("/rival-sets/{set_id}/hypotheses", response_model=RivalSet,
-             status_code=status.HTTP_201_CREATED, tags=["hypotheses"])
+    @v1.post(
+        "/rival-sets/{set_id}/hypotheses",
+        response_model=RivalSet,
+        status_code=status.HTTP_201_CREATED,
+        tags=["hypotheses"],
+    )
     async def post_hypothesis(set_id: int, body: HypothesisIn, rt: Rt) -> dict[str, Any]:
         """Register another hypothesis in a set, and re-test the set."""
         try:
             await rt.write(rt.beliefs.add_hypothesis, set_id, body.model_dump())
         except (KeyError, ValueError) as exc:
-            raise _problem(exc)
+            raise _problem(exc) from exc
         await _test(rt, set_id)
         return rt.beliefs.describe(set_id)
 
@@ -361,7 +371,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             return await rt.write(rt.beliefs.evaluate, set_id)
         except (KeyError, ValueError) as exc:
-            raise _problem(exc)
+            raise _problem(exc) from exc
 
     @v1.get("/rival-sets/{set_id}/evidence", tags=["hypotheses"])
     async def get_evidence(
@@ -411,7 +421,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             return await rt.investigate(anomaly_id)
         except KeyError:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly")
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly") from None
 
     # Recommendations
 
@@ -434,16 +444,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return found
 
     def _decision(verb: str, new_status: str, summary: str):
-        @v1.post(f"/recommendations/{{rec_id}}/{verb}", response_model=Recommendation,
-                 tags=["decide"], summary=summary, name=f"{verb}_recommendation")
+        @v1.post(
+            f"/recommendations/{{rec_id}}/{verb}",
+            response_model=Recommendation,
+            tags=["decide"],
+            summary=summary,
+            name=f"{verb}_recommendation",
+        )
         async def decide(rec_id: int, rt: Rt, body: Decision | None = None) -> dict[str, Any]:
             try:
                 found = await rt.write(
-                    rt.planner.decide, rec_id, new_status, body.note if body else None,
-                    datetime.now(timezone.utc),
+                    rt.planner.decide,
+                    rec_id,
+                    new_status,
+                    body.note if body else None,
+                    datetime.now(UTC),
                 )
             except ValueError as exc:
-                raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+                raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
             if found is None:
                 raise HTTPException(status.HTTP_404_NOT_FOUND, "no such recommendation")
             return found
@@ -452,7 +470,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     _decision("reject", "rejected", "Decline it. It will not be suggested again for this hypothesis.")
     _decision("done", "done", "Say that an accepted recommendation has been carried out.")
 
-    @v1.post("/interventions", response_model=Intervention, status_code=status.HTTP_201_CREATED, tags=["decide"])
+    @v1.post(
+        "/interventions", response_model=Intervention, status_code=status.HTTP_201_CREATED, tags=["decide"]
+    )
     async def post_intervention(body: InterventionIn, rt: Rt) -> dict[str, Any]:
         """Report a stretch in which a hypothesis's condition was deliberately held
         on or off. The rival set is re-tested, and evidence from such stretches is
@@ -460,8 +480,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             new_id = await rt.write(rt.beliefs.add_intervention, body.model_dump())
         except KeyError:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such hypothesis")
-        row = next(i for i in rt.meta.list_interventions(hypothesis_id=body.hypothesis_id) if i["id"] == new_id)
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such hypothesis") from None
+        row = next(
+            i for i in rt.meta.list_interventions(hypothesis_id=body.hypothesis_id) if i["id"] == new_id
+        )
         await _test(rt, row["rival_set_id"])
         return row
 
@@ -485,9 +507,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             return rt.start_replay(request.model_dump())
         except RuntimeError as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         except ValueError as exc:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
     @v1.get("/replays/{replay_id}", response_model=ReplayJob, tags=["replay"])
     async def get_replay(replay_id: int, rt: Rt) -> dict[str, Any]:
@@ -503,7 +525,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Status of the stores and of ingest."""
         stats = await asyncio.to_thread(rt.events.stats)
         last = stats["last_received"]
-        lag = (datetime.now(timezone.utc) - last).total_seconds() if last else None
+        lag = (datetime.now(UTC) - last).total_seconds() if last else None
         syslog = rt.syslog
         return {
             "status": "ok",

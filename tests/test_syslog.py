@@ -1,22 +1,22 @@
 import asyncio
 import socket
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
+from conftest import AUTH, make_settings
 from horae.api import create_app
 from horae.ingest.syslog import SyslogServer, parse_syslog
 
-from conftest import AUTH, make_settings
-
-NOW = datetime(2026, 11, 29, 15, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 29, 15, 0, tzinfo=UTC)
 
 
 def test_parse_rfc3164():
     e = parse_syslog(
         b"<30>Nov 29 14:03:11 U6-Pro hostapd[1234]: wlan0: STA aa:bb:cc:dd:ee:ff disassociated",
-        peer="192.168.1.5", now=NOW,
+        peer="192.168.1.5",
+        now=NOW,
     )
     assert e.source == "syslog" and e.kind == "log"
     assert e.entity == "U6-Pro"
@@ -28,7 +28,7 @@ def test_parse_rfc3164():
 
 
 def test_rfc3164_does_not_land_in_the_future():
-    january = datetime(2027, 1, 1, 0, 5, tzinfo=timezone.utc)
+    january = datetime(2027, 1, 1, 0, 5, tzinfo=UTC)
     e = parse_syslog(b"<13>Dec 31 23:59:00 gw kernel: late", now=january)
     assert e.time.astimezone().year == 2026
 
@@ -38,7 +38,7 @@ def test_parse_rfc5424():
         b'<165>1 2026-11-29T14:03:11.250Z gateway dnsmasq 812 - [meta seq="1"] DHCP pool exhausted',
         now=NOW,
     )
-    assert e.time == datetime(2026, 11, 29, 14, 3, 11, 250000, tzinfo=timezone.utc)
+    assert e.time == datetime(2026, 11, 29, 14, 3, 11, 250000, tzinfo=UTC)
     assert e.entity == "gateway"
     assert e.severity == "notice"
     assert e.message == "DHCP pool exhausted"
@@ -94,8 +94,10 @@ def test_udp_end_to_end(tmp_path):
     with TestClient(create_app(settings), headers=AUTH) as c:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             for i in range(3):
-                s.sendto(f"<30>Nov 29 14:03:1{i} U6-Pro hostapd[77]: client {i} roamed".encode(),
-                         ("127.0.0.1", port))
+                s.sendto(
+                    f"<30>Nov 29 14:03:1{i} U6-Pro hostapd[77]: client {i} roamed".encode(),
+                    ("127.0.0.1", port),
+                )
         deadline = time.time() + 5
         events = []
         while time.time() < deadline and len(events) < 3:

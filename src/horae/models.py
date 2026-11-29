@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -16,8 +16,8 @@ MAX_BATCH = 10_000
 def to_utc(t: datetime) -> datetime:
     """Normalize to an aware UTC datetime. Naive times are taken as UTC."""
     if t.tzinfo is None:
-        return t.replace(tzinfo=timezone.utc)
-    return t.astimezone(timezone.utc)
+        return t.replace(tzinfo=UTC)
+    return t.astimezone(UTC)
 
 
 class EventIn(BaseModel):
@@ -46,7 +46,7 @@ class EventIn(BaseModel):
     attributes: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _check(self) -> "EventIn":
+    def _check(self) -> EventIn:
         if self.value is None and self.state is None and self.message is None:
             raise ValueError("an event needs at least one of value, state or message")
         self.time = to_utc(self.time)
@@ -75,9 +75,7 @@ class Event(EventIn):
     """A stored event."""
 
     received: datetime
-    template_id: int | None = Field(
-        default=None, description="Log template the message was assigned to."
-    )
+    template_id: int | None = Field(default=None, description="Log template the message was assigned to.")
     backfill: bool = False
     resolution: Resolution | None = None
 
@@ -143,7 +141,7 @@ class Anomaly(BaseModel):
     origin: Literal["live", "replay"] = "live"
 
     @classmethod
-    def from_row(cls, row: dict[str, Any]) -> "Anomaly":
+    def from_row(cls, row: dict[str, Any]) -> Anomaly:
         return cls(**{**row, "start": row["start_time"], "end": row["end_time"]})
 
 
@@ -167,7 +165,9 @@ class SeriesData(BaseModel):
 
 class InjectionSpec(BaseModel):
     per_series: int = Field(default=3, ge=1, le=100, description="Faults added to each series.")
-    magnitude: float = Field(default=5.0, gt=0, description="Shift, in robust standard deviations of the series.")
+    magnitude: float = Field(
+        default=5.0, gt=0, description="Shift, in robust standard deviations of the series."
+    )
     duration: int = Field(default=12, ge=1, description="Length of each fault, in buckets.")
     seed: int = 0
 
@@ -187,7 +187,7 @@ class ReplayRequest(BaseModel):
     record: bool = Field(default=False, description="Store the anomalies found, with origin replay.")
 
     @model_validator(mode="after")
-    def _check(self) -> "ReplayRequest":
+    def _check(self) -> ReplayRequest:
         self.since, self.until = to_utc(self.since), to_utc(self.until)
         if self.until <= self.since:
             raise ValueError("until must be after since")
