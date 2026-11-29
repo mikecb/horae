@@ -30,6 +30,18 @@ class Settings:
     duckdb_threads: int = 2
     # Raw events older than this are deleted. 0 keeps everything.
     retention_days: int = 0
+    # Series are events aggregated into buckets of this many seconds.
+    bucket_seconds: int = 300
+    # Anomaly detection.
+    detect_enabled: bool = True
+    detect_threshold: float = 4.0  # deviation, in forecast standard deviations
+    detect_min_buckets: int = 3  # consecutive buckets beyond the threshold
+    history_days: int = 28  # history a forecast is made from
+    forecast_horizon: int = 12  # buckets forecast from each origin
+    # Forecast server (TimesFM on the GPU machine). Empty uses the baseline only.
+    forecast_url: str = ""
+    forecast_token: str = ""
+    forecast_context: int = 2048  # buckets of history sent to the forecast server
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> "Settings":
@@ -49,4 +61,13 @@ class Settings:
             duckdb_memory_limit=env.get("HORAE_DUCKDB_MEMORY_LIMIT", "512MB"),
             duckdb_threads=_int(env, "HORAE_DUCKDB_THREADS", 2),
             retention_days=_int(env, "HORAE_RETENTION_DAYS", 0),
+            bucket_seconds=_int(env, "HORAE_BUCKET_SECONDS", 300),
+            detect_enabled=env.get("HORAE_DETECT_ENABLED", "1") not in ("0", "false", "no"),
+            detect_threshold=float(env.get("HORAE_DETECT_THRESHOLD") or 4.0),
+            detect_min_buckets=_int(env, "HORAE_DETECT_MIN_BUCKETS", 3),
+            history_days=_int(env, "HORAE_HISTORY_DAYS", 28),
+            forecast_horizon=_int(env, "HORAE_FORECAST_HORIZON", 12),
+            forecast_url=env.get("HORAE_FORECAST_URL", "").rstrip("/"),
+            forecast_token=env.get("HORAE_FORECAST_TOKEN", ""),
+            forecast_context=_int(env, "HORAE_FORECAST_CONTEXT", 2048),
         )

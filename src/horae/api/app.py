@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
@@ -14,6 +15,13 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from horae import __version__
 from horae.config import Settings
 from horae.models import (
+    Anomaly,
+    ReplayJob,
+    ReplayRequest,
+    SeriesData,
+    SeriesInfo,
+    SeriesPoint,
+    to_utc,
     BackfillBatch,
     Count,
     Entity,
@@ -28,6 +36,7 @@ from horae.models import (
     Template,
 )
 from horae.runtime import Runtime
+from horae.series import bucket_time, load_frame
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -57,6 +66,15 @@ def _authorize(
 
 
 Rt = Annotated[Runtime, Depends(_runtime)]
+
+
+async def _forecast_server_status(rt: Runtime) -> dict[str, Any]:
+    if rt.remote is None:
+        return {"configured": False}
+    try:
+        return {"configured": True, "reachable": True, **await asyncio.to_thread(rt.remote.health)}
+    except Exception as exc:
+        return {"configured": True, "reachable": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -200,6 +218,91 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not await rt.write(rt.meta.delete_relation, subject, predicate, object):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such relation")
 
+    # Series and anomalies
+
+    @v1.get("/series", response_model=list[SeriesInfo], tags=["detect"])
+    async def get_series(
+        rt: Rt,
+        since: Annotated[datetime | None, Query(description="Defaults to the detection history window.")] = None,
+    ) -> list[dict[str, Any]]:
+        """List the series that events are aggregated into."""
+        now = datetime.now(timezone.utc)
+        start = to_utc(since) if since else now - timedelta(days=rt.settings.history_days)
+        return await asyncio.to_thread(rt.events.series_summary, start, now)
+
+    @v1.get("/series/{series_id:path}", response_model=SeriesData, tags=["detect"])
+    async def get_series_data(
+        series_id: str,
+        rt: Rt,
+        since: Annotated[datetime | None, Query(description="Defaults to 24 hours before `until`.")] = None,
+        until: Annotated[datetime | None, Query(description="Defaults to now.")] = None,
+    ) -> SeriesData:
+        """One series on its bucket grid, as detection sees it."""
+        bucket = rt.settings.bucket_seconds
+        end = to_utc(until) if until else datetime.now(timezone.utc)
+        start = to_utc(since) if since else end - timedelta(days=1)
+        lo, hi = int(start.timestamp()) // bucket, math.ceil(end.timestamp() / bucket)
+        if not 0 < hi - lo <= 20_000:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "range must cover 1 to 20000 buckets")
+        frame = await asyncio.to_thread(load_frame, rt.events, lo, hi, bucket, only=series_id)
+        if not frame.ids:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no data for that series in the range")
+        return SeriesData(
+            id=series_id,
+            bucket_seconds=bucket,
+            points=[
+                SeriesPoint(time=bucket_time(lo + i, bucket), value=None if math.isnan(v) else v)
+                for i, v in enumerate(frame.values[0].tolist())
+            ],
+        )
+
+    @v1.get("/anomalies", response_model=list[Anomaly], tags=["detect"])
+    async def get_anomalies(
+        rt: Rt,
+        status_: Annotated[str | None, Query(alias="status", pattern="^(open|closed)$")] = None,
+        series: str | None = None,
+        entity: str | None = None,
+        origin: Annotated[str, Query(pattern="^(live|replay|any)$")] = "live",
+        since: Annotated[datetime | None, Query(description="Only anomalies still running after this.")] = None,
+        until: Annotated[datetime | None, Query(description="Only anomalies that began before this.")] = None,
+        limit: Annotated[int, Query(ge=1, le=10_000)] = 100,
+    ) -> list[Anomaly]:
+        """List anomalies, newest first."""
+        rows = rt.meta.list_anomalies(
+            status=status_, series=series, entity=entity,
+            origin=None if origin == "any" else origin,
+            since=to_utc(since).isoformat() if since else None,
+            until=to_utc(until).isoformat() if until else None,
+            limit=limit,
+        )
+        return [Anomaly.from_row(r) for r in rows]
+
+    @v1.get("/anomalies/{anomaly_id}", response_model=Anomaly, tags=["detect"])
+    async def get_anomaly(anomaly_id: int, rt: Rt) -> Anomaly:
+        row = rt.meta.get_anomaly(anomaly_id)
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly")
+        return Anomaly.from_row(row)
+
+    # Replay
+
+    @v1.post("/replays", response_model=ReplayJob, status_code=status.HTTP_202_ACCEPTED, tags=["replay"])
+    async def post_replay(request: ReplayRequest, rt: Rt) -> dict[str, Any]:
+        """Run detection over stored history in the background. One runs at a time."""
+        try:
+            return rt.start_replay(request.model_dump())
+        except RuntimeError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc))
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
+
+    @v1.get("/replays/{replay_id}", response_model=ReplayJob, tags=["replay"])
+    async def get_replay(replay_id: int, rt: Rt) -> dict[str, Any]:
+        job = rt.replays.get(replay_id)
+        if job is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such replay")
+        return job
+
     # Health
 
     @v1.get("/health", tags=["health"])
@@ -218,6 +321,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "seconds_since_last": lag,
             },
             **rt.meta.counts(),
+            "detection": {
+                "enabled": rt.settings.detect_enabled,
+                **rt.detector.status,
+                "forecast_server": await _forecast_server_status(rt),
+            },
             "syslog": {
                 "enabled": syslog is not None,
                 "udp_port": syslog.udp_port if syslog else None,

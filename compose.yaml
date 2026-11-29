@@ -5,6 +5,9 @@ services:
     environment:
       HORAE_TOKENS: ${HORAE_TOKENS:?set HORAE_TOKENS in .env}
       TZ: ${TZ:-UTC}
+      # Forecast server on the GPU machine. Leave unset to use the baseline only.
+      HORAE_FORECAST_URL: ${HORAE_FORECAST_URL:-}
+      HORAE_FORECAST_TOKEN: ${HORAE_FORECAST_TOKEN:-}
     ports:
       - "8750:8750"
       # Devices send syslog to the standard port; Horae listens unprivileged.

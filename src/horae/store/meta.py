@@ -32,6 +32,29 @@ CREATE TABLE IF NOT EXISTS templates (
     first_seen TEXT NOT NULL,
     updated TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS anomalies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    series TEXT NOT NULL,
+    entity TEXT,
+    template_id INTEGER,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    status TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    peak_score REAL NOT NULL,
+    peak_time TEXT NOT NULL,
+    peak_observed REAL,
+    peak_expected REAL,
+    model TEXT NOT NULL,
+    origin TEXT NOT NULL DEFAULT 'live',
+    created TEXT NOT NULL,
+    updated TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS anomalies_start ON anomalies (start_time);
+CREATE TABLE IF NOT EXISTS kv (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS blobs (
     name TEXT PRIMARY KEY,
     data BLOB NOT NULL
@@ -210,6 +233,103 @@ class MetaStore:
         with self._lock:
             row = self._conn.execute("SELECT data FROM blobs WHERE name = ?", [name]).fetchone()
         return row[0] if row else None
+
+    # Anomalies. Times are ISO 8601 strings in UTC, so they sort as text.
+
+    _ANOMALY_FIELDS = (
+        "series", "entity", "template_id", "start_time", "end_time", "status", "direction",
+        "peak_score", "peak_time", "peak_observed", "peak_expected", "model", "origin",
+    )
+
+    def insert_anomaly(self, anomaly: dict[str, Any]) -> int:
+        now = _now()
+        fields = self._ANOMALY_FIELDS
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                f"INSERT INTO anomalies ({', '.join(fields)}, created, updated) "
+                f"VALUES ({', '.join('?' * len(fields))}, ?, ?)",
+                [anomaly.get(f) for f in fields] + [now, now],
+            )
+        return cur.lastrowid
+
+    def update_anomaly(self, anomaly_id: int, changes: dict[str, Any]) -> None:
+        fields = [f for f in changes if f in self._ANOMALY_FIELDS]
+        with self._lock, self._conn:
+            self._conn.execute(
+                f"UPDATE anomalies SET {', '.join(f'{f} = ?' for f in fields)}, updated = ? WHERE id = ?",
+                [changes[f] for f in fields] + [_now(), anomaly_id],
+            )
+
+    def get_anomaly(self, anomaly_id: int) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM anomalies WHERE id = ?", [anomaly_id]).fetchone()
+        return dict(row) if row else None
+
+    def list_anomalies(
+        self,
+        *,
+        status: str | None = None,
+        series: str | None = None,
+        entity: str | None = None,
+        origin: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        """Newest first. ``since`` and ``until`` select anomalies that overlap the range."""
+        where, params = [], []
+        for column, value in (
+            ("status", status), ("series", series), ("entity", entity), ("origin", origin),
+        ):
+            if value is not None:
+                where.append(f"{column} = ?")
+                params.append(value)
+        if since is not None:
+            where.append("end_time > ?")
+            params.append(since)
+        if until is not None:
+            where.append("start_time < ?")
+            params.append(until)
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM anomalies {clause} ORDER BY start_time DESC, id DESC LIMIT ?",
+                params + [limit],
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def replace_replay_anomalies(
+        self, series: Iterable[str], since: str, until: str, anomalies: Iterable[dict[str, Any]]
+    ) -> None:
+        """Swap the recorded replay anomalies for these series and range."""
+        now = _now()
+        fields = self._ANOMALY_FIELDS
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "DELETE FROM anomalies WHERE origin = 'replay' AND series = ? "
+                "AND start_time >= ? AND start_time < ?",
+                [(s, since, until) for s in series],
+            )
+            self._conn.executemany(
+                f"INSERT INTO anomalies ({', '.join(fields)}, created, updated) "
+                f"VALUES ({', '.join('?' * len(fields))}, ?, ?)",
+                [[a.get(f) for f in fields] + [now, now] for a in anomalies],
+            )
+
+    # Small named values, such as how far detection has run.
+
+    def get_value(self, key: str) -> str | None:
+        with self._lock:
+            row = self._conn.execute("SELECT value FROM kv WHERE key = ?", [key]).fetchone()
+        return row[0] if row else None
+
+    def set_value(self, key: str, value: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                "INSERT INTO kv (key, value) VALUES (?, ?) "
+                "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [key, value],
+            )
 
     def counts(self) -> dict[str, int]:
         with self._lock:

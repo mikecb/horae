@@ -1,0 +1,21 @@
+# Forecast server, for the machine with the GPU:
+#   docker compose -f compose.worker.yaml up -d
+services:
+  horae-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    restart: unless-stopped
+    environment:
+      HORAE_WORKER_TOKEN: ${HORAE_WORKER_TOKEN:?set HORAE_WORKER_TOKEN in .env}
+    ports:
+      - "8760:8760"
+    volumes:
+      - ./models:/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

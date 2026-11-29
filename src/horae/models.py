@@ -124,5 +124,86 @@ class Template(BaseModel):
     updated: datetime = Field(description="When the template text last changed.")
 
 
+class Anomaly(BaseModel):
+    """A span where a series stayed outside its forecast."""
+
+    id: int | None = None
+    series: str
+    entity: str | None = None
+    template_id: int | None = None
+    start: datetime
+    end: datetime = Field(description="End of the latest bucket outside the forecast.")
+    status: Literal["open", "closed"]
+    direction: Literal["high", "low"]
+    peak_score: float = Field(description="Largest deviation, in forecast standard deviations.")
+    peak_time: datetime
+    peak_observed: float | None = None
+    peak_expected: float | None = None
+    model: str = Field(description="Forecaster that produced the expectation.")
+    origin: Literal["live", "replay"] = "live"
+
+    @classmethod
+    def from_row(cls, row: dict[str, Any]) -> "Anomaly":
+        return cls(**{**row, "start": row["start_time"], "end": row["end_time"]})
+
+
+class SeriesInfo(BaseModel):
+    id: str = Field(description="reading:<entity> or template:<template id>.")
+    events: int
+    first: datetime
+    last: datetime
+
+
+class SeriesPoint(BaseModel):
+    time: datetime
+    value: float | None
+
+
+class SeriesData(BaseModel):
+    id: str
+    bucket_seconds: int
+    points: list[SeriesPoint]
+
+
+class InjectionSpec(BaseModel):
+    per_series: int = Field(default=3, ge=1, le=100, description="Faults added to each series.")
+    magnitude: float = Field(default=5.0, gt=0, description="Shift, in robust standard deviations of the series.")
+    duration: int = Field(default=12, ge=1, description="Length of each fault, in buckets.")
+    seed: int = 0
+
+
+class ReplayRequest(BaseModel):
+    since: datetime
+    until: datetime
+    series: str | None = Field(default=None, description="Glob over series ids, e.g. reading:sensor.*")
+    forecaster: Literal["baseline", "timesfm"] | None = Field(
+        default=None, description="Defaults to what live detection uses."
+    )
+    threshold: float | None = Field(default=None, gt=0)
+    min_buckets: int | None = Field(default=None, ge=1)
+    inject: InjectionSpec | None = Field(
+        default=None, description="Add synthetic faults and report how many are found."
+    )
+    record: bool = Field(default=False, description="Store the anomalies found, with origin replay.")
+
+    @model_validator(mode="after")
+    def _check(self) -> "ReplayRequest":
+        self.since, self.until = to_utc(self.since), to_utc(self.until)
+        if self.until <= self.since:
+            raise ValueError("until must be after since")
+        if self.record and self.inject:
+            raise ValueError("anomalies from injected faults cannot be recorded")
+        return self
+
+
+class ReplayJob(BaseModel):
+    id: int
+    status: Literal["running", "done", "failed"]
+    progress: float
+    request: dict[str, Any]
+    report: dict[str, Any] | None = None
+    error: str | None = None
+
+
 class Count(BaseModel):
     count: int

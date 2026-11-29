@@ -14,6 +14,7 @@ def make_settings(tmp_path, **overrides):
         tokens=frozenset({TOKEN}),
         syslog_udp_port=0,
         syslog_tcp_port=0,
+        detect_enabled=False,
     )
     return Settings(**{**defaults, **overrides})
 

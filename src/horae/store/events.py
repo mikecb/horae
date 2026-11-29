@@ -167,6 +167,86 @@ class EventStore:
             out.append(d)
         return out
 
+    def bucketed(
+        self,
+        start: datetime,
+        end: datetime,
+        bucket: int,
+        *,
+        min_template_events: int = 20,
+        only: str | None = None,
+    ) -> dict[str, Any]:
+        """Aggregate events into series, as parallel arrays of series id, bucket
+        number (event time // bucket) and value.
+
+        ``reading:<entity>`` is the mean reading per bucket. ``template:<id>`` is
+        the count of log lines per bucket, for templates seen at least
+        ``min_template_events`` times in the range. ``only`` restricts the result
+        to one series id.
+        """
+        want_readings = want_templates = True
+        entity = template_id = None
+        if only is not None:
+            prefix, _, rest = only.partition(":")
+            want_readings, want_templates = prefix == "reading", prefix == "template"
+            if want_readings:
+                entity = rest
+            elif want_templates and rest.isdigit():
+                template_id = int(rest)
+            else:
+                want_templates = False
+        span = [_naive(start), _naive(end)]
+        parts: list[str] = []
+        params: list[Any] = []
+        if want_readings:
+            parts.append(
+                f"""SELECT 'reading:' || entity AS series,
+                           CAST(floor(epoch(time) / {int(bucket)}) AS BIGINT) AS b,
+                           avg(value) AS v
+                    FROM events
+                    WHERE kind = 'reading' AND entity IS NOT NULL AND isfinite(value)
+                      AND time >= ? AND time < ? {"AND entity = ?" if entity is not None else ""}
+                    GROUP BY 1, 2"""
+            )
+            params += span + ([entity] if entity is not None else [])
+        if want_templates:
+            parts.append(
+                f"""SELECT 'template:' || template_id AS series, b, CAST(n AS DOUBLE) AS v FROM (
+                        SELECT template_id,
+                               CAST(floor(epoch(time) / {int(bucket)}) AS BIGINT) AS b,
+                               count(*) AS n,
+                               sum(count(*)) OVER (PARTITION BY template_id) AS total
+                        FROM events
+                        WHERE template_id IS NOT NULL AND time >= ? AND time < ?
+                          {"AND template_id = ?" if template_id is not None else ""}
+                        GROUP BY 1, 2
+                    ) WHERE total >= ?"""
+            )
+            params += span + ([template_id] if template_id is not None else [])
+            params.append(0 if only is not None else min_template_events)
+        if not parts:
+            return {"series": [], "b": [], "v": []}
+        cur = self._conn.cursor()
+        return cur.execute(" UNION ALL ".join(parts), params).fetchnumpy()
+
+    def series_summary(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        """List the series that have data in the range."""
+        cur = self._conn.cursor()
+        cur.execute(
+            """SELECT 'reading:' || entity, count(*), min(time), max(time) FROM events
+               WHERE kind = 'reading' AND entity IS NOT NULL AND isfinite(value)
+                 AND time >= ? AND time < ? GROUP BY 1
+               UNION ALL
+               SELECT 'template:' || template_id, count(*), min(time), max(time) FROM events
+               WHERE template_id IS NOT NULL AND time >= ? AND time < ? GROUP BY 1
+               ORDER BY 1""",
+            [_naive(start), _naive(end)] * 2,
+        )
+        return [
+            {"id": sid, "events": n, "first": _aware(first), "last": _aware(last)}
+            for sid, n, first, last in cur.fetchall()
+        ]
+
     def template_counts(self) -> dict[int, int]:
         cur = self._conn.cursor()
         cur.execute(

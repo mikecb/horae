@@ -1,7 +1,7 @@
 # Horae: design
 
-Status: milestone 1 (the skeleton) is built; see the README. Everything from
-milestone 2 on is a proposal.
+Status: milestones 1 and 2 (skeleton and detection) are built; see the README.
+Everything from milestone 3 on is a proposal.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -131,6 +131,26 @@ Postgres without touching the pipeline.
 - TimesFM gives zero-shot forecasts with quantiles, so a new series needs no training.
 - Cheap seasonal baselines run alongside it. They are the fallback when no GPU is
   present and the benchmark TimesFM must beat to justify its cost.
+
+As built:
+
+- A series is either the mean reading per five-minute bucket for an entity, or the
+  count of log lines per bucket for a template.
+- Forecasts are made at fixed origins, one an hour, from data before the origin only.
+  Live detection and replay use the same origins, so a replay shows what live
+  detection would have done.
+- The baseline is a time-of-day shape (weekdays and weekends apart) plus the recent
+  level. Each day's average is removed before the shape is learned, so slow drift is
+  not mistaken for a daily or weekend pattern.
+- A score is the deviation from the forecast median in forecast standard deviations.
+  The spread is floored at the sensor's reporting resolution for readings and at
+  Poisson noise for counts.
+- An anomaly opens after three consecutive buckets beyond four standard deviations.
+- Not yet handled: a source that goes silent, and faults that last long enough for
+  the baseline to absorb them. Both matter for the Bayesian stage and are noted there.
+- TimesFM 3.0 was released while this was being built. The forecast server targets
+  2.5, whose interface is documented; the backend is one small class, so moving to
+  3.0 is a contained change to make once 2.5 has been compared with the baseline.
 
 ### 4.5 Correlate and propose
 
@@ -386,7 +406,8 @@ The HTTP API is the only way in or out, and is versioned from the start because 
 external integration depends on it.
 
 The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
-back-fill, events, templates, entities, relations and health exist today. The other
+back-fill, events, templates, series, anomalies, replays, entities, relations and
+health exist today. The other
 rows are provisional until their milestone.
 
 | Area | Provisional path | Purpose |
@@ -394,8 +415,10 @@ rows are provisional until their milestone.
 | Ingest | `POST /v1/events` | Push events and readings, singly or in batches. |
 | Back-fill | `POST /v1/backfill` | Load history in bulk without raising live alerts. |
 | Events | `GET /v1/events`, `GET /v1/templates` | Read stored events and the log templates mined from them. |
+| Series | `GET /v1/series`, `GET /v1/series/{id}` | List series and read one on its bucket grid. |
+| Replay | `POST /v1/replays`, `GET /v1/replays/{id}` | Run detection over history, optionally with injected faults. |
 | Entities and topology | `/v1/entities`, `/v1/relations` | Declare and read entities and their relations. |
-| Anomalies | `GET /v1/anomalies` | List and read detected anomalies. |
+| Anomalies | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | List and read detected anomalies. |
 | Hypotheses | `GET /v1/hypotheses` | List and read hypotheses with their posterior, rivals and evidence. |
 | Recommendations | `/v1/recommendations` | List recommended tests and actions with reasons; accept or reject them. |
 | Action requests | `/v1/actions` | Stage 2+: actions Horae wants carried out, and a way to report the result. |
@@ -412,7 +435,7 @@ Authentication is a bearer token per client.
 
 1. **Skeleton** (done): event model, stores, HTTP and syslog ingest, back-fill, read API,
    template mining. OTLP ingest follows when a source needs it.
-2. **Detect**: baseline and TimesFM forecasters, anomaly records, replay harness.
+2. **Detect** (done): baseline and TimesFM forecasters, anomaly records, replay harness.
 3. **Believe**: hypothesis records, likelihood library, rival sets, posterior updates
    from historical queries.
 4. **Propose**: statistical candidate generation, then LLM proposals compiled to

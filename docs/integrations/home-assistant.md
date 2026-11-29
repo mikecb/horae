@@ -7,9 +7,9 @@ and the integration has no Horae code: the two meet only at Horae's HTTP API.
 If you are an agent asked to build the integration, read this file and `design.md`
 (sections 4.1, 7, 8 and 10.1) first.
 
-Status: stub. Horae's ingest, back-fill, entity, relation and health endpoints exist
-and the payloads below match them. The stream, recommendation and action endpoints
-do not exist yet and are provisional. The OpenAPI document Horae serves at
+Status: stub. Horae's ingest, back-fill, entity, relation, anomaly and health
+endpoints exist and the payloads below match them. The stream, hypothesis,
+recommendation and action endpoints do not exist yet and are provisional. The OpenAPI document Horae serves at
 `/v1/openapi.json` is authoritative; where this file disagrees, correct this file.
 
 ## What the integration is for
@@ -134,6 +134,7 @@ A service, `horae.backfill`, reads history from the recorder and sends it to
 ## 2. Showing Horae's conclusions
 
 Subscribe to `GET /v1/stream` and reconnect on failure, falling back to polling.
+Until the stream exists, poll `GET /v1/anomalies?status=open` about once a minute.
 
 Expose:
 
