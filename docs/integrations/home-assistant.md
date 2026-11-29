@@ -146,6 +146,11 @@ Expose:
   and latest evidence as attributes.
 - Recommendations as repair issues or persistent notifications, each with accept and
   reject, which call `/v1/recommendations`.
+- A button or service (`horae.investigate`) that calls
+  `POST /v1/anomalies/{id}/investigate` for an anomaly. Horae already does this by
+  itself when a live anomaly opens, so this is for asking again.
+- Each rival set's `notes`: remarks from the proposer that could not be made into a
+  testable hypothesis. Show them as plain text, clearly apart from tested hypotheses.
 - Home Assistant events (`horae_anomaly`, `horae_recommendation`) so users can build
   their own automations and notifications.
 

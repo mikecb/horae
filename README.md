@@ -9,9 +9,9 @@ brief the Home Assistant integration is built from.
 
 ## Status
 
-Milestones 1 to 3 of the design are built: Horae takes events in, stores them, flags
-anomalies, and tests hypotheses you give it against history. It does not yet propose
-hypotheses itself, and it never acts on the system it watches.
+Milestones 1 to 4 of the design are built: Horae takes events in, stores them, flags
+anomalies, proposes hypotheses for them and tests those against history. It does not
+yet recommend what to do, and it never acts on the system it watches.
 
 - HTTP ingest of events and readings, with retries de-duplicated.
 - Bulk back-fill of history, marked so it is never treated as live.
@@ -132,6 +132,51 @@ readings and on/off effects, and in about 2% for counts with strong hidden
 autocorrelation. A real cause of moderate size was found in 59% to 99% of cases,
 least often when the effect was itself strongly autocorrelated.
 
+## Proposing hypotheses
+
+When a live anomaly opens, Horae starts a rival set for the affected series and fills
+it with candidates. `POST /v1/anomalies/{id}/investigate` does the same on demand,
+which is how to investigate an anomaly found by a recorded replay.
+
+- **Statistical candidates** are things that happened in the two hours before: a
+  change event, an entity changing state, an anomaly on another series. Each is
+  weighted by how close it was in time and in the topology, so declaring relations
+  between entities makes the proposals better. The eight heaviest are added.
+- **LLM candidates** are added if a backend is configured. The model is shown the
+  anomaly, nearby entities, recent state changes and events, and what is already
+  proposed, and may suggest up to five more. It is given no tools.
+
+Every candidate becomes an ordinary hypothesis and is tested like any other. Three
+rules keep the search honest:
+
+- **Priors shrink with the search.** The statistical candidates share one unit of
+  prior between them, as do the LLM's. The more that are considered, the less each
+  starts with.
+- **The incident is not its own proof.** The lead-up to the anomaly and everything
+  since is kept out of the tests, because that is the data the candidates were picked
+  from. A candidate is judged on whether history shows the same pattern, and on data
+  that arrives afterwards. A one-off cause therefore starts as untestable.
+- **An LLM proposal must compile.** It is admitted only if it names a testable
+  condition on a series or entity that exists, and is not the effect restated.
+  Anything else is kept as a note on the rival set, with the reason.
+
+Text from logs and devices is passed to the model as data. Since the model has no
+tools and its output is validated before use, the most a hostile log line can do is
+add a poor hypothesis, which the test then weighs like any other.
+
+### LLM backends
+
+| `HORAE_LLM_BACKEND` | Uses | Needs |
+|---|---|---|
+| `claude-code` | Claude on your subscription, through the Claude Code CLI run headless with all tools off. | The `claude` command, and a login. For a service, run `claude setup-token` once and set `CLAUDE_CODE_OAUTH_TOKEN`. |
+| `anthropic` | Claude through the Anthropic API. Defaults to `claude-opus-5-5`. | `pip install '.[anthropic]'` and `ANTHROPIC_API_KEY`. |
+| `ollama` | A local model. | `HORAE_LLM_MODEL` and `HORAE_OLLAMA_URL`. The model must support structured output. |
+
+With `claude-code`, Horae removes `ANTHROPIC_API_KEY` from the CLI's environment, so
+the subscription is used even if a key is set. With `anthropic`, a request the model
+declines on safety grounds is retried on the API's default fallback model. Calls are
+capped at `HORAE_LLM_MAX_PER_HOUR`; `GET /v1/health` reports the count and last error.
+
 ## Replay
 
 Replay runs detection over history exactly as live detection would have, on a
@@ -185,6 +230,12 @@ Set through environment variables.
 | `HORAE_FORECAST_URL` | none | Forecast server address. Unset uses the baseline only. |
 | `HORAE_FORECAST_TOKEN` | none | Bearer token for the forecast server. |
 | `HORAE_FORECAST_CONTEXT` | `2048` | Buckets of history sent to the forecast server. |
+| `HORAE_PROPOSE_AUTO` | `1` | Propose hypotheses whenever a live anomaly opens. |
+| `HORAE_PROPOSE_LOOKBACK` | `7200` | Seconds before an anomaly searched for candidate causes. |
+| `HORAE_LLM_BACKEND` | none | `claude-code`, `anthropic` or `ollama`. Unset uses no LLM. |
+| `HORAE_LLM_MODEL` | backend default | Model name or alias. Required for `ollama`. |
+| `HORAE_LLM_MAX_PER_HOUR` | `6` | Cap on LLM calls. |
+| `HORAE_OLLAMA_URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
 
 The forecast server reads `HORAE_WORKER_TOKEN`, `HORAE_WORKER_HOST`,
 `HORAE_WORKER_PORT` (`8760`), `HORAE_WORKER_MODEL` and `HORAE_WORKER_MAX_CONTEXT`.

@@ -1,7 +1,7 @@
 # Horae: design
 
-Status: milestones 1 to 3 (skeleton, detection and belief) are built; see the README.
-Everything from milestone 4 on is a proposal.
+Status: milestones 1 to 4 (skeleton, detection, belief and proposal) are built; see
+the README. Everything from milestone 5 on is a proposal.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -168,6 +168,22 @@ what filters:
 A proposal is only admitted if it compiles to a testable statistical form (section 5.1).
 An LLM claim that cannot be expressed that way is kept as a note, not a hypothesis.
 
+As built:
+
+- An anomaly opening triggers an investigation: a rival set on the affected series,
+  filled with candidates and tested.
+- Statistical candidates are change events, state changes and other anomalies in the
+  two hours before, weighted by closeness in time and topology. Lagged
+  cross-correlation scans and causal discovery are not built.
+- The candidates of each source share one unit of prior, so each shrinks as more are
+  considered (5.3, defence 1). The lead-up and the anomaly itself are excluded from
+  the tests (defence 2).
+- LLM output is a flat, schema-constrained record per proposal. It is compiled to a
+  condition, checked against the entities and series that exist, and rejected if it
+  restates the effect. Rejects are kept as notes with the reason.
+- Domain packs do not exist as code yet, so the model gets no hypothesis templates
+  beyond a general description of the domains.
+
 ### 4.6 Infer, decide, report
 
 Covered in sections 5, 6 and 7.
@@ -299,6 +315,10 @@ Horae's core runs without a GPU. Every model is a network client behind its inte
   - *Anthropic API* by key, for when the subscription route is unavailable or rate
     limited.
   - *Ollama* on the GPU machine, for local use.
+
+  All three are built. Claude Code is run with `--safe-mode`, no tools and a JSON
+  schema; an API key in the environment is withheld from it so the subscription is
+  used.
 
   All three return the same structured proposal format, validated against a schema,
   so the pipeline does not care which one answered. Subscription usage limits make
@@ -453,6 +473,7 @@ rows are provisional until their milestone.
 | Replay | `POST /v1/replays`, `GET /v1/replays/{id}` | Run detection over history, optionally with injected faults. |
 | Entities and topology | `/v1/entities`, `/v1/relations` | Declare and read entities and their relations. |
 | Anomalies | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | List and read detected anomalies. |
+| Investigate | `POST /v1/anomalies/{id}/investigate` | Propose hypotheses for an anomaly and test them. |
 | Hypotheses | `/v1/rival-sets`, `/v1/hypotheses` | Pose an effect and its candidate causes; read each hypothesis's posterior, rivals and evidence. |
 | Recommendations | `/v1/recommendations` | List recommended tests and actions with reasons; accept or reject them. |
 | Action requests | `/v1/actions` | Stage 2+: actions Horae wants carried out, and a way to report the result. |
@@ -472,7 +493,7 @@ Authentication is a bearer token per client.
 2. **Detect** (done): baseline and TimesFM forecasters, anomaly records, replay harness.
 3. **Believe** (done): hypothesis records, likelihood library, rival sets, posterior updates
    from historical queries.
-4. **Propose**: statistical candidate generation, then LLM proposals compiled to
+4. **Propose** (done): statistical candidate generation, then LLM proposals compiled to
    hypothesis records.
 5. **Decide**: value-of-information planner, recommendations with reasons. Stage 1
    complete in both domains.
