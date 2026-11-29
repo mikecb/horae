@@ -307,6 +307,10 @@ running Horae; set `TZ` to match the devices that send them.
 .venv/bin/ruff check . && .venv/bin/ruff format .
 ```
 
-`pre-commit install` runs the same lint and formatting before each commit. Every push
-runs them in CI too, with the tests on Python 3.11 to 3.13 and a build and smoke test
-of the container image.
+`pre-commit install` runs the same lint and formatting before each commit. Changes go
+in by pull request to `main`. CI runs on every pull request and on `main`: lint, the
+tests on Python 3.11 to 3.13, and a build and smoke test of the container image.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

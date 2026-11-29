@@ -13,7 +13,8 @@ python -m venv .venv && .venv/bin/pip install -e '.[dev]'
 HORAE_AUTH_DISABLED=1 .venv/bin/horae serve
 ```
 
-CI runs lint, tests on Python 3.11 to 3.13, and a build and smoke test of the image.
+CI runs lint, tests on Python 3.11 to 3.13, and a build and smoke test of the image,
+on every pull request and on `main`. Changes go in by pull request to `main`.
 
 ## Layout
 
