@@ -1,0 +1,41 @@
+# Configuration
+
+Every setting, with its default. Back to the [README](../README.md).
+
+Set through environment variables.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HORAE_TOKENS` | none | Comma-separated bearer tokens the API accepts. Required. Write `name:token` to name a client in the audit log. |
+| `HORAE_AUTH_DISABLED` | off | Set to `1` to accept unauthenticated requests. Development only. |
+| `HORAE_DATA_DIR` | `data` | Where the stores live. |
+| `HORAE_HOST`, `HORAE_PORT` | `0.0.0.0`, `8750` | API listen address. |
+| `HORAE_SYSLOG_UDP_PORT`, `HORAE_SYSLOG_TCP_PORT` | `5514` | Syslog listen ports. `0` disables one. |
+| `HORAE_SYSLOG_HOST` | `0.0.0.0` | Syslog listen address. |
+| `HORAE_DUCKDB_MEMORY_LIMIT` | `512MB` | Memory cap for the event store. |
+| `HORAE_DUCKDB_THREADS` | `2` | Threads the event store may use. |
+| `HORAE_RETENTION_DAYS` | `0` | Delete events older than this. `0` keeps everything. |
+| `HORAE_BUCKET_SECONDS` | `300` | Width of the buckets series are aggregated into. |
+| `HORAE_DETECT_ENABLED` | `1` | Set to `0` to turn live detection off. |
+| `HORAE_DETECT_THRESHOLD` | `4.0` | Deviation that counts as outside the forecast, in standard deviations. |
+| `HORAE_DETECT_MIN_BUCKETS` | `3` | Consecutive buckets outside the forecast that open an anomaly. |
+| `HORAE_HISTORY_DAYS` | `28` | History each forecast is made from. |
+| `HORAE_FORECAST_HORIZON` | `12` | Buckets forecast from each origin. |
+| `HORAE_FORECAST_URL` | none | Forecast server address. Unset uses the baseline only. |
+| `HORAE_FORECAST_TOKEN` | none | Bearer token for the forecast server. |
+| `HORAE_FORECAST_CONTEXT` | `2048` | Buckets of history sent to the forecast server. |
+| `HORAE_PROPOSE_AUTO` | `1` | Propose hypotheses whenever a live anomaly opens. |
+| `HORAE_PROPOSE_LOOKBACK` | `7200` | Seconds before an anomaly searched for candidate causes. |
+| `HORAE_LLM_BACKEND` | none | `claude-code`, `anthropic` or `ollama`. Unset uses no LLM. |
+| `HORAE_LLM_MODEL` | backend default | Model name or alias. Required for `ollama`. |
+| `HORAE_LLM_MAX_PER_HOUR` | `6` | Cap on LLM calls. |
+| `HORAE_OLLAMA_URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `HORAE_ACTIONS` | `off` | `approve` lets a client carry out plans a person has approved. |
+| `HORAE_PACKS_DIR` | none | Directory of extra domain packs. A pack with a built-in pack's name replaces it. |
+
+The forecast server reads `HORAE_WORKER_TOKEN`, `HORAE_WORKER_HOST`,
+`HORAE_WORKER_PORT` (`8760`), `HORAE_WORKER_MODEL` and `HORAE_WORKER_MAX_CONTEXT`.
+
+Syslog has no authentication, so expose its port only on a trusted network.
+RFC 3164 timestamps carry no time zone and are read in the zone of the machine
+running Horae; set `TZ` to match the devices that send them.

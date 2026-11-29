@@ -1,8 +1,8 @@
 # Horae
 
 An eventing engine that turns event streams into tested beliefs about a system.
-`design.md` is the design and says which milestones are built. `README.md` is the
-user's guide.
+`design.md` is the design and says which milestones are built. `README.md` is a short
+overview for a newcomer; the detail is in the guides under `docs/`.
 
 ## Commands
 
@@ -48,7 +48,8 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
   hypothesis interventional.
 - The core runs on a small machine without a GPU. Keep heavy work off the ingest path.
 - All writes to the stores go through `Runtime.write`, which is a single thread.
-- When behaviour changes, update the README, the "as built" notes in `design.md`, and
-  the Home Assistant brief in the same change.
+- When behaviour changes, update the matching guide in `docs/`, the "as built" notes
+  in `design.md`, and the Home Assistant brief in the same change. Keep the README
+  short: it says what Horae does and points to the guides.
 - A statistical method is not done until a test shows it recovering a known answer
   from synthetic data, and its false-positive rate has been measured.
