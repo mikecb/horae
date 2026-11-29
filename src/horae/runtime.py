@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import Any, Callable, TypeVar
 
+from horae.belief.service import Beliefs
 from horae.config import Settings
 from horae.detect import DetectConfig, Detector
 from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
@@ -58,6 +59,8 @@ class Runtime:
             self.forecaster = FallbackForecaster(self.remote, self.baseline)
         self.detector = Detector(self.events, self.meta, self.forecaster, self.detect_config)
         self._detect: asyncio.Task | None = None
+        self.beliefs = Beliefs(self.events, self.meta, settings.bucket_seconds, settings.history_days)
+        self._believe: asyncio.Task | None = None
         self.replays: dict[int, dict[str, Any]] = {}
         self._replay_task: asyncio.Task | None = None
 
@@ -79,9 +82,10 @@ class Runtime:
             self._retention = asyncio.create_task(self._retention_loop())
         if s.detect_enabled:
             self._detect = asyncio.create_task(self._detect_loop())
+            self._believe = asyncio.create_task(self._believe_loop())
 
     async def stop(self) -> None:
-        for task in (self._retention, self._detect, self._replay_task):
+        for task in (self._retention, self._detect, self._believe, self._replay_task):
             if task:
                 task.cancel()
         # Detection and replay run in threads that read the stores; let them finish.
@@ -103,6 +107,15 @@ class Runtime:
             except Exception:
                 log.exception("detection pass failed")
             await asyncio.sleep(30)
+
+    async def _believe_loop(self) -> None:
+        """Re-test open rival sets as new data arrives."""
+        while True:
+            await asyncio.sleep(3600)
+            try:
+                await self.write(self.beliefs.evaluate_open)
+            except Exception:
+                log.exception("re-testing hypotheses failed")
 
     def start_replay(self, spec: dict[str, Any]) -> dict[str, Any]:
         """Start a replay in the background. One runs at a time."""

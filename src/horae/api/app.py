@@ -13,6 +13,14 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, 
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from horae import __version__
+from horae.belief.models import (
+    Hypothesis,
+    HypothesisIn,
+    HypothesisPatch,
+    RivalSet,
+    RivalSetIn,
+    RivalSetPatch,
+)
 from horae.config import Settings
 from horae.models import (
     Anomaly,
@@ -283,6 +291,111 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if row is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly")
         return Anomaly.from_row(row)
+
+    # Hypotheses
+
+    def _problem(exc: Exception) -> HTTPException:
+        if isinstance(exc, KeyError):
+            return HTTPException(status.HTTP_404_NOT_FOUND, "no such rival set")
+        return HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc))
+
+    async def _test(rt: Runtime, set_id: int) -> None:
+        """Test a set after a change. Having too little data yet is not an error."""
+        try:
+            await rt.write(rt.beliefs.evaluate, set_id)
+        except ValueError:
+            pass
+
+    @v1.post("/rival-sets", response_model=RivalSet, status_code=status.HTTP_201_CREATED, tags=["hypotheses"])
+    async def post_rival_set(body: RivalSetIn, rt: Rt) -> dict[str, Any]:
+        """Name an effect to explain and the hypotheses competing to explain it.
+
+        Two rivals are always added: coincidence, and a cause nobody has proposed.
+        The set is tested against history straight away."""
+        try:
+            set_id = await rt.write(rt.beliefs.create_set, body.model_dump())
+        except (KeyError, ValueError) as exc:
+            raise _problem(exc)
+        await _test(rt, set_id)
+        return rt.beliefs.describe(set_id)
+
+    @v1.get("/rival-sets", response_model=list[RivalSet], tags=["hypotheses"])
+    async def get_rival_sets(
+        rt: Rt, status_: Annotated[str | None, Query(alias="status", pattern="^(open|closed)$")] = None
+    ) -> list[dict[str, Any]]:
+        return [rt.beliefs.describe(rs["id"]) for rs in rt.meta.list_rival_sets(status=status_)]
+
+    @v1.get("/rival-sets/{set_id}", response_model=RivalSet, tags=["hypotheses"])
+    async def get_rival_set(set_id: int, rt: Rt) -> dict[str, Any]:
+        found = rt.beliefs.describe(set_id)
+        if found is None:
+            raise _problem(KeyError(set_id))
+        return found
+
+    @v1.patch("/rival-sets/{set_id}", response_model=RivalSet, tags=["hypotheses"])
+    async def patch_rival_set(set_id: int, body: RivalSetPatch, rt: Rt) -> dict[str, Any]:
+        """Close a set to stop re-testing it, or reopen it."""
+        if rt.meta.get_rival_set(set_id) is None:
+            raise _problem(KeyError(set_id))
+        await rt.write(rt.meta.update_rival_set, set_id, {"status": body.status})
+        return rt.beliefs.describe(set_id)
+
+    @v1.post("/rival-sets/{set_id}/hypotheses", response_model=RivalSet,
+             status_code=status.HTTP_201_CREATED, tags=["hypotheses"])
+    async def post_hypothesis(set_id: int, body: HypothesisIn, rt: Rt) -> dict[str, Any]:
+        """Register another hypothesis in a set, and re-test the set."""
+        try:
+            await rt.write(rt.beliefs.add_hypothesis, set_id, body.model_dump())
+        except (KeyError, ValueError) as exc:
+            raise _problem(exc)
+        await _test(rt, set_id)
+        return rt.beliefs.describe(set_id)
+
+    @v1.post("/rival-sets/{set_id}/evaluate", tags=["hypotheses"])
+    async def evaluate_rival_set(set_id: int, rt: Rt) -> dict[str, Any]:
+        """Test the set against history now and return the evidence."""
+        try:
+            return await rt.write(rt.beliefs.evaluate, set_id)
+        except (KeyError, ValueError) as exc:
+            raise _problem(exc)
+
+    @v1.get("/rival-sets/{set_id}/evidence", tags=["hypotheses"])
+    async def get_evidence(
+        set_id: int, rt: Rt, limit: Annotated[int, Query(ge=1, le=1000)] = 100
+    ) -> list[dict[str, Any]]:
+        """Every test run on the set, newest first: how belief has moved."""
+        if rt.meta.get_rival_set(set_id) is None:
+            raise _problem(KeyError(set_id))
+        return rt.meta.list_evidence(set_id, limit=limit)
+
+    @v1.get("/hypotheses", response_model=list[Hypothesis], tags=["hypotheses"])
+    async def get_hypotheses(
+        rt: Rt,
+        rival_set_id: int | None = None,
+        status_: Annotated[
+            str | None, Query(alias="status", pattern="^(registered|testing|supported|refuted|stale)$")
+        ] = None,
+    ) -> list[dict[str, Any]]:
+        return rt.meta.list_hypotheses(rival_set_id=rival_set_id, status=status_)
+
+    @v1.get("/hypotheses/{hypothesis_id}", response_model=Hypothesis, tags=["hypotheses"])
+    async def get_hypothesis(hypothesis_id: int, rt: Rt) -> dict[str, Any]:
+        found = rt.meta.get_hypothesis(hypothesis_id)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such hypothesis")
+        return found
+
+    @v1.patch("/hypotheses/{hypothesis_id}", response_model=Hypothesis, tags=["hypotheses"])
+    async def patch_hypothesis(hypothesis_id: int, body: HypothesisPatch, rt: Rt) -> dict[str, Any]:
+        """Retire a hypothesis. Coincidence and the unproposed cause cannot be retired."""
+        found = rt.meta.get_hypothesis(hypothesis_id)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such hypothesis")
+        if found["kind"] != "cause":
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "only a proposed cause can be retired")
+        await rt.write(rt.meta.update_hypothesis, hypothesis_id, {"status": body.status, "posterior": None})
+        await _test(rt, found["rival_set_id"])
+        return rt.meta.get_hypothesis(hypothesis_id)
 
     # Replay
 

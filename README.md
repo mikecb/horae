@@ -9,8 +9,9 @@ brief the Home Assistant integration is built from.
 
 ## Status
 
-Milestones 1 and 2 of the design are built: Horae takes events in, stores them, and
-flags anomalies. It does not yet form or test hypotheses.
+Milestones 1 to 3 of the design are built: Horae takes events in, stores them, flags
+anomalies, and tests hypotheses you give it against history. It does not yet propose
+hypotheses itself, and it never acts on the system it watches.
 
 - HTTP ingest of events and readings, with retries de-duplicated.
 - Bulk back-fill of history, marked so it is never treated as live.
@@ -25,6 +26,8 @@ flags anomalies. It does not yet form or test hypotheses.
   is unreachable.
 - A replay harness that runs detection over stored history, with optional injected
   faults to measure how well a forecaster and threshold perform.
+- Hypothesis testing: name an effect and the candidate causes, and Horae weighs them
+  against one another, against coincidence, and against a cause nobody has proposed.
 
 The TimesFM forecast server has only been tested against a stand-in model. It has
 not been run with the real model, and the container images have not been built.
@@ -67,6 +70,67 @@ Things to know:
   forward for six hours and then the series is treated as missing.
 - Back-filled history is not scored live. Use a replay with `--record` to find the
   anomalies in it.
+
+## Hypotheses
+
+A *rival set* is one effect to explain and the hypotheses competing to explain it.
+Each hypothesis claims the effect behaves differently when some condition holds.
+
+```sh
+curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json' -d '{
+  "title": "Why does the hallway get cold?",
+  "effect": {"kind": "series", "series": "reading:sensor.hall_temperature"},
+  "hypotheses": [{
+    "title": "The back door is open",
+    "condition": {"kind": "state", "entity": "binary_sensor.back_door", "state": "on"},
+    "direction": "decreases"
+  }]
+}' http://localhost:8750/v1/rival-sets
+```
+
+The reply gives each rival a probability, most likely first, with the evidence
+behind it. Open sets are re-tested every hour as data arrives.
+
+Effects and conditions are built from the same signals:
+
+| Signal | Meaning |
+|---|---|
+| `series` | A reading series or a log template's count (effects only). |
+| `exceeds` | A reading series is above or below a limit. |
+| `anomaly` | An anomaly is recorded on a series or entity. |
+| `state` | An entity is in a given state. |
+| `event` | A matching event occurred, such as a change or a log template. |
+| `after` | Everything from a moment onward: a change point (conditions only). |
+
+A hypothesis may also give a lag (the effect follows the condition by up to so many
+seconds) and a direction.
+
+How to read the results:
+
+- **Two rivals are always present.** *Coincidence* says the effect is unrelated to any
+  listed cause. *A cause that has not been proposed* says the effect comes and goes
+  for a reason nobody has listed. If your hypotheses explain the effect poorly, one of
+  these wins, and the probabilities do not falsely add up to certainty.
+- **Supported means associated, not proven.** All evidence so far comes from watching,
+  which every result marks as `observational`. Only a deliberate test can show cause.
+- **Time of day is controlled for.** Windows are compared only with others in the same
+  part of the day, so a condition that merely follows the clock cannot take credit
+  for a daily rhythm. One that only ever varies with the clock is reported as
+  untestable.
+- **Supported needs repetition.** A hypothesis is only marked supported at 90%
+  probability and after its condition held in at least three windows with the effect.
+  A single coincidence in time stays at `testing`, however well it fits.
+- **A hypothesis cannot be edited** after it is registered, so what it predicts is
+  fixed before it is tested. Pass `discovered_from` to keep the data that suggested a
+  hypothesis out of the test.
+- **`anomaly` signals only see recorded anomalies.** For history, run a replay with
+  `--record` first.
+
+In simulation, with three unrelated but persistent conditions offered as causes of an
+effect with a daily rhythm, a false cause reached 90% in under 0.5% of cases for
+readings and on/off effects, and in about 2% for counts with strong hidden
+autocorrelation. A real cause of moderate size was found in 59% to 99% of cases,
+least often when the effect was itself strongly autocorrelated.
 
 ## Replay
 

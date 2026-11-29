@@ -7,9 +7,9 @@ and the integration has no Horae code: the two meet only at Horae's HTTP API.
 If you are an agent asked to build the integration, read this file and `design.md`
 (sections 4.1, 7, 8 and 10.1) first.
 
-Status: stub. Horae's ingest, back-fill, entity, relation, anomaly and health
-endpoints exist and the payloads below match them. The stream, hypothesis,
-recommendation and action endpoints do not exist yet and are provisional. The OpenAPI document Horae serves at
+Status: stub. Horae's ingest, back-fill, entity, relation, anomaly, hypothesis and
+health endpoints exist and the payloads below match them. The stream, recommendation
+and action endpoints do not exist yet and are provisional. The OpenAPI document Horae serves at
 `/v1/openapi.json` is authoritative; where this file disagrees, correct this file.
 
 ## What the integration is for
@@ -141,14 +141,18 @@ Expose:
 - A binary sensor for whether Horae is reachable, with model backend status as
   attributes.
 - A sensor for the count of open anomalies.
-- A sensor for the leading hypothesis, with its probability, rivals and a link to the
-  evidence as attributes.
+- A sensor for the leading hypothesis of each open rival set (`GET /v1/rival-sets?status=open`
+  lists them with hypotheses most probable first), with its probability, status, rivals
+  and latest evidence as attributes.
 - Recommendations as repair issues or persistent notifications, each with accept and
   reject, which call `/v1/recommendations`.
 - Home Assistant events (`horae_anomaly`, `horae_recommendation`) so users can build
   their own automations and notifications.
 
-Wording must carry Horae's own distinction between "associated with" and "causes".
+Wording must carry Horae's own distinction between "associated with" and "causes":
+a hypothesis whose `basis` is `observational` is associated with the effect, never
+said to cause it. Do not present a hypothesis as established unless its `status` is
+`supported`.
 
 ## 3. Carrying out actions (later)
 

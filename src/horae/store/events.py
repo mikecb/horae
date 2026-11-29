@@ -247,6 +247,47 @@ class EventStore:
             for sid, n, first, last in cur.fetchall()
         ]
 
+    def state_changes(self, entity: str, start: datetime, end: datetime) -> list[tuple[datetime, str]]:
+        """The entity's state events in [start, end), preceded by the state it
+        was already in at ``start`` (stamped ``start``), oldest first."""
+        cur = self._conn.cursor()
+        prior = cur.execute(
+            "SELECT state FROM events WHERE kind = 'state' AND entity = ? AND time < ? "
+            "ORDER BY time DESC LIMIT 1",
+            [entity, _naive(start)],
+        ).fetchone()
+        rows = cur.execute(
+            "SELECT time, state FROM events WHERE kind = 'state' AND entity = ? "
+            "AND time >= ? AND time < ? ORDER BY time",
+            [entity, _naive(start), _naive(end)],
+        ).fetchall()
+        out = [(start, prior[0])] if prior else []
+        return out + [(_aware(t), s) for t, s in rows]
+
+    def event_counts(
+        self, filters: dict[str, Any], start: datetime, end: datetime, bucket: int
+    ) -> list[tuple[int, int]]:
+        """Count events matching the filters per bucket, as (bucket number, count)."""
+        where = ["time >= ?", "time < ?"]
+        params: list[Any] = [_naive(start), _naive(end)]
+        for column, key in (
+            ("source", "source"), ("entity", "entity"), ("kind", "event_kind"),
+            ("template_id", "template_id"),
+        ):
+            if filters.get(key) is not None:
+                where.append(f"{column} = ?")
+                params.append(filters[key])
+        if filters.get("contains"):
+            where.append("contains(lower(message), lower(?))")
+            params.append(filters["contains"])
+        cur = self._conn.cursor()
+        cur.execute(
+            f"SELECT CAST(floor(epoch(time) / {int(bucket)}) AS BIGINT), count(*) FROM events "
+            f"WHERE {' AND '.join(where)} GROUP BY 1",
+            params,
+        )
+        return cur.fetchall()
+
     def template_counts(self) -> dict[int, int]:
         cur = self._conn.cursor()
         cur.execute(

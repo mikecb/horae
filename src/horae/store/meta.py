@@ -51,6 +51,47 @@ CREATE TABLE IF NOT EXISTS anomalies (
     updated TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS anomalies_start ON anomalies (start_time);
+CREATE TABLE IF NOT EXISTS rival_sets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    effect TEXT NOT NULL,
+    since TEXT NOT NULL,
+    until TEXT,
+    window_seconds INTEGER NOT NULL,
+    stratify TEXT NOT NULL,
+    exclude TEXT NOT NULL DEFAULT '[]',
+    anomaly_id INTEGER,
+    status TEXT NOT NULL DEFAULT 'open',
+    created TEXT NOT NULL,
+    evaluated_at TEXT
+);
+CREATE TABLE IF NOT EXISTS hypotheses (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rival_set_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    condition TEXT,
+    lag_min_seconds INTEGER NOT NULL DEFAULT 0,
+    lag_max_seconds INTEGER NOT NULL DEFAULT 0,
+    direction TEXT,
+    prior REAL NOT NULL DEFAULT 1.0,
+    rationale TEXT,
+    source TEXT NOT NULL DEFAULT 'user',
+    discovered_from TEXT,
+    status TEXT NOT NULL DEFAULT 'registered',
+    posterior REAL,
+    basis TEXT,
+    registered_at TEXT NOT NULL,
+    updated TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS hypotheses_set ON hypotheses (rival_set_id);
+CREATE TABLE IF NOT EXISTS evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rival_set_id INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    created TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS evidence_set ON evidence (rival_set_id);
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -316,6 +357,86 @@ class MetaStore:
                 [[a.get(f) for f in fields] + [now, now] for a in anomalies],
             )
 
+    # Rival sets, hypotheses and evidence. Structured fields are stored as JSON.
+
+    _JSON = {"effect", "exclude", "condition", "discovered_from"}
+
+    def _insert(self, table: str, row: dict[str, Any]) -> int:
+        row = {k: json.dumps(v) if k in self._JSON and v is not None else v for k, v in row.items()}
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                list(row.values()),
+            )
+        return cur.lastrowid
+
+    def _update(self, table: str, row_id: int, changes: dict[str, Any]) -> None:
+        changes = {
+            k: json.dumps(v) if k in self._JSON and v is not None else v for k, v in changes.items()
+        }
+        with self._lock, self._conn:
+            self._conn.execute(
+                f"UPDATE {table} SET {', '.join(f'{k} = ?' for k in changes)} WHERE id = ?",
+                list(changes.values()) + [row_id],
+            )
+
+    def _select(self, table: str, where: dict[str, Any], order: str, limit: int = 10_000) -> list[dict[str, Any]]:
+        where = {k: v for k, v in where.items() if v is not None}
+        clause = f"WHERE {' AND '.join(f'{k} = ?' for k in where)}" if where else ""
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT * FROM {table} {clause} ORDER BY {order} LIMIT ?",
+                list(where.values()) + [limit],
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in self._JSON & d.keys():
+                d[k] = json.loads(d[k]) if d[k] is not None else None
+            out.append(d)
+        return out
+
+    def insert_rival_set(self, row: dict[str, Any]) -> int:
+        return self._insert("rival_sets", {**row, "created": _now()})
+
+    def update_rival_set(self, set_id: int, changes: dict[str, Any]) -> None:
+        self._update("rival_sets", set_id, changes)
+
+    def get_rival_set(self, set_id: int) -> dict[str, Any] | None:
+        rows = self._select("rival_sets", {"id": set_id}, "id")
+        return rows[0] if rows else None
+
+    def list_rival_sets(self, status: str | None = None, limit: int = 1000) -> list[dict[str, Any]]:
+        return self._select("rival_sets", {"status": status}, "id DESC", limit)
+
+    def insert_hypothesis(self, row: dict[str, Any]) -> int:
+        now = _now()
+        return self._insert("hypotheses", {**row, "registered_at": now, "updated": now})
+
+    def update_hypothesis(self, hypothesis_id: int, changes: dict[str, Any]) -> None:
+        self._update("hypotheses", hypothesis_id, {**changes, "updated": _now()})
+
+    def get_hypothesis(self, hypothesis_id: int) -> dict[str, Any] | None:
+        rows = self._select("hypotheses", {"id": hypothesis_id}, "id")
+        return rows[0] if rows else None
+
+    def list_hypotheses(
+        self, rival_set_id: int | None = None, status: str | None = None, limit: int = 10_000
+    ) -> list[dict[str, Any]]:
+        return self._select(
+            "hypotheses", {"rival_set_id": rival_set_id, "status": status}, "id", limit
+        )
+
+    def insert_evidence(self, rival_set_id: int, body: dict[str, Any]) -> int:
+        return self._insert(
+            "evidence", {"rival_set_id": rival_set_id, "body": json.dumps(body), "created": _now()}
+        )
+
+    def list_evidence(self, rival_set_id: int, limit: int = 100) -> list[dict[str, Any]]:
+        """Newest first."""
+        rows = self._select("evidence", {"rival_set_id": rival_set_id}, "id DESC", limit)
+        return [{"id": r["id"], "created": r["created"], **json.loads(r["body"])} for r in rows]
+
     # Small named values, such as how far detection has run.
 
     def get_value(self, key: str) -> str | None:
@@ -335,5 +456,5 @@ class MetaStore:
         with self._lock:
             return {
                 table: self._conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-                for table in ("entities", "relations", "templates")
+                for table in ("entities", "relations", "templates", "hypotheses")
             }

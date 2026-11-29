@@ -1,7 +1,7 @@
 # Horae: design
 
-Status: milestones 1 and 2 (skeleton and detection) are built; see the README.
-Everything from milestone 3 on is a proposal.
+Status: milestones 1 to 3 (skeleton, detection and belief) are built; see the README.
+Everything from milestone 4 on is a proposal.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -210,7 +210,41 @@ Scanning thousands of signal pairs will always find something. Three defences:
 3. The catch-all rival keeps posteriors from summing to false certainty when every
    proposed explanation is poor.
 
-### 5.4 Learning over time
+### 5.4 As built
+
+- **One data set per rival set.** A rival set names an effect and a run of time
+  windows (an hour each by default). Every rival is a model of that same effect in
+  those same windows, which is what makes their evidence comparable.
+- **Rivals.** *Coincidence* models the effect as the same throughout. A *cause*
+  models it as different in windows where its condition held (allowing for a lag).
+  The catch-all models it as varying from one stretch of time to the next. A cause
+  that explains the variation beats the catch-all because it does so with far fewer
+  free parameters.
+- **One form covers the model library.** Rate change, level shift, lagged dependence
+  and threshold exceedance are all "the effect differs when a condition holds", with
+  different signals for the effect and the condition. Bayesian network fragments are
+  not built.
+- **Likelihoods are conjugate and closed-form**: Beta-Bernoulli for on/off effects,
+  Gamma-Poisson for counts, Normal-inverse-gamma for readings.
+- **Time of day is controlled** by comparing windows only within the same six-hour
+  block of the local day.
+- **Autocorrelation is discounted.** Neighbouring windows are not independent, so
+  log evidence is scaled by (1 - r) / (1 + r) for the lag-one autocorrelation r left
+  after removing the daily rhythm. This is an approximation, and it under-corrects
+  for counts driven by a hidden autocorrelated process.
+- **A claimed direction** halves what a model allows: right earns up to a factor of
+  two per block, wrong forfeits the evidence that the regimes differ.
+- **Posteriors are recomputed from all admissible history at each test**, not
+  accumulated across tests. Each test is kept as an evidence record, so the history of
+  belief is visible. A second posterior is reported from data after registration only.
+- **Supported** requires 90% and at least three windows where the condition held with
+  the effect, so a single coincidence is never labelled supported.
+- **Priors** are a relative weight per hypothesis, equal by default. Domain base
+  rates and shrinking for the number of candidates scanned belong to milestone 4.
+- **Not built:** interventional evidence, feeding confirmed hypotheses back into
+  priors and topology (5.5), and control for confounders other than time of day.
+
+### 5.5 Learning over time
 
 Confirmed and refuted hypotheses feed back into the domain pack's priors and into the
 topology (a confirmed dependency becomes an edge). This is how Horae gets better at a
@@ -406,8 +440,8 @@ The HTTP API is the only way in or out, and is versioned from the start because 
 external integration depends on it.
 
 The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
-back-fill, events, templates, series, anomalies, replays, entities, relations and
-health exist today. The other
+back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
+entities, relations and health exist today. The other
 rows are provisional until their milestone.
 
 | Area | Provisional path | Purpose |
@@ -419,7 +453,7 @@ rows are provisional until their milestone.
 | Replay | `POST /v1/replays`, `GET /v1/replays/{id}` | Run detection over history, optionally with injected faults. |
 | Entities and topology | `/v1/entities`, `/v1/relations` | Declare and read entities and their relations. |
 | Anomalies | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | List and read detected anomalies. |
-| Hypotheses | `GET /v1/hypotheses` | List and read hypotheses with their posterior, rivals and evidence. |
+| Hypotheses | `/v1/rival-sets`, `/v1/hypotheses` | Pose an effect and its candidate causes; read each hypothesis's posterior, rivals and evidence. |
 | Recommendations | `/v1/recommendations` | List recommended tests and actions with reasons; accept or reject them. |
 | Action requests | `/v1/actions` | Stage 2+: actions Horae wants carried out, and a way to report the result. |
 | Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about new anomalies and recommendations without polling. |
@@ -436,7 +470,7 @@ Authentication is a bearer token per client.
 1. **Skeleton** (done): event model, stores, HTTP and syslog ingest, back-fill, read API,
    template mining. OTLP ingest follows when a source needs it.
 2. **Detect** (done): baseline and TimesFM forecasters, anomaly records, replay harness.
-3. **Believe**: hypothesis records, likelihood library, rival sets, posterior updates
+3. **Believe** (done): hypothesis records, likelihood library, rival sets, posterior updates
    from historical queries.
 4. **Propose**: statistical candidate generation, then LLM proposals compiled to
    hypothesis records.
