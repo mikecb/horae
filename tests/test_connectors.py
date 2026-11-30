@@ -122,6 +122,30 @@ def test_a_lever_fits_by_the_kind_a_connector_declared(tmp_path):
     assert security and not any(lv.actuated for lv in security)
     meta.upsert_entities([{"id": "protect-leak-1", "kind": "leak", "source": "protect"}])
     assert planner.lever_for(held("protect-leak-1")) is None
+
+    # Network security: the things on a network that a finding can be about.
+    assert {"network", "account", "policy"} <= set(packs.kinds()["security"])
+    meta.upsert_entities(
+        [
+            {"id": "aa:bb:cc:00:11:22", "kind": "host", "source": "unifi"},
+            {"id": "unifi-rule-7", "kind": "policy", "source": "unifi"},
+            {"id": "unifi-admin-kim", "kind": "account", "source": "unifi"},
+            {"id": "vlan-30", "kind": "network", "source": "unifi"},
+        ]
+    )
+    connected = {"kind": "state", "entity": "aa:bb:cc:00:11:22", "state": "connected"}
+    contain = planner.lever_for(connected)
+    assert contain.id == "contain" and "Block {name}" in contain.remedy_for(connected)
+    off = {"kind": "state", "entity": "unifi-rule-7", "state": "disabled"}
+    assert planner.lever_for(off).id == "policy" and planner.lever_for(off).remedy_for(off)
+    assert (
+        planner.lever_for({"kind": "state", "entity": "unifi-admin-kim", "state": "active"}).id == "account"
+    )
+    # A rule with an id that says nothing is only matched once its kind is declared.
+    assert planner.lever_for({"kind": "state", "entity": "unifi-rule-8", "state": "disabled"}) is None
+    assert planner.lever_for(held("vlan-30")) is None  # nothing sets a whole network
+    # Blocking a device is recommended, and done by a person: still nothing here is actuated.
+    assert not any(lv.actuated for lv in packs.load() if lv.pack == "security")
     meta.close()
 
 

@@ -841,7 +841,7 @@ and not a change to the core.
 | System | Events | Topology | Changes | Actions | Pack |
 |---|---|---|---|---|---|
 | Home Assistant | Yes | Yes | Yes | Switch devices | Physical |
-| UniFi | Yes | Yes | Some | None | Reliability |
+| UniFi Network | Yes, and detections | Yes | Some | None (blocking a client, later) | Reliability, security |
 | UniFi Protect | Sensors, cameras, doorbells | Devices and areas | Firmware, arming | None | Security, physical |
 | GitHub | Workflow runs | Repositories, services | Merges, deploys | Revert, re-run | Reliability |
 | Terraform | Applies | The state graph | Plan diffs | Roll back | Reliability |
@@ -904,8 +904,8 @@ is recorded for a switch. To be worked out when the security pack is built:
 - telling its traffic apart from the real thing, so one is not mistaken for the other;
 - the same for load tests and fault injection in the reliability pack.
 
-**As built: physical security.** The `security` pack exists and so far covers
-physical security only, the part a home has: kinds for motion sensors, cameras and
+**As built.** The `security` pack exists. It began with physical security, the part
+a home has: kinds for motion sensors, cameras and
 what they recognise, doorbells, locks, sirens, tamper and leak reports. A door contact
 stays an `opening` in the physical pack, since one thing has one kind and packs are
 vocabularies. A declared kind now outranks the shape of an id when a lever is chosen.
@@ -919,8 +919,18 @@ vocabularies. A declared kind now outranks the shape of an id when a lever is ch
   either through Home Assistant or by a connector of its own. The connector is a brief,
   not code, and has not been run against a controller. It sends no images, faces or
   plates.
-- *Not built:* network and host security (detections, containment); exercises with a
-  scope and a window; weighting a source by how far it can be trusted; templates for
+- **Network security** was added next. A network client stays a `host`. The pack
+  gains `network`, `account` and `policy`, and three more by-hand levers: contain a
+  host by blocking it, switch a rule, disable an account. Detections, firewall blocks
+  and logins are events on the host or account they concern. UniFi Network is the
+  first system mapped onto it (`docs/connectors/unifi-network.md`): by syslog, which
+  Horae already takes, through Home Assistant, or by a connector of its own.
+- Containment is recommended, not carried out. The `isolate` and `release` operations
+  are in the contract but the lever is not wired to them: that needs a way to say that
+  "connected" is undone by blocking, and guards against isolating the gateway or
+  Horae's own machine.
+- *Not built:* carrying out containment; host security (endpoint detections);
+  exercises with a scope and a window; weighting a source by how far it can be trusted; templates for
   security objectives such as camera availability.
 
 ## 9. Evaluation

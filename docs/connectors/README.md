@@ -10,6 +10,7 @@ particular to one system:
 
 - [Home Assistant](home-assistant.md)
 - [UniFi Protect](unifi-protect.md)
+- [UniFi Network](unifi-network.md)
 
 `GET /v1/contract` returns the parts, entity kinds and operations below as data, and
 `/v1/openapi.json` is authoritative for every payload. Where this page disagrees with
@@ -122,6 +123,9 @@ a lever apply to an entity whose id says nothing. The kinds today:
 | security | `siren` | A siren or alarm sounder that is on or off. |
 | security | `tamper` | A report that a device was opened, moved or covered. |
 | security | `leak` | A sensor that reports water where it should not be. |
+| security | `network` | A network or segment: a VLAN, a wireless network. |
+| security | `account` | A login that can administer or reach the system. |
+| security | `policy` | A rule that allows, blocks or inspects traffic. |
 
 A thing has one kind. Packs are vocabularies, not silos: a door contact is an
 `opening` whether the question is about heating or about who came in. A declared kind
