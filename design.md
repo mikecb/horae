@@ -2,7 +2,7 @@
 
 Status: milestones 1 to 7 are built: stage 2 (approved actions) for switchable
 devices, with recommendations chosen against declared objectives; see the README.
-Milestone 8 is a proposal.
+Milestone 8 (sites and roles) is built. Milestones 9 to 11 are proposals.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -189,6 +189,39 @@ As built:
 ### 4.6 Infer, decide, report
 
 Covered in sections 5, 6 and 7.
+
+### 4.7 Sites
+
+A *site* is a boundary of causation: things in different sites cannot cause each
+other. A home's network and its heating are one site, because they interact. A second
+property is another site. A work cloud account is another. If a hypothesis would need
+to span two sites, they were one site.
+
+One instance can hold several sites. They are kept apart by construction, not by care:
+
+- **Each site has its own stores**, as separate database files, and its own runtime:
+  pipeline, log templates, detector, hypotheses, objectives, plans, audit log and
+  event stream. No query can cross sites, because no connection spans them.
+- **A token belongs to one site.** The site is taken from the token, never from the
+  request, so a client cannot ask for another site's data.
+- **Shared between sites:** the code, the pack definitions, and model servers that
+  keep no state. TimesFM and a hosted language model learn nothing from a request, so
+  sharing them leaks nothing. Each site keeps its own rate caps.
+- **Anything learned is per site**, always: forecaster fits, learned priors, and above
+  all the world model. If JEPA is used, a shared pretrained base is acceptable only if
+  it was never trained on any site's data.
+- **One site may benefit from another only through a pack**: priors and templates that
+  are curated, visible and versioned. Never through shared data or shared weights.
+- **Things that really do span sites**, such as weather or a cloud provider's outage,
+  come in as read-only reference feeds that each site subscribes to. Not built.
+
+A deployment that needs harder separation than this, such as different owners, runs
+one instance per site.
+
+As built: sites are named in an access file. The default site keeps the data
+directory as it was; each other site gets a directory beneath it. A site may override
+settings such as its syslog ports, which are off unless set, since two sites cannot
+listen on one port. Reference feeds are not built.
 
 ## 5. Bayesian core
 
@@ -607,6 +640,37 @@ Stage 2 is built for levers a pack marks as actuated, and is off unless
   approve from who may carry out, multi-state devices such as thermostats, and
   detecting a device being changed by hand during a test.
 
+### 7.2 Roles, and agents from outside
+
+Every token carries a set of roles, and each API route needs one.
+
+| Role | Allows | Who holds it |
+|---|---|---|
+| read | Everything Horae has concluded, and the event stream | Dashboards, agents |
+| ingest | Sending events, history and topology | Connectors |
+| propose | Posing questions, adding hypotheses, asking for an investigation, reporting a test | Agents, people |
+| execute | Claiming an action that is due, and reporting what happened | Connectors that actuate |
+| approve | Deciding on recommendations, approving and cancelling plans, halting, setting objectives | People |
+
+- **The rule this exists for:** an agent must not approve a plan it will carry out.
+  A token for an autonomous agent is given no approve role.
+- **A client that fronts a person**, such as the Home Assistant integration, may hold
+  both approve and execute, because the approval it sends is a person's click. That
+  is a deliberate grant, and the audit log shows which token did what.
+- **Routes are denied unless mapped.** A route with no role assigned is refused, and
+  a test fails if one is added without a mapping.
+
+**External agents (MCP), proposed.** A model-context-protocol server is a thin adapter
+over the API, in its own process so the core stays small. It exposes read, propose and
+execute tools according to its token, and never an approve tool.
+
+- An agent is held to the same rule as the built-in language model. A hypothesis it
+  adds is compiled, grounded and tested like any other, with a shrunk prior. It
+  cannot set a probability.
+- Horae's data contains raw log text, and an agent usually has other tools. Tool
+  results return templates and structured fields by default, with raw messages behind
+  an explicit option, and mark them as untrusted.
+
 ## 8. Domain packs
 
 ### 8.1 HVAC
@@ -677,11 +741,61 @@ devices and thermostats; the `network` pack covers undoing a change. Hypothesis
 templates, priors from base rates, and a hand-written equipment-to-room topology are
 not in the packs yet.
 
-### 8.4 Security operations (later)
+### 8.4 Connectors and packs
+
+The first integration fused three things that are better kept apart.
+
+- **A connector, one per system.** An API client that runs outside the core and holds
+  that system's credentials. It plays up to four parts: send events, declare topology,
+  report changes, and carry out actions.
+- **A domain pack, one per domain**: physical systems, reliability, security. It holds
+  the vocabulary: kinds of entity, levers, the operations a lever needs, and templates
+  for objectives and hypotheses. It names no vendor.
+- **One contract** that both follow: the event shape, the entity kinds, and a list of
+  operations.
+
+A connector maps its system into a pack's vocabulary, so adding a system is a mapping
+and not a change to the core.
+
+| System | Events | Topology | Changes | Actions | Pack |
+|---|---|---|---|---|---|
+| Home Assistant | Yes | Yes | Yes | Switch devices | Physical |
+| UniFi | Yes | Yes | Some | None | Reliability |
+| GitHub | Workflow runs | Repositories, services | Merges, deploys | Revert, re-run | Reliability |
+| Terraform | Applies | The state graph | Plan diffs | Roll back | Reliability |
+| AWS | Metrics, logs | Resource graph | CloudTrail | Scale, restart | Reliability, security |
+| Panther | Alerts | None | None | None | Security |
+| CrowdStrike | Detections | Hosts | None | Contain a host | Security |
+
+Three things make this cheap to extend, none built yet:
+
+1. **A connector kit**: a small library with what every connector needs (batching,
+   retry, back-fill, the stream, the action loop), so a new one is mostly mapping.
+2. **A wider operation list.** The only operation today is setting an entity's state.
+   Typed operations such as scale, restart, revert a change and isolate a host are
+   needed, each with a required undo.
+3. **Connectors register what they can do**, so a recommendation is marked executable
+   only if a connected system can carry it out.
+
+Packs are vocabularies, not silos. A thermostat going offline is a network event, and
+the value is in seeing across them. Separation is the job of sites (section 4.7).
+
+### 8.5 Security operations (later)
 
 Deferred because the data is adversarial (an attacker can shape the evidence) and
 ground truth is scarce. The core should not assume benign data: evidence carries its
 source, and sources can be weighted for trust.
+
+Deliberate tests still have a place. A real attacker cannot be experimented on, but a
+penetration test or a red-team exercise is a deliberate, known stimulus, and stands to
+security as a load test stands to reliability. It is the interventional evidence of
+this domain: a claim such as "this detection fires on lateral movement" is tested by
+running the technique on purpose and recording the stretch, exactly as a test stretch
+is recorded for a switch. To be worked out when the security pack is built:
+
+- an exercise as a planned, approved intervention with a scope and a window;
+- telling its traffic apart from the real thing, so one is not mistaken for the other;
+- the same for load tests and fault injection in the reliability pack.
 
 ## 9. Evaluation
 
@@ -771,8 +885,16 @@ Authentication is a bearer token per client.
    their live status and burn rate; anomalies triaged and remedies and tests chosen
    against them; predicted-against-realized effect logged for every remedy
    (section 6.5, steps 1 and 2). No GPU or new data needed.
-8. **Plan**: the world-model interface with a fitted thermal baseline, planning over
-   it, and the JEPA experiment against that baseline (section 6.5, step 3).
+8. **Sites and roles** (done): one runtime and one set of stores per site; tokens that
+   carry a site and roles; every route mapped to a role (sections 4.7 and 7.2).
+9. **Connectors**: the contract, a connector kit, typed operations with undo, and
+   connectors registering what they can do; the Home Assistant brief reduced to one
+   page under it (section 8.4).
+10. **Agents**: a model-context-protocol server over the API, with read, propose and
+    execute tools and no approve tool (section 7.2).
+11. **Plan**: the world-model interface with a fitted thermal baseline, planning over
+    it, and the JEPA experiment against that baseline, per site from the start
+    (section 6.5, step 3).
 
 ## 12. Risks
 

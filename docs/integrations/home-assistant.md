@@ -24,6 +24,17 @@ this file disagrees, correct this file.
 - Local push. All calls are asynchronous and use Home Assistant's shared HTTP session.
 - One config entry per Horae server.
 
+## Access
+
+The integration's token needs the roles `read`, `ingest` and `propose`. Add `execute`
+if it will carry out actions, and `approve` if the user will approve plans and decide
+on recommendations from Home Assistant. A token set in `HORAE_TOKENS` has all of them.
+`GET /v1/whoami` reports the token's name, site and roles; use it to hide controls the
+token cannot use, and treat a 403 as "this token lacks the role", not as a failure.
+
+The token also fixes which site the integration talks to. One Home Assistant is one
+site; nothing in the integration needs to name it.
+
 ## Configuration
 
 Config flow asks for:
