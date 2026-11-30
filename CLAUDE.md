@@ -51,5 +51,7 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - When behaviour changes, update the matching guide in `docs/`, the "as built" notes
   in `design.md`, and the Home Assistant brief in the same change. Keep the README
   short: it says what Horae does and points to the guides.
+- The diagram in `docs/images/` exists as a light and a dark SVG. Change both
+  together, and keep it true when a stage or a kind of model changes.
 - A statistical method is not done until a test shows it recovering a known answer
   from synthetic data, and its false-positive rate has been measured.

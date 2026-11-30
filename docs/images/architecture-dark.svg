@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1190 688" width="1190" height="688" role="img" aria-labelledby="dt dd">
+  <title id="dt">Horae system diagram</title>
+  <desc id="dd">Sources send events to the Horae core, which ingests, detects, proposes, believes, decides and acts, then asks a client to carry out approved plans. A time-series model serves detection, a language model serves proposing, a statistical model serves belief, a decision model and a planned world model serve deciding. A person sets objectives and approves plans.</desc>
+  <style>
+text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #e7ece9; }
+.t-title { font-weight: 600; font-size: 14px; }
+.t-sub { font-size: 11.5px; fill: #9aa7a2; }
+.t-small { font-size: 11px; fill: #9aa7a2; }
+.t-ex { font-size: 11.5px; font-weight: 600; }
+.t-label { font-size: 11px; font-weight: 600; letter-spacing: 0.05em; fill: #9aa7a2; }
+.core { fill: none; stroke: #3d4a46; stroke-width: 1.5; stroke-dasharray: 2 5; }
+.stage { fill: #222c29; stroke: #3d4a46; stroke-width: 1.2; }
+.outside { fill: #19211f; stroke: #e7ece9; stroke-width: 1.2; }
+.learned { fill: #33260f; stroke: #f0a94a; stroke-width: 1.6; }
+.explicit { fill: #10302c; stroke: #5cc9bb; stroke-width: 1.6; }
+.person { fill: #1d2640; stroke: #9db0ee; stroke-width: 1.6; }
+.planned { stroke-dasharray: 6 4; }
+.flow { fill: none; stroke: #e7ece9; stroke-width: 1.6; }
+.serve { fill: none; stroke-width: 1.6; }
+.serve.l { stroke: #f0a94a; } .serve.e { stroke: #5cc9bb; } .serve.p { stroke: #9db0ee; }
+.loop { fill: none; stroke: #9aa7a2; stroke-width: 1.4; stroke-dasharray: 3 4; }
+.head-ink { fill: #e7ece9; } .head-l { fill: #f0a94a; } .head-e { fill: #5cc9bb; }
+.head-p { fill: #9db0ee; } .head-m { fill: #9aa7a2; }
+.chip { font-size: 10.5px; font-weight: 600; }
+.chip.l { fill: #f0a94a; } .chip.e { fill: #5cc9bb; } .chip.m { fill: #9aa7a2; }
+</style>
+  <rect x="0" y="0" width="1190" height="688" fill="#161b22"/>
+  <defs>
+    <marker id="a-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-ink" d="M0 0 10 5 0 10z"/></marker>
+    <marker id="a-l" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-l" d="M0 0 10 5 0 10z"/></marker>
+    <marker id="a-e" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-e" d="M0 0 10 5 0 10z"/></marker>
+    <marker id="a-p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-p" d="M0 0 10 5 0 10z"/></marker>
+    <marker id="a-m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="head-m" d="M0 0 10 5 0 10z"/></marker>
+  </defs>
+
+  <!-- What a person and the packs supply -->
+  <rect class="explicit" x="476" y="24" width="248" height="62" rx="8"/>
+  <text class="t-title" x="490" y="48">Domain packs</text>
+  <text class="t-sub" x="490" y="66">Levers: what may be tested or changed</text>
+
+  <rect class="person" x="736" y="24" width="150" height="62" rx="8"/>
+  <text class="t-title" x="748" y="48">Your objectives</text>
+  <text class="t-sub" x="748" y="66">Limits, targets, budgets</text>
+
+  <rect class="person" x="896" y="24" width="124" height="62" rx="8"/>
+  <text class="t-title" x="908" y="48">Your approval</text>
+  <text class="t-sub" x="908" y="66">One per plan</text>
+
+  <path class="serve e" d="M700 86 V118 H790 V148" marker-end="url(#a-e)"/>
+  <path class="serve p" d="M830 86 V148" marker-end="url(#a-p)"/>
+  <path class="serve p" d="M958 86 V148" marker-end="url(#a-p)"/>
+
+  <!-- The core -->
+  <rect class="core" x="184" y="126" width="848" height="128" rx="12"/>
+  <text class="t-label" x="196" y="144">HORAE CORE · SMALL MACHINE, NO GPU</text>
+
+  <rect class="outside" x="14" y="150" width="150" height="80" rx="8"/>
+  <text class="t-title" x="26" y="176">Your system</text>
+  <text class="t-sub" x="26" y="194">Sensors, network gear,</text>
+  <text class="t-sub" x="26" y="210">Home Assistant, logs</text>
+
+  <g>
+    <rect class="stage" x="196" y="150" width="124" height="80" rx="8"/>
+    <text class="t-title" x="208" y="176">1 Ingest</text>
+    <text class="t-sub" x="208" y="194">Store events,</text>
+    <text class="t-sub" x="208" y="210">group log lines</text>
+
+    <rect class="stage" x="336" y="150" width="124" height="80" rx="8"/>
+    <text class="t-title" x="348" y="176">2 Detect</text>
+    <text class="t-sub" x="348" y="194">Spot what is off</text>
+    <text class="t-sub" x="348" y="210">its forecast</text>
+
+    <rect class="stage" x="476" y="150" width="124" height="80" rx="8"/>
+    <text class="t-title" x="488" y="176">3 Propose</text>
+    <text class="t-sub" x="488" y="194">List candidate</text>
+    <text class="t-sub" x="488" y="210">causes</text>
+
+    <rect class="stage" x="616" y="150" width="124" height="80" rx="8"/>
+    <text class="t-title" x="628" y="176">4 Believe</text>
+    <text class="t-sub" x="628" y="194">Test each cause,</text>
+    <text class="t-sub" x="628" y="210">give a probability</text>
+
+    <rect class="stage" x="756" y="150" width="124" height="80" rx="8"/>
+    <text class="t-title" x="768" y="176">5 Decide</text>
+    <text class="t-sub" x="768" y="194">Recommend a</text>
+    <text class="t-sub" x="768" y="210">test or a fix</text>
+
+    <rect class="stage" x="896" y="150" width="124" height="80" rx="8"/>
+    <text class="t-title" x="908" y="176">6 Act</text>
+    <text class="t-sub" x="908" y="194">Publish approved</text>
+    <text class="t-sub" x="908" y="210">steps, audit them</text>
+  </g>
+
+  <rect class="outside" x="1052" y="150" width="124" height="80" rx="8"/>
+  <text class="t-title" x="1064" y="176">Client</text>
+  <text class="t-sub" x="1064" y="194">Carries out steps</text>
+  <text class="t-sub" x="1064" y="210">and reports back</text>
+
+  <path class="flow" d="M164 190 H194" marker-end="url(#a-ink)"/>
+  <path class="flow" d="M320 190 H334" marker-end="url(#a-ink)"/>
+  <path class="flow" d="M460 190 H474" marker-end="url(#a-ink)"/>
+  <path class="flow" d="M600 190 H614" marker-end="url(#a-ink)"/>
+  <path class="flow" d="M740 190 H754" marker-end="url(#a-ink)"/>
+  <path class="flow" d="M880 190 H894" marker-end="url(#a-ink)"/>
+  <path class="flow" d="M1020 190 H1050" marker-end="url(#a-ink)"/>
+
+  <!-- Models, upper row -->
+  <rect class="learned" x="283" y="296" width="230" height="118" rx="8"/>
+  <text class="t-title" x="297" y="320">Time-series model</text>
+  <text class="t-sub" x="297" y="339">Forecasts every signal. The gap</text>
+  <text class="t-sub" x="297" y="354">from the forecast is the anomaly.</text>
+  <text class="t-ex" x="297" y="377">TimesFM · seasonal baseline</text>
+  <text class="chip l" x="297" y="398">LEARNED, WITH A PLAIN FALLBACK</text>
+  <path class="serve l" d="M398 296 V232" marker-end="url(#a-l)"/>
+
+  <rect class="explicit" x="563" y="296" width="230" height="118" rx="8"/>
+  <text class="t-title" x="577" y="320">Statistical model</text>
+  <text class="t-sub" x="577" y="339">Weighs each cause against history,</text>
+  <text class="t-sub" x="577" y="354">coincidence and the unknown.</text>
+  <text class="t-ex" x="577" y="377">Bayesian likelihoods</text>
+  <text class="chip e" x="577" y="398">EXPLICIT MATHS</text>
+  <path class="serve e" d="M678 296 V232" marker-end="url(#a-e)"/>
+
+  <rect class="learned planned" x="840" y="296" width="230" height="118" rx="8"/>
+  <text class="t-title" x="854" y="320">World model</text>
+  <text class="t-sub" x="854" y="339">Predicts what a sequence of</text>
+  <text class="t-sub" x="854" y="354">actions would lead to.</text>
+  <text class="t-ex" x="854" y="377">Thermal fit · JEPA</text>
+  <text class="chip m" x="854" y="398">PLANNED · PREDICTS, NEVER CHOOSES</text>
+  <path class="serve l planned" d="M862 296 V232" marker-end="url(#a-l)"/>
+
+  <!-- Models, lower row -->
+  <rect class="learned" x="423" y="450" width="230" height="118" rx="8"/>
+  <text class="t-title" x="437" y="474">Language model</text>
+  <text class="t-sub" x="437" y="493">Suggests causes a person might</text>
+  <text class="t-sub" x="437" y="508">think of. No tools. Never decides.</text>
+  <text class="t-ex" x="437" y="531">Claude · Ollama</text>
+  <text class="chip l" x="437" y="552">LEARNED · OUTPUT MUST BE TESTABLE</text>
+  <path class="serve l" d="M538 450 V232" marker-end="url(#a-l)"/>
+
+  <rect class="explicit" x="690" y="450" width="230" height="118" rx="8"/>
+  <text class="t-title" x="704" y="474">Decision model</text>
+  <text class="t-sub" x="704" y="493">Ranks options by objective, and</text>
+  <text class="t-sub" x="704" y="508">sizes what a test would teach.</text>
+  <text class="t-ex" x="704" y="531">Ranked objectives · test value</text>
+  <text class="chip e" x="704" y="552">EXPLICIT RULES, NOT LEARNED</text>
+  <path class="serve e" d="M816 450 V232" marker-end="url(#a-e)"/>
+
+  <!-- Where the heavy models run -->
+  <text class="t-small" x="283" y="432">Runs on the GPU machine; baseline in the core</text>
+  <text class="t-small" x="840" y="432">Fit in the core; JEPA on the GPU machine</text>
+  <text class="t-small" x="423" y="586">Hosted, or local on the GPU machine</text>
+  <text class="t-small" x="690" y="586">Runs in the core</text>
+
+  <!-- The loop -->
+  <path class="loop" d="M1150 230 V614 H60 V232" marker-end="url(#a-m)"/>
+  <text class="t-small" x="76" y="606">The system responds, and that arrives as new events</text>
+
+  <g transform="translate(20 654)">
+    <rect class="learned" x="0" y="0" width="22" height="14" rx="3"/><text class="t-small" x="30" y="11">Learned model: forecasts or suggests</text>
+    <rect class="explicit" x="262" y="0" width="22" height="14" rx="3"/><text class="t-small" x="292" y="11">Explicit maths or rules: sets probabilities and choices</text>
+    <rect class="person" x="612" y="0" width="22" height="14" rx="3"/><text class="t-small" x="642" y="11">A person</text>
+    <rect class="learned planned" x="722" y="0" width="22" height="14" rx="3"/><text class="t-small" x="752" y="11">Dashed: planned, not built</text>
+  </g>
+</svg>
