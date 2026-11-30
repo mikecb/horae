@@ -163,7 +163,7 @@ event from the stream. For each action:
 An action must be claimed within ten minutes of becoming due and reported within ten
 minutes of being claimed, or Horae treats it as failed and ends the plan.
 
-Action kinds are `test`, `remedy`, `restore` and `rollback`. Carry out `restore` and
+Action kinds are `test`, `remedy`, `schedule`, `restore` and `rollback`. Carry out `restore` and
 `rollback` whenever the allow-list permits, even while Horae is halted: they put
 things back as they were.
 

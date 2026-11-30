@@ -65,6 +65,10 @@ the event loop.
   `effects`, and accept and reject. For one that is `executable`, approve, shown only
   with the `approve` role and only after the full plan; cancel while a plan runs; and
   a prominent stop that calls `POST /v1/actions/halt`.
+- A recommendation of kind `schedule` ([planning](../planning.md)): list `plan.steps`
+  (each change and when) and, if there is room, chart `plan.predicted` against
+  `plan.if_left`. Approving one must send `{"start": plan.start}` of the plan shown;
+  on a 409, fetch it again and show the new plan before asking again.
 - Services: `horae.investigate` (ask again about an anomaly) and
   `horae.report_intervention` (a stretch a person chose to hold as a test; never
   report stretches from ordinary state changes).

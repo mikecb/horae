@@ -8,7 +8,7 @@ overview for a newcomer; the detail is in the guides under `docs/`.
 
 ```sh
 python -m venv .venv && .venv/bin/pip install -e '.[dev]'
-.venv/bin/pytest                     # all tests, about 15 seconds
+.venv/bin/pytest                     # all tests, about 35 seconds
 .venv/bin/ruff check . && .venv/bin/ruff format .
 HORAE_AUTH_DISABLED=1 .venv/bin/horae serve
 ```
@@ -34,7 +34,11 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `kit/` – `horae-kit`, a separate package for building connectors. It depends only on
   `httpx` and imports nothing from `horae`. It also holds `horae-mcp`
   (`mcp_server.py`), the MCP server for agents, behind the `mcp` extra.
-- `src/horae/worker/` – the forecast server for the GPU machine.
+- `src/horae/world/` – world models (the fitted baseline, the backtest, the client for a
+  learned one), the planner that searches schedules against objectives, and the service
+  that keeps them per site.
+- `src/horae/worker/` – the model server for the GPU machine: TimesFM forecasts and the
+  JEPA world model. It keeps nothing between requests.
 
 ## Rules
 
@@ -61,6 +65,12 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - Every MCP tool is one call to an API route, declared with `@tool(role, method,
   route)`. Never add a tool for a route that needs `approve`, for sending events, or
   for reporting a test. When a tool changes, update `docs/agents.md`.
+- A world model predicts and never chooses. A learned one is used for a target only
+  while it beats the baseline on held-out history, and a plan made with it is checked
+  against the baseline for every limit (`plan.guarded`). The model server stays
+  stateless: weights live in the site's own store.
+- A schedule is a recommendation like any other: it goes through `Actions.approve`,
+  uses only pack-declared actuated levers, and ends with everything put back.
 - The LLM proposes and explains. It never computes a probability or decides that a
   hypothesis is true, and it is given no tools.
 - Evidence from watching is labelled observational. Only a deliberate test makes a

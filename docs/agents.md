@@ -118,3 +118,5 @@ needs, and no `approve`.
   program calling the API directly with a `propose` token can still mark its own as a
   person's.
 - Nothing pushes news to the agent. It asks when it wants to know.
+- There are no tools for world models yet. A recommended schedule appears in
+  `list_recommendations` like any other.

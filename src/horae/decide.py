@@ -134,6 +134,21 @@ class Planner:
         Returns how many changed."""
         changed = 0
         for rec in self.meta.list_recommendations(status="open"):
+            if rec["kind"] == "schedule":
+                # Every lever in the schedule needs a connector that can set it.
+                signals_ = [
+                    {"kind": "state", "entity": lv["entity"], "state": lv["on"]}
+                    for lv in (rec["plan"] or {}).get("levers", [])
+                ]
+                levers = [self.lever_for(s) for s in signals_]
+                able = int(
+                    bool(levers)
+                    and all(lv and self.can_be_carried_out(lv, s, now) for lv, s in zip(levers, signals_))
+                )
+                if able != int(rec["executable"] or 0):
+                    self.meta.update_recommendation(rec["id"], {"executable": able})
+                    changed += 1
+                continue
             h = self.meta.get_hypothesis(rec["hypothesis_id"]) if rec["hypothesis_id"] else None
             lever = self.lever_for(h["condition"]) if h and h["condition"] else None
             if lever is None:
@@ -382,6 +397,8 @@ class Planner:
 
     def remedy_done(self, rec: dict[str, Any], now: datetime) -> None:
         """Note what a remedy was predicted to do, so it can be held to it."""
+        if rec["kind"] != "remedy":
+            return
         rs = self.meta.get_rival_set(rec["rival_set_id"])
         if rec["kind"] != "remedy" or self.objectives is None or rs["effect"].get("kind") != "series":
             return

@@ -365,7 +365,7 @@ As built, the first step works as follows.
 - Cost and risk come from the lever a domain pack declares. Risk is shown to the
   person but does not yet enter the ranking.
 
-The second step is research. JEPA has been applied to time series and to planning in
+The second step is built as an experiment (section 6.5, step 3 as built). JEPA has been applied to time series and to planning in
 recent preprints, but not, as far as the initial search found, to operational
 telemetry. The baseline is therefore a product requirement and JEPA is an experiment
 run behind the same interface.
@@ -395,7 +395,8 @@ Horae's core runs without a GPU. Every model is a network client behind its inte
 - **TimesFM**: Ollama serves language models, not TimesFM, so the GPU machine also
   runs a small forecast server that ships with this repository. The core falls back
   to the seasonal baseline when it is unreachable.
-- **JEPA**: trained and served on the GPU machine when that experiment starts.
+- **JEPA**: trained and served on the GPU machine by the same server as TimesFM. The
+  server keeps nothing: weights are stored by the site that trained them.
 
 LLM calls are infrequent (per anomaly, not per event) and forecasts are batched, so a
 remote GPU adds no meaningful latency.
@@ -556,6 +557,60 @@ objectives, subject to never crossing a limit.
 - A plan is carried out through the same approved-action path as everything else
   (section 7). Running it without approval is stage 3, and needs the track record
   described below.
+
+#### Step 3 as built
+
+The guide is `docs/planning.md`.
+
+- **Interface** (`world/__init__.py`): given recent history, the drivers expected over
+  the horizon and a batch of candidate schedules, return a mean and a spread for each
+  target. A site declares a model as targets, drivers and levers; drivers are forecast
+  by the seasonal baseline.
+- **Baseline** (`world/linear.py`): each target one step at a time, linear in its last
+  value, the drivers and the levers, fitted by least squares; its spread grows with the
+  horizon by propagating the residual covariance. On a synthetic house it recovers the
+  time constant, the heater's rise and its draw.
+- **Check** (`world/backtest.py`): fitted on three quarters of the history, scored on
+  the rest against assuming no change, with the coverage of its 90% band. Where its
+  errors were larger than it said, its spread is widened by that ratio from then on.
+- **Planner** (`world/plan.py`): candidates are on/off sequences of the declared levers
+  with a minimum dwell. Ranking is lexicographic: expected steps past a limit, then
+  each service-level objective's expected misses beyond what it may miss over the
+  horizon, then budget used, then misses, then switches. Up to twelve choices are
+  tried exhaustively; beyond that a cross-entropy search is followed by trying every
+  single change. On small problems the search matched the exhaustive answer on every
+  objective in all twelve trials, and in 200 trials on a house that needed nothing it
+  proposed nothing.
+- **Carrying out**: a plan is a recommendation of kind `schedule`, kept current at
+  every step. Approval must name the plan's start, so a person cannot approve a plan
+  that changed after they looked. It becomes actions at fixed times, ending with a
+  restore. This departs from "carry out the first step and plan again": approval is
+  per plan, so an approved plan is fixed and a better one is offered beside it.
+- **Predicted against realized**: when a schedule's horizon has passed, its error and
+  the coverage of its band are stored with it.
+- **JEPA** (`worker/jepa.py`): an encoder of the last sixteen steps, a predictor that
+  moves the latent state one step given that step's drivers and lever settings, trained
+  to match a slowly-following copy of the encoder on the real future, with a read-out
+  to the targets. The server is stateless: weights are returned, stored per site, and
+  sent with each request.
+- **How the JEPA is admitted.** Per target, only where its held-out error is at least
+  5% below the baseline's. A plan made with it is re-scored by the baseline, and if the
+  baseline finds it worse for any limit than the baseline's own plan, the baseline's
+  plan is used.
+- **What the experiment found**, on synthetic houses only, three seeds each, twelve
+  hours ahead. On a linear house the baseline won on both targets every time (room
+  temperature error about 0.12 against 0.15 to 0.19). On a house with a heat pump that
+  weakens in the cold and a wall that stores heat, the JEPA's temperature error was
+  0.19 to 0.40 against the baseline's 0.37 to 1.24, and the baseline's 90% band held
+  the truth as little as 5% of the time before widening. The JEPA was worse on the
+  power reading throughout (25 to 122 against 20), which is exactly linear. It also
+  predicted poorly for long stretches with the heating off in the cold, which the
+  history rarely held: the reason for the limit rule above. Training took 10 to 15
+  seconds on a CPU.
+- **Not built:** setpoints and other levers that are not on/off; adjusting an approved
+  plan as it runs; carrying the drivers' forecast uncertainty into the bands; planning
+  for objectives that apply only at certain times; a check of predictions under
+  schedules unlike those in the history; anything on real data, or on a GPU.
 
 #### What is deliberately left out
 
@@ -892,7 +947,7 @@ external integration depends on it.
 The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
 back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
 recommendations, interventions, actions, the audit log, the event stream, objectives,
-outcomes, connectors, entities,
+outcomes, connectors, world models, entities,
 relations and health exist today. No row below is provisional any longer.
 
 | Area | Provisional path | Purpose |
@@ -912,6 +967,7 @@ relations and health exist today. No row below is provisional any longer.
 | Action requests | `/v1/recommendations/{id}/approve`, `/v1/actions`, `/v1/audit` | Approve a plan; list, claim and report its actions; halt everything; read the audit log. |
 | Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about anomalies, tests, recommendations and actions without polling. Events are notices carrying ids, not records, and are not replayed. |
 | Connectors | `/v1/connectors`, `GET /v1/contract` | A connector registers its system, parts and what it can carry out; read who is in touch, and the contract's parts, entity kinds and operations. |
+| World models | `/v1/world-models`, `.../fit`, `.../predict`, `.../plan` | Declare what to predict and which levers a plan may use; read how well it predicts held-out history; ask what a schedule would lead to; plan. |
 | Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
 
 Horae never reaches into the target system. At stage 2 and beyond it publishes an
@@ -943,7 +999,7 @@ Authentication is a bearer token per client.
    page under it (section 8.4).
 10. **Agents** (done): a model-context-protocol server over the API, with read, propose and
     execute tools and no approve tool (section 7.2).
-11. **Plan**: the world-model interface with a fitted thermal baseline, planning over
+11. **Plan** (done, on synthetic data): the world-model interface with a fitted thermal baseline, planning over
     it, and the JEPA experiment against that baseline, per site from the start
     (section 6.5, step 3).
 
@@ -956,7 +1012,9 @@ Authentication is a bearer token per client.
 | Two domains slow the first version | Share the core, keep each pack thin, and cut SRE actions from early stages. |
 | Causal discovery does not scale | Restrict to topology neighbourhoods and pre-anomaly windows. |
 | Topology is missing or wrong | Treat edges as beliefs with their own confidence; learn them from confirmed hypotheses. |
-| JEPA yields nothing useful | Planning against objectives over a fitted thermal baseline is the product path; JEPA must beat it to be used. |
+| JEPA yields nothing useful | Planning against objectives over a fitted baseline is the product path; JEPA is used per target only where it beats it on held-out history. |
+| A search exploits a learned model's errors | A plan made with a learned model is re-scored by the baseline, and never accepted if the baseline finds it worse for a limit. |
+| The world model is wrong about a real house | Its held-out error and band coverage are reported, an overconfident band is widened, every plan needs approval, and each is scored against what happened. |
 | Objectives are set badly | They are visible and editable, none is assumed, and each shows its live status, so a target that is never met or never threatened is obvious. |
 | Serving a stated objective harms an unstated one | Objectives rank but never permit: levers, caps, approval and rollback apply regardless. |
 | A budget is protected at the cost of something that matters more | Objectives are ranked, limits first, and a limit overrides every budget. |

@@ -77,6 +77,7 @@ first; [the connector guide](docs/connectors/README.md) says how to build anothe
 | [Detection](docs/detection.md) | Series, anomalies, replaying history to tune detection, the optional forecast server |
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
+| [Planning ahead](docs/planning.md) | World models, schedules chosen against objectives, and the JEPA experiment |
 | [Sites, tokens and roles](docs/access.md) | Keeping unrelated systems apart, and limiting what each client may do |
 | [Agents](docs/agents.md) | Letting an AI agent read, propose and carry out, but never approve, over the Model Context Protocol |
 | [Event stream](docs/stream.md) | Hearing about changes without polling |
@@ -93,6 +94,7 @@ Everything in the list above is built and tested, with these caveats:
   Without it, Horae uses a simpler built-in forecaster.
 - Of the LLM backends, only Claude Code has been run against the real service.
 - Acting is off by default and limited to simple on/off devices.
+- Planning has only been run on synthetic houses, and the JEPA only on those.
 
 ## Develop
 

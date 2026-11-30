@@ -42,6 +42,10 @@ class Settings:
     forecast_url: str = ""
     forecast_token: str = ""
     forecast_context: int = 2048  # buckets of history sent to the forecast server
+    # World-model server (the JEPA experiment on the GPU machine). Empty uses the
+    # fitted baseline only.
+    world_url: str = ""
+    world_token: str = ""
     # Proposing hypotheses when an anomaly opens.
     propose_auto: bool = True
     propose_lookback: int = 7200  # seconds before an anomaly searched for candidate causes
@@ -84,6 +88,8 @@ class Settings:
             forecast_url=env.get("HORAE_FORECAST_URL", "").rstrip("/"),
             forecast_token=env.get("HORAE_FORECAST_TOKEN", ""),
             forecast_context=_int(env, "HORAE_FORECAST_CONTEXT", 2048),
+            world_url=env.get("HORAE_WORLD_URL", "").rstrip("/"),
+            world_token=env.get("HORAE_WORLD_TOKEN", ""),
             propose_auto=env.get("HORAE_PROPOSE_AUTO", "1") not in ("0", "false", "no"),
             propose_lookback=_int(env, "HORAE_PROPOSE_LOOKBACK", 7200),
             llm_backend=env.get("HORAE_LLM_BACKEND", ""),
