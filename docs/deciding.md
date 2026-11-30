@@ -41,9 +41,11 @@ back an update, counts as a weaker *reversal* test.
 
 **Horae cannot invent an action.** A test or remedy is only recommended if a domain
 pack declares a *lever* matching the hypothesis's condition. The built-in packs cover
-doors, windows, switches, fans, lights and thermostats (`hvac`) and undoing a change
-(`network`). `GET /v1/levers` lists them, including which a client may be asked to set. To add or replace packs, put JSON files
-shaped like those in `src/horae/packs/` in a directory and set `HORAE_PACKS_DIR`.
+doors, windows, switches, fans, lights and thermostats (`physical`) and undoing a
+change (`reliability`). A lever matches an entity by the kind its connector declared
+for it, or failing that by the shape of its id. `GET /v1/levers` lists them, including
+which a client may be asked to set. To add or replace packs, put JSON files shaped
+like those in `src/horae/packs/` in a directory and set `HORAE_PACKS_DIR`.
 A hypothesis about something no lever can set, such as a log line, gets no test.
 
 ## Objectives
@@ -152,18 +154,27 @@ you are approving. One approval covers the whole plan.
 - **A remedy plan** is one action, carried out at once. It can be undone later with
   `POST /v1/actions/{id}/rollback`.
 
-**Horae does not carry anything out.** It publishes the actions. A client polls
+**Horae does not carry anything out.** It publishes the actions. A connector polls
 `GET /v1/actions?due=true`, claims each one with `POST /v1/actions/{id}/claim`, does
-it, and reports with `POST /v1/actions/{id}/result`. For a home, that client is the
+it, and reports with `POST /v1/actions/{id}/result`. For a home, that connector is the
 Home Assistant integration, which keeps its own allow-list of what it will do.
+
+An action names an *operation* from a fixed list ([connectors](connectors/README.md)),
+such as `set_state`, and every operation Horae plans has a defined undo. A connector
+registers the operations it can carry out and on what. A recommendation is
+`executable` only while a connector in touch has registered the one its lever needs,
+so `executable` going false usually means the connector has stopped checking in.
 
 What keeps this safe:
 
 - **Only declared levers.** A plan can only be approved if a pack marks the lever
   `actuated`. Built in, that is switches, fans, lights and input booleans. Doors,
   thermostats and undoing a change stay by hand.
+- **Something must have said it can.** No plan is approved unless a connector in
+  touch registered the operation for that entity, and only such a connector can claim
+  the work.
 - **It must be able to put things back.** Horae refuses to act on a device whose
-  current state it has not seen.
+  current state it has not seen, and never plans an operation that has no undo.
 - **Failure stops the plan.** If a step fails, is refused, is not claimed within ten
   minutes or never reports back, the rest is dropped and the device is put back.
 - **Limits.** One plan at a time per device, and two per device per day by default.

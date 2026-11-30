@@ -10,6 +10,7 @@ from horae import packs
 from horae.act import TTL, ActionError, Actions
 from horae.api import create_app
 from horae.belief.service import Beliefs
+from horae.connectors import Connectors
 from horae.decide import Planner
 from horae.store import EventStore, MetaStore
 from test_belief import ev
@@ -77,6 +78,9 @@ def build(tmp_path, mode="approve", extra_pack=None):
     planner = Planner(meta, packs.load(extra), actions_enabled=mode == "approve")
     beliefs.on_evaluated = planner.plan
     actions = Actions(events, meta, beliefs, planner, mode)
+    # A connector called "ha" has said it can switch things.
+    planner.connectors = Connectors(meta)
+    beat(actions, NOW)
     state = lambda entity, s="on": {"kind": "state", "entity": entity, "state": s}
     hyp = lambda title, cond: {
         "title": title,
@@ -106,6 +110,18 @@ def house(tmp_path):
     yield world
     world[0].close()
     world[1].close()
+
+
+HA = {
+    "system": "home_assistant",
+    "parts": ["events", "actions"],
+    "capabilities": [{"operation": "set_state", "entities": ["fan.*", "switch.*", "valve.*"]}],
+}
+
+
+def beat(actions, now):
+    """The connector says it is still there."""
+    actions.planner.connectors.register("ha", HA, now)
 
 
 def rec(meta, set_id, kind, name):
@@ -212,7 +228,7 @@ def test_approved_test_runs_and_becomes_causal_evidence(house):
     )
     assert restore["kind"] == "restore" and restore["operation"]["state"] == "off"
     assert all(
-        a["undo_state"] == "off" and a["approved_by"] == "me" and a["lever"] == "hvac/switchable"
+        a["undo_state"] == "off" and a["approved_by"] == "me" and a["lever"] == "physical/switchable"
         for a in steps
     )
 
@@ -337,7 +353,7 @@ def test_remedy_and_rollback(house):
 
 def test_guards(tmp_path):
     pack = {
-        "name": "hvac",
+        "name": "physical",
         "levers": [
             {
                 "id": "switchable",
@@ -373,6 +389,10 @@ def test_guards(tmp_path):
         ],
         dedupe=False,
     )
+    # A connector that has gone quiet is not counted on.
+    with pytest.raises(ActionError, match="no connector in touch"):
+        actions.approve(fan["id"], "me", later)
+    beat(actions, later)
     steps = actions.approve(fan["id"], "me", later)["actions"]
 
     # Nobody claims the first step: it expires, and the plan is dropped.
@@ -390,7 +410,11 @@ def test_guards(tmp_path):
         actions.approve(remedy["id"], "me", later + timedelta(hours=2))
     next_day = later + timedelta(days=1, hours=1)
     events.insert([ev(next_day - timedelta(minutes=3), "sensor.power", value=300.0)], dedupe=False)
+    beat(actions, next_day)
     (action,) = actions.approve(remedy["id"], "me", next_day)["actions"]
+    # A connector may only claim what it registered for.
+    with pytest.raises(ActionError, match="has not registered"):
+        actions.claim(action["id"], "stranger", next_day)
     actions.claim(action["id"], "ha", next_day)
     assert actions.tick(next_day + timedelta(seconds=TTL + 5)) == 1
     assert meta.get_action(action["id"])["status"] == "failed"
@@ -414,6 +438,14 @@ def test_guards(tmp_path):
         }
     )
     beliefs.evaluate(set2, next_day)
+    # What can be carried out follows the connectors in touch.
+    assert rec(meta, set2, "test", "valve")["executable"]
+    after = next_day + timedelta(days=1)
+    assert actions.planner.refresh_executable(after) >= 1
+    assert not rec(meta, set2, "test", "valve")["executable"]
+    beat(actions, after)
+    assert actions.planner.refresh_executable(after) >= 1
+    assert rec(meta, set2, "test", "valve")["executable"]
     with pytest.raises(ActionError, match="has not seen the state"):
         actions.approve(rec(meta, set2, "test", "valve")["id"], "me", next_day)
     events.close()
@@ -464,7 +496,26 @@ def test_api_flow(tmp_path):
             },
         )
         (r,) = c.get("/v1/recommendations", headers=me).json()
-        assert r["kind"] == "test" and r["executable"] is True
+        # Nothing has said it can switch the fan, so nothing can be approved.
+        assert r["kind"] == "test" and r["executable"] is False
+        assert c.post(f"/v1/recommendations/{r['id']}/approve", headers=me).status_code == 409
+        spec = {"system": "home_assistant", "version": "1.2", "parts": ["events", "actions"]}
+        bad = c.post(
+            "/v1/connectors",
+            headers=ha,
+            json={**spec, "capabilities": [{"operation": "fly", "entities": ["*"]}]},
+        )
+        assert bad.status_code == 422
+        caps = [{"operation": "set_state", "entities": ["fan.*"]}]
+        known = c.post("/v1/connectors", headers=ha, json={**spec, "capabilities": caps}).json()
+        assert known["name"] == "ha" and known["online"] and known["capabilities"] == caps
+        assert [x["name"] for x in c.get("/v1/connectors", headers=me).json()] == ["ha"]
+        assert c.get("/v1/health", headers=me).json()["connectors"] == {"ha": "online"}
+        contract = c.get("/v1/contract", headers=me).json()
+        assert "set_state" in {o["name"] for o in contract["operations"]}
+        assert "switch" in contract["entity_kinds"]["physical"] and "actions" in contract["parts"]
+        (r,) = c.get("/v1/recommendations", headers=me).json()
+        assert r["executable"] is True
 
         begin = now - timedelta(hours=1)  # so that the first step is already due
         plan = c.post(f"/v1/recommendations/{r['id']}/approve", headers=me, json={"start": begin.isoformat()})

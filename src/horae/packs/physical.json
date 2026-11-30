@@ -1,6 +1,6 @@
 {
-  "name": "hvac",
-  "description": "Heating, cooling and the things in a home that affect them.",
+  "name": "physical",
+  "description": "Physical systems: heating and cooling, and the things in a building that affect them.",
   "levers": [
     {
       "id": "opening",
@@ -10,6 +10,9 @@
           "binary_sensor.*door*",
           "binary_sensor.*window*",
           "cover.*"
+        ],
+        "entity_kind": [
+          "opening"
         ]
       },
       "how": "Open or close it by hand.",
@@ -29,6 +32,9 @@
           "fan.*",
           "light.*",
           "input_boolean.*"
+        ],
+        "entity_kind": [
+          "switch"
         ]
       },
       "how": "Switch it on or off.",
@@ -44,7 +50,8 @@
         "off"
       ],
       "blast_radius": "One device, for the length of the test.",
-      "max_per_day": 2
+      "max_per_day": 2,
+      "operation": "set_state"
     },
     {
       "id": "thermostat",
@@ -52,11 +59,20 @@
         "kind": "state",
         "entity": [
           "climate.*"
+        ],
+        "entity_kind": [
+          "thermostat"
         ]
       },
       "how": "Set the thermostat mode by hand.",
       "effort": 2,
       "risk": "medium: affects comfort while the test runs"
     }
-  ]
+  ],
+  "kinds": {
+    "opening": "A door, window or cover that is open or closed.",
+    "switch": "A device that is on or off: a switch, fan, light or toggle.",
+    "thermostat": "A controller with modes and a setpoint.",
+    "sensor": "Something that only reports."
+  }
 }

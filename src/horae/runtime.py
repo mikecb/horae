@@ -15,6 +15,7 @@ from horae import llm, packs
 from horae.act import Actions
 from horae.belief.service import Beliefs
 from horae.config import Settings
+from horae.connectors import Connectors
 from horae.decide import Planner
 from horae.detect import DetectConfig, Detector
 from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
@@ -72,8 +73,12 @@ class Runtime:
         self._detect: asyncio.Task | None = None
         self.beliefs = Beliefs(self.events, self.meta, settings.bucket_seconds, settings.history_days)
         self._believe: asyncio.Task | None = None
-        self.levers = packs.load(Path(settings.packs_dir) if settings.packs_dir else None)
+        packs_dir = Path(settings.packs_dir) if settings.packs_dir else None
+        self.levers = packs.load(packs_dir)
+        self.entity_kinds = packs.kinds(packs_dir)
         self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
+        self.connectors = Connectors(self.meta)
+        self.planner.connectors = self.connectors
         self.objectives = Objectives(self.meta, self.beliefs.ctx)
         self.planner.objectives = self.objectives
         self._objectives: asyncio.Task | None = None
@@ -181,6 +186,8 @@ class Runtime:
             await asyncio.sleep(30)
             try:
                 await self.write(self.actions.tick, datetime.now(UTC))
+                # A connector that has gone quiet can no longer be counted on.
+                await self.write(self.planner.refresh_executable, datetime.now(UTC))
             except Exception:
                 log.exception("checking for overdue actions failed")
 

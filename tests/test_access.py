@@ -40,8 +40,9 @@ def test_every_route_has_a_role(tmp_path):
     changing = {k for k in published if k[0] not in ("GET", "HEAD")}
     assert sorted(changing - set(mapped)) == []  # nothing that changes things is unassigned
     assert sorted(set(mapped) - published) == []  # no mapping has outlived its route
-    assert set(ROUTE_ROLES.values()) == set(ROLES) - {"read"}
-    assert role_for("POST", "/v1/something-new") is None and role_for("GET", "/v1/anything") == "read"
+    assert {r for (m, p) in ROUTE_ROLES for r in role_for(m, p)} == set(ROLES) - {"read"}
+    assert role_for("POST", "/v1/something-new") == () and role_for("GET", "/v1/anything") == ("read",)
+    assert role_for("POST", "/v1/connectors") == ("ingest", "execute")
 
 
 def test_roles_are_enforced(tmp_path):
@@ -63,6 +64,21 @@ def test_roles_are_enforced(tmp_path):
         assert c.post("/v1/events", json=event(), headers=bearer("t-ingest")).status_code == 200
         denied = c.get("/v1/events", headers=bearer("t-ingest"))
         assert denied.status_code == 403 and "lacks the read role" in denied.json()["detail"]
+
+        # It may say it is there, but not that it can carry anything out.
+        spec = {"system": "unifi", "parts": ["events"]}
+        assert c.post("/v1/connectors", json=spec, headers=bearer("t-ingest")).json()["name"] == "connector"
+        acting = {
+            "system": "unifi",
+            "parts": ["actions"],
+            "capabilities": [{"operation": "isolate", "entities": ["host.*"]}],
+        }
+        refused = c.post("/v1/connectors", json=acting, headers=bearer("t-ingest"))
+        assert refused.status_code == 403 and "execute" in refused.json()["detail"]
+        assert c.post("/v1/connectors", json=acting, headers=bearer("t-agent")).status_code == 200
+        for token in ("t-read", "t-me"):
+            denied = c.post("/v1/connectors", json=spec, headers=bearer(token))
+            assert denied.status_code == 403 and "ingest or execute" in denied.json()["detail"]
 
         # A dashboard may look, and nothing else.
         assert c.get("/v1/events", headers=bearer("t-read")).status_code == 200

@@ -157,18 +157,18 @@ def test_levers_come_from_packs(tmp_path):
     )
     assert planner.lever_for({"kind": "state", "entity": "fan.attic", "state": "on"}).id == "switchable"
     rollback = planner.lever_for({"kind": "after", "time": "2026-11-01T00:00:00+00:00"})
-    assert rollback.one_sided and rollback.pack == "network"
+    assert rollback.one_sided and rollback.pack == "reliability"
     # Nothing declares how to cause a log line, an anomaly or a sensor reading.
     assert planner.lever_for({"kind": "event", "template_id": 4}) is None
     assert planner.lever_for({"kind": "state", "entity": "sensor.outdoor", "state": "x"}) is None
 
     (tmp_path / "mine.json").write_text(
-        '{"name": "hvac", "levers": [{"id": "valve", "match": {"kind": "state", "entity": ["valve.*"]},'
+        '{"name": "physical", "levers": [{"id": "valve", "match": {"kind": "state", "entity": ["valve.*"]},'
         ' "how": "Turn it.", "effort": 3, "risk": "low"}]}'
     )
     replaced = packs.load(tmp_path)
-    assert {lv.id for lv in replaced if lv.pack == "hvac"} == {"valve"}  # same name replaces
-    assert any(lv.pack == "network" for lv in replaced)
+    assert {lv.id for lv in replaced if lv.pack == "physical"} == {"valve"}  # same name replaces
+    assert any(lv.pack == "reliability" for lv in replaced)
 
 
 def test_recommends_tests_and_remedies_with_reasons(house):
@@ -187,7 +187,7 @@ def test_recommends_tests_and_remedies_with_reasons(house):
         ("remedy", "Turn Pump off."),
     }  # and nothing for the roam hypothesis: no lever can cause a log line
     test = found[("test", "Test whether Pump is a cause")]
-    assert test["hypothesis_id"] == pump["id"] and test["lever"] == "hvac/switchable"
+    assert test["hypothesis_id"] == pump["id"] and test["lever"] == "physical/switchable"
     assert test["effort"] == 1 and test["risk"] == "low"
     assert test["posterior_at"] == pump["posterior"]
     assert test["expected_information_bits"] >= 0.05 and test["chance_decisive"] > 0.7
@@ -317,7 +317,7 @@ def test_unexplained_effect_and_rollback(tmp_path):
     # A change can be undone but not re-applied, so its test is one-sided.
     test = found.get(("test", "Test whether the change is a cause"))
     if test:
-        assert test["lever"] == "network/rollback" and test["plan"]["windows_held"] == 0
+        assert test["lever"] == "reliability/rollback" and test["plan"]["windows_held"] == 0
         assert test["effort"] == 4 and "Undo the change" in test["plan"]["steps"]
 
     update = hyp(meta, set_id, "since the update")
@@ -404,4 +404,4 @@ def test_api_flow(tmp_path):
         assert c.get("/v1/recommendations/999").status_code == 404
         assert c.post("/v1/recommendations/999/accept").status_code == 404
         levers = c.get("/v1/levers").json()
-        assert {"hvac", "network"} == {lv["pack"] for lv in levers}
+        assert {"physical", "reliability"} == {lv["pack"] for lv in levers}

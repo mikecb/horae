@@ -43,7 +43,7 @@ allowed actions, which live in *domain packs*.
 | Host | The core runs on a NAS that doubles as a remote dev box, and holds the Claude Code login. It is a 2.13 GHz Intel Celeron with 8 GB of memory and no GPU, running Ubuntu Server. |
 | Model hosting | The GPU is on a separate machine, so all model inference is reached over the network (section 6.4). |
 | LLM providers | Anthropic for hosted models, preferably on a subscription by running through Claude Code, otherwise by API key. Ollama is supported as a local option. Event data may leave the site. |
-| Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/integrations/home-assistant.md`; this repository has no Home Assistant dependency. |
+| Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/connectors/home-assistant.md`; this repository has no Home Assistant dependency. |
 | Language | Python, with a rewrite of hot paths later if performance requires. |
 | Time-series model | TimesFM, behind a forecaster interface. |
 | World model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). It predicts; it does not choose. |
@@ -621,9 +621,11 @@ Stage 2 is built for levers a pack marks as actuated, and is off unless
 - **Approval is per plan, not per action.** The plan's actions are listed in full
   before anything happens, and one approval covers them. Asking for a separate
   approval of each of the seven steps of a test would train people to click through.
-- **Horae publishes; a client acts.** Actions are abstract (`set_state` of an entity
-  to a state). The client claims, carries out and reports, and applies its own
-  allow-list. Horae holds no credentials.
+- **Horae publishes; a client acts.** An action asks for one typed operation from a
+  fixed list, each with a defined undo (section 8.4). The client claims, carries out
+  and reports, and applies its own allow-list. Horae holds no credentials. A plan is
+  approved only if a connector in touch has registered that operation for the entity,
+  and only such a connector may claim it.
 - **Tests are randomized and self-recording.** The on and off windows are shuffled,
   aligned to window boundaries, and each held stretch becomes an intervention record,
   so an approved test ends in an interventional verdict without anyone reporting it.
@@ -636,8 +638,7 @@ Stage 2 is built for levers a pack marks as actuated, and is off unless
   restores.
 - **Audit**: an append-only log of who approved, claimed, reported, cancelled and
   halted. Tokens can be named so that clients are told apart.
-- **Not built:** stage 3 (acting without approval), roles that separate who may
-  approve from who may carry out, multi-state devices such as thermostats, and
+- **Not built:** stage 3 (acting without approval), multi-state devices such as thermostats, and
   detecting a device being changed by hand during a test.
 
 ### 7.2 Roles, and agents from outside
@@ -736,8 +737,10 @@ the network, not about the equipment.
 
 Packs are JSON files of *levers*. A lever matches a kind of condition (and optionally
 entity patterns) and states how it is set, the effort, the risk, whether it can only
-be undone, and the remedy to suggest. The `hvac` pack covers openings, switchable
-devices and thermostats; the `network` pack covers undoing a change. Hypothesis
+be undone, and the remedy to suggest. The `physical` pack covers openings, switchable
+devices and thermostats; the `reliability` pack covers undoing a change. Each pack
+also lists its kinds of entity, and a lever matches an entity by the kind its
+connector declared or, failing that, by the shape of its id. Hypothesis
 templates, priors from base rates, and a hand-written equipment-to-room topology are
 not in the packs yet.
 
@@ -767,15 +770,40 @@ and not a change to the core.
 | Panther | Alerts | None | None | None | Security |
 | CrowdStrike | Detections | Hosts | None | Contain a host | Security |
 
-Three things make this cheap to extend, none built yet:
+Three things make this cheap to extend:
 
 1. **A connector kit**: a small library with what every connector needs (batching,
    retry, back-fill, the stream, the action loop), so a new one is mostly mapping.
-2. **A wider operation list.** The only operation today is setting an entity's state.
-   Typed operations such as scale, restart, revert a change and isolate a host are
-   needed, each with a required undo.
+2. **A wider operation list.** Typed operations such as scale, restart, revert a
+   change and isolate a host, each with a required undo.
 3. **Connectors register what they can do**, so a recommendation is marked executable
    only if a connected system can carry it out.
+
+**As built.** The contract is `docs/connectors/README.md`, and `GET /v1/contract`
+serves its lists.
+
+- *Operations* (`operations.py`): `set_state`, `set_value` and `scale` are undone by
+  the same operation with the value from before; `isolate` and `release`, and
+  `revert_change` and `reapply_change`, undo each other; `restart` has no undo and so
+  is in the contract but can never be planned. A lever names the operation it needs.
+  The built-in levers still only use `set_state`: the others have no lever, and
+  nothing has carried one out.
+- *Registration* (`connectors.py`): a connector posts its system, version, parts and
+  capabilities (operation and entity patterns) and repeats it as a heartbeat. After
+  fifteen minutes of silence it is not counted on. `executable` follows the connectors
+  in touch, refreshed when one registers and every 30 seconds; approval checks again.
+  Claiming rests on what was registered, not on the heartbeat, so that a restore is
+  never held up by a missed one.
+- *Kit* (`kit/`, the package `horae-kit`): client, forwarder, back-fill, action loop
+  and a `Connector` that ties them together. It shares no code with the core and is
+  tested against a real server.
+- *Packs* were renamed from `hvac` and `network` to `physical` and `reliability`, and
+  list entity kinds. A site with its own pack of the old name keeps working, but it no
+  longer replaces the built-in one.
+- *Home Assistant* is one page under the contract.
+- *Not built:* connectors other than Home Assistant's; levers for the new operations;
+  templates for objectives and hypotheses in packs; any check that a connector's
+  claimed version or system is true, beyond its token.
 
 Packs are vocabularies, not silos. A thermostat going offline is a network event, and
 the value is in seeing across them. Separation is the job of sites (section 4.7).
@@ -842,7 +870,7 @@ external integration depends on it.
 The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
 back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
 recommendations, interventions, actions, the audit log, the event stream, objectives,
-outcomes, entities,
+outcomes, connectors, entities,
 relations and health exist today. No row below is provisional any longer.
 
 | Area | Provisional path | Purpose |
@@ -861,6 +889,7 @@ relations and health exist today. No row below is provisional any longer.
 | Interventions | `/v1/interventions` | Report a stretch in which a condition was deliberately held on or off. |
 | Action requests | `/v1/recommendations/{id}/approve`, `/v1/actions`, `/v1/audit` | Approve a plan; list, claim and report its actions; halt everything; read the audit log. |
 | Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about anomalies, tests, recommendations and actions without polling. Events are notices carrying ids, not records, and are not replayed. |
+| Connectors | `/v1/connectors`, `GET /v1/contract` | A connector registers its system, parts and what it can carry out; read who is in touch, and the contract's parts, entity kinds and operations. |
 | Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
 
 Horae never reaches into the target system. At stage 2 and beyond it publishes an
@@ -887,7 +916,7 @@ Authentication is a bearer token per client.
    (section 6.5, steps 1 and 2). No GPU or new data needed.
 8. **Sites and roles** (done): one runtime and one set of stores per site; tokens that
    carry a site and roles; every route mapped to a role (sections 4.7 and 7.2).
-9. **Connectors**: the contract, a connector kit, typed operations with undo, and
+9. **Connectors** (done): the contract, a connector kit, typed operations with undo, and
    connectors registering what they can do; the Home Assistant brief reduced to one
    page under it (section 8.4).
 10. **Agents**: a model-context-protocol server over the API, with read, propose and
