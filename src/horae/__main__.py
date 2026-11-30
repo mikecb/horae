@@ -6,7 +6,6 @@ import argparse
 import json
 import logging
 import os
-import secrets
 import sys
 import time
 
@@ -17,7 +16,7 @@ LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 def _serve() -> int:
     settings = Settings.from_env()
-    if not settings.tokens and not settings.auth_disabled:
+    if not settings.tokens and not settings.auth_disabled and not settings.access_file:
         print(
             "No API tokens configured. Set HORAE_TOKENS (create one with `horae token`), "
             "or set HORAE_AUTH_DISABLED=1 for local development.",
@@ -27,11 +26,17 @@ def _serve() -> int:
 
     import uvicorn
 
+    from horae.access import AccessError
     from horae.api import create_app
 
     logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
+    try:
+        app = create_app(settings)
+    except AccessError as exc:
+        print(exc, file=sys.stderr)
+        return 2
     # Stream clients hold their connections open, so do not wait on them forever.
-    uvicorn.run(create_app(settings), host=settings.host, port=settings.port, timeout_graceful_shutdown=5)
+    uvicorn.run(app, host=settings.host, port=settings.port, timeout_graceful_shutdown=5)
     return 0
 
 
@@ -92,7 +97,10 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="run the Horae core")
     sub.add_parser("worker", help="run the forecast server (on the GPU machine)")
-    sub.add_parser("token", help="print a new random bearer token")
+    t = sub.add_parser("token", help="print a new random bearer token")
+    t.add_argument("--name", help="name it, and also print its entry for the access file")
+    t.add_argument("--site", default="default", help="the site the token belongs to")
+    t.add_argument("--roles", default="read", help="comma-separated: read, ingest, propose, execute, approve")
     r = sub.add_parser(
         "replay",
         help="run detection over stored history on a running Horae (HORAE_URL, HORAE_TOKENS)",
@@ -113,7 +121,18 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "token":
-        print(secrets.token_urlsafe(32))
+        from horae.access import AccessError, new_token
+
+        try:
+            token, entry = new_token(args.name, args.site, [r for r in args.roles.split(",") if r])
+        except AccessError as exc:
+            print(exc, file=sys.stderr)
+            return 2
+        print(token)
+        if entry:
+            # The entry holds only the token's hash, so the file is not a secret.
+            print('Add this to the "tokens" list in the access file:', file=sys.stderr)
+            print(json.dumps(entry), file=sys.stderr)
         return 0
     if args.command == "worker":
         return _worker()

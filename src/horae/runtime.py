@@ -33,8 +33,9 @@ T = TypeVar("T")
 
 
 class Runtime:
-    def __init__(self, settings: Settings):
+    def __init__(self, settings: Settings, site: str = "default"):
         self.settings = settings
+        self.site = site
         settings.data_dir.mkdir(parents=True, exist_ok=True)
         self.events = EventStore(
             settings.data_dir / "events.duckdb",

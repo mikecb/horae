@@ -175,6 +175,8 @@ What keeps this safe:
   and halt with who did it. Give each client its own token, written `name:token` in
   `HORAE_TOKENS`, so the log can tell them apart.
 
-Limits worth knowing: any valid token can both approve and carry out, so separation
-between you and the integration rests on the integration asking you first. And Horae
-cannot see someone flipping the device by hand in the middle of a test window.
+Limits worth knowing: a token may be given both the `approve` and the `execute` role,
+as the Home Assistant integration is, and then separation rests on that client asking
+you first. Give an autonomous agent `execute` without `approve`
+([Sites, tokens and roles](access.md)). And Horae cannot see someone flipping the
+device by hand in the middle of a test window.

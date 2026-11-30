@@ -77,6 +77,7 @@ concludes.
 | [Detection](docs/detection.md) | Series, anomalies, replaying history to tune detection, the optional forecast server |
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
+| [Sites, tokens and roles](docs/access.md) | Keeping unrelated systems apart, and limiting what each client may do |
 | [Event stream](docs/stream.md) | Hearing about changes without polling |
 | [Configuration](docs/configuration.md) | Every setting and its default |
 | [Design](design.md) | Why it is built this way, and what is and is not built |

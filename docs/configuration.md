@@ -30,6 +30,7 @@ Set through environment variables.
 | `HORAE_LLM_MODEL` | backend default | Model name or alias. Required for `ollama`. |
 | `HORAE_LLM_MAX_PER_HOUR` | `6` | Cap on LLM calls. |
 | `HORAE_OLLAMA_URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
+| `HORAE_ACCESS_FILE` | none | A JSON file of further sites and tokens with limited roles. See [Sites, tokens and roles](access.md). |
 | `HORAE_ACTIONS` | `off` | `approve` lets a client carry out plans a person has approved. |
 | `HORAE_PACKS_DIR` | none | Directory of extra domain packs. A pack with a built-in pack's name replaces it. |
 

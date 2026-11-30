@@ -55,6 +55,9 @@ class Settings:
     # Whether Horae may ask a client to act: "off", or "approve" (each plan needs a
     # person's approval first).
     actions: str = "off"
+    # A JSON file naming further sites and tokens with limited roles. Empty means one
+    # site, and the tokens above with every role.
+    access_file: str = ""
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -89,4 +92,5 @@ class Settings:
             ollama_url=env.get("HORAE_OLLAMA_URL", "http://127.0.0.1:11434"),
             packs_dir=env.get("HORAE_PACKS_DIR", ""),
             actions=env.get("HORAE_ACTIONS", "off"),
+            access_file=env.get("HORAE_ACCESS_FILE", ""),
         )

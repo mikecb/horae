@@ -19,6 +19,7 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 ## Layout
 
 - `src/horae/api/` – the HTTP API, the only way in or out besides syslog.
+- `src/horae/access.py` – tokens, their roles and sites, and the role each route needs.
 - `src/horae/store/` – DuckDB for events, SQLite for everything else.
 - `src/horae/ingest/`, `normalize.py`, `pipeline.py` – ingest and log templates.
 - `src/horae/series.py`, `forecast/`, `detect.py`, `replay.py` – detection.
@@ -42,6 +43,11 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - Objectives are ranked, never summed or converted into one another. A limit is not
   traded against anything. Objectives rank what may be recommended; they never
   permit an action that levers, approval and limits would not.
+- Sites are kept apart by construction: one runtime and one set of stores per site,
+  chosen by the token. Never add a path by which one site's data, or anything
+  learned from it, reaches another.
+- Every route that changes something needs an entry in `ROUTE_ROLES`. An agent's
+  token is never given the approve role.
 - The LLM proposes and explains. It never computes a probability or decides that a
   hypothesis is true, and it is given no tools.
 - Evidence from watching is labelled observational. Only a deliberate test makes a

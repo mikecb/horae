@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import math
-import secrets
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -14,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from horae import __version__
+from horae.access import DEFAULT_SITE, Access, Grant, role_for
 from horae.act import ActionError
 from horae.belief.models import (
     Action,
@@ -61,38 +61,44 @@ from horae.stream import MAX_SUBSCRIBERS
 _bearer = HTTPBearer(auto_error=False)
 
 
-def _runtime(request: Request) -> Runtime:
-    return request.app.state.runtime
-
-
 def _authorize(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
-) -> None:
-    settings: Settings = request.app.state.runtime.settings
-    request.state.actor = "anonymous"
-    if settings.auth_disabled:
-        return
-    presented = credentials.credentials.encode() if credentials else b""
-    # Compare against every token so timing does not reveal which one matched.
-    ok = False
-    for entry in settings.tokens:
-        # A token may be written "name:token"; the name is who the audit log
-        # says acted.
-        name, _, token = entry.rpartition(":")
-        if secrets.compare_digest(presented, token.encode()):
-            ok = True
-            request.state.actor = name or "client"
-    if not ok:
-        raise HTTPException(
-            status.HTTP_401_UNAUTHORIZED,
-            "missing or invalid bearer token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+) -> Grant:
+    """Work out who is asking, and refuse what their roles do not cover."""
+    access: Access = request.app.state.access
+    if access.settings.auth_disabled:
+        grant = access.anonymous
+    else:
+        grant = access.check(credentials.credentials) if credentials else None
+        if grant is None:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED,
+                "missing or invalid bearer token",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+    route = request.scope.get("route")
+    needed = role_for(request.method, getattr(route, "path", ""))
+    if needed is None:
+        # Nobody has said who this route is for, so it is for no one.
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "this route has not been assigned a role")
+    if needed not in grant.roles:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"this token lacks the {needed} role")
+    request.state.grant = grant
+    return grant
 
 
-def _actor(request: Request) -> str:
-    return request.state.actor
+Who = Annotated[Grant, Depends(_authorize)]
+
+
+def _runtime(request: Request, grant: Who) -> Runtime:
+    """The runtime of the caller's own site. The site comes from the token,
+    never from the request, so one site cannot ask for another's data."""
+    return request.app.state.sites[grant.site]
+
+
+def _actor(grant: Who) -> str:
+    return grant.name
 
 
 Rt = Annotated[Runtime, Depends(_runtime)]
@@ -111,15 +117,22 @@ async def _forecast_server_status(rt: Runtime) -> dict[str, Any]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
 
+    access = Access(settings)
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        runtime = Runtime(settings)
-        app.state.runtime = runtime
-        await runtime.start()
+        # One runtime per site: its own stores, detector, hypotheses and plans.
+        sites: dict[str, Runtime] = {}
+        app.state.sites = sites
         try:
+            for name, site_settings in access.site_settings.items():
+                sites[name] = Runtime(site_settings, name)
+                await sites[name].start()
+            app.state.runtime = sites[DEFAULT_SITE]
             yield
         finally:
-            await runtime.stop()
+            for runtime in sites.values():
+                await runtime.stop()
 
     app = FastAPI(
         title="Horae",
@@ -129,6 +142,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/v1/docs",
         redoc_url=None,
     )
+
+    app.state.access = access
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
@@ -726,6 +741,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
+    # Who am I
+
+    @v1.get("/whoami", tags=["health"])
+    async def whoami(grant: Who) -> dict[str, Any]:
+        """The name, site and roles of the token in use."""
+        return {"name": grant.name, "site": grant.site, "roles": sorted(grant.roles)}
+
     # Health
 
     @v1.get("/health", tags=["health"])
@@ -738,6 +760,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {
             "status": "ok",
             "version": __version__,
+            "site": rt.site,
             "events": {
                 "count": stats["count"],
                 "last_received": last,
