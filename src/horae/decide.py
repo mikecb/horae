@@ -111,7 +111,10 @@ class Planner:
         entity = condition.get("entity")
         found = self.meta.get_entity(entity) if entity and self.meta else None
         kind = (found or {}).get("kind")
-        return next((lv for lv in self.levers if lv.fits(condition, kind)), None)
+        # What a connector said a thing is outranks what its id happens to look
+        # like: a motion sensor on a door is not a door.
+        declared = next((lv for lv in self.levers if lv.fits(condition, kind, by_kind=True)), None)
+        return declared or next((lv for lv in self.levers if lv.fits(condition, kind)), None)
 
     def can_be_carried_out(self, lever: Lever, condition: dict[str, Any], now: datetime) -> bool:
         """Whether a client could do this if a person approved it: actions are

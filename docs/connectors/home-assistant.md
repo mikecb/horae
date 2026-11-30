@@ -38,6 +38,9 @@ minutes, and whenever the allow-list changes.
 | Any other state, including `unavailable` and `unknown` | `state` |
 | `switch`, `fan`, `light`, `input_boolean` | entity kind `switch` |
 | `cover`, and `binary_sensor` of class door, window, opening, garage door | kind `opening` |
+| `binary_sensor` of class motion, occupancy or presence | kind `motion` |
+| `binary_sensor` of class tamper; of class moisture | kind `tamper`; kind `leak` |
+| `lock`; `siren`; `camera` and its detection sensors | kind `lock`; `siren`; `camera` |
 | `climate` | kind `thermostat`; send current and target temperature, mode, action, fan mode and humidity as attributes |
 | `sensor`, other `binary_sensor` | kind `sensor` |
 | Device, area, integration, MAC and IP address | entity attributes; area as a `located_in` relation |
@@ -45,7 +48,8 @@ minutes, and whenever the allow-list changes.
 | Errors and warnings from the system log; config entry setup failures | `message` with `severity` |
 
 Home Assistant does not know which unit serves which room. That is declared in Horae.
-UniFi entities Home Assistant already has are forwarded like any others; UniFi syslog
+UniFi entities Home Assistant already has are forwarded like any others, Protect's
+included ([what Protect maps to](unifi-protect.md)); never forward camera images; UniFi syslog
 goes to Horae directly.
 
 ## Back-fill

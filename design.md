@@ -815,7 +815,8 @@ the network, not about the equipment.
 Packs are JSON files of *levers*. A lever matches a kind of condition (and optionally
 entity patterns) and states how it is set, the effort, the risk, whether it can only
 be undone, and the remedy to suggest. The `physical` pack covers openings, switchable
-devices and thermostats; the `reliability` pack covers undoing a change. Each pack
+devices and thermostats; the `reliability` pack covers undoing a change; the
+`security` pack covers physical security (section 8.5). Each pack
 also lists its kinds of entity, and a lever matches an entity by the kind its
 connector declared or, failing that, by the shape of its id. Hypothesis
 templates, priors from base rates, and a hand-written equipment-to-room topology are
@@ -841,6 +842,7 @@ and not a change to the core.
 |---|---|---|---|---|---|
 | Home Assistant | Yes | Yes | Yes | Switch devices | Physical |
 | UniFi | Yes | Yes | Some | None | Reliability |
+| UniFi Protect | Sensors, cameras, doorbells | Devices and areas | Firmware, arming | None | Security, physical |
 | GitHub | Workflow runs | Repositories, services | Merges, deploys | Revert, re-run | Reliability |
 | Terraform | Applies | The state graph | Plan diffs | Roll back | Reliability |
 | AWS | Metrics, logs | Resource graph | CloudTrail | Scale, restart | Reliability, security |
@@ -885,7 +887,7 @@ serves its lists.
 Packs are vocabularies, not silos. A thermostat going offline is a network event, and
 the value is in seeing across them. Separation is the job of sites (section 4.7).
 
-### 8.5 Security operations (later)
+### 8.5 Security operations
 
 Deferred because the data is adversarial (an attacker can shape the evidence) and
 ground truth is scarce. The core should not assume benign data: evidence carries its
@@ -901,6 +903,25 @@ is recorded for a switch. To be worked out when the security pack is built:
 - an exercise as a planned, approved intervention with a scope and a window;
 - telling its traffic apart from the real thing, so one is not mistaken for the other;
 - the same for load tests and fault injection in the reliability pack.
+
+**As built: physical security.** The `security` pack exists and so far covers
+physical security only, the part a home has: kinds for motion sensors, cameras and
+what they recognise, doorbells, locks, sirens, tamper and leak reports. A door contact
+stays an `opening` in the physical pack, since one thing has one kind and packs are
+vocabularies. A declared kind now outranks the shape of an id when a lever is chosen.
+
+- Its levers are a walk test of a motion sensor, a lock and a siren, and none is
+  actuated: a plan never unlocks a door or sounds a siren. A leak or a tamper report
+  has no lever, because nothing can set it.
+- The walk test is this domain's deliberate test in its simplest form: the stimulus is
+  a person walking, reported as an intervention like any other.
+- UniFi Protect is the first system mapped onto it (`docs/connectors/unifi-protect.md`),
+  either through Home Assistant or by a connector of its own. The connector is a brief,
+  not code, and has not been run against a controller. It sends no images, faces or
+  plates.
+- *Not built:* network and host security (detections, containment); exercises with a
+  scope and a window; weighting a source by how far it can be trusted; templates for
+  security objectives such as camera availability.
 
 ## 9. Evaluation
 

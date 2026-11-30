@@ -102,7 +102,26 @@ def test_a_lever_fits_by_the_kind_a_connector_declared(tmp_path):
     assert planner.lever_for(held("contact-3")).id == "opening"
     # Ids shaped like Home Assistant's still match with nothing declared.
     assert planner.lever_for(held("fan.attic")).id == "switchable"
-    assert set(packs.kinds()) == {"physical", "reliability"} and "switch" in packs.kinds()["physical"]
+    assert set(packs.kinds()) == {"physical", "reliability", "security"}
+    assert "switch" in packs.kinds()["physical"]
+
+    # Physical security: what watches and secures a place.
+    assert {"motion", "camera", "lock", "siren", "tamper", "leak"} <= set(packs.kinds()["security"])
+    assert planner.lever_for(held("binary_sensor.hall_motion")).id == "walk_test"
+    # A motion sensor on a door looks like a door by its id, until it is declared.
+    assert planner.lever_for(held("binary_sensor.front_door_motion")).id == "opening"
+    meta.upsert_entities([{"id": "binary_sensor.front_door_motion", "kind": "motion", "source": "protect"}])
+    assert planner.lever_for(held("binary_sensor.front_door_motion")).id == "walk_test"
+    meta.upsert_entities([{"id": "protect-lock-1", "kind": "lock", "source": "protect"}])
+    unlocked = {"kind": "state", "entity": "protect-lock-1", "state": "unlocked"}
+    lock = planner.lever_for(unlocked)
+    assert lock.id == "lock" and lock.remedy_for(unlocked) == "Lock {name}."
+    # Nothing in this pack is set by a client: a lock is not unlocked, nor a siren
+    # sounded, by a plan. A leak or a tamper report cannot be set at all, so has no lever.
+    security = [lv for lv in packs.load() if lv.pack == "security"]
+    assert security and not any(lv.actuated for lv in security)
+    meta.upsert_entities([{"id": "protect-leak-1", "kind": "leak", "source": "protect"}])
+    assert planner.lever_for(held("protect-leak-1")) is None
     meta.close()
 
 

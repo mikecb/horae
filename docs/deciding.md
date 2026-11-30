@@ -41,8 +41,9 @@ back an update, counts as a weaker *reversal* test.
 
 **Horae cannot invent an action.** A test or remedy is only recommended if a domain
 pack declares a *lever* matching the hypothesis's condition. The built-in packs cover
-doors, windows, switches, fans, lights and thermostats (`physical`) and undoing a
-change (`reliability`). A lever matches an entity by the kind its connector declared
+doors, windows, switches, fans, lights and thermostats (`physical`), undoing a
+change (`reliability`), and walk-testing a motion sensor, locks and sirens
+(`security`, all by hand). A lever matches an entity by the kind its connector declared
 for it, or failing that by the shape of its id. `GET /v1/levers` lists them, including
 which a client may be asked to set. To add or replace packs, put JSON files shaped
 like those in `src/horae/packs/` in a directory and set `HORAE_PACKS_DIR`.

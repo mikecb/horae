@@ -40,15 +40,18 @@ class Lever:
             return None
         return self.states[1 - self.states.index(state)]
 
-    def fits(self, condition: dict[str, Any], entity_kind: str | None = None) -> bool:
+    def fits(self, condition: dict[str, Any], entity_kind: str | None = None, by_kind: bool = False) -> bool:
         """Whether this lever sets the condition. An entity matches by its kind,
-        as its connector declared it, or failing that by the shape of its id."""
+        as its connector declared it, or failing that by the shape of its id.
+        With ``by_kind``, only a match on the declared kind counts."""
         if condition.get("kind") != self.match.get("kind"):
             return False
         patterns, kinds = self.match.get("entity"), self.match.get("entity_kind")
-        if patterns is None and kinds is None:
-            return True
         if kinds and (entity_kind or "").lower() in kinds:
+            return True
+        if by_kind:
+            return False
+        if patterns is None and kinds is None:
             return True
         entity = condition.get("entity") or ""
         return any(fnmatchcase(entity, p) for p in patterns or [])

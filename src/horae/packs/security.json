@@ -1,0 +1,68 @@
+{
+  "name": "security",
+  "description": "Physical security: who and what is on the premises, and the devices that watch and secure it.",
+  "kinds": {
+    "motion": "A sensor that reports movement or presence in a space.",
+    "camera": "A camera, including what it recognises: a person, a vehicle, a package, an animal.",
+    "doorbell": "A doorbell, and the rings it reports.",
+    "lock": "A lock that is locked or unlocked.",
+    "siren": "A siren or alarm sounder that is on or off.",
+    "tamper": "A report that a device was opened, moved or covered.",
+    "leak": "A sensor that reports water where it should not be."
+  },
+  "levers": [
+    {
+      "id": "walk_test",
+      "match": {
+        "kind": "state",
+        "entity": [
+          "binary_sensor.*motion*",
+          "binary_sensor.*occupancy*",
+          "binary_sensor.*presence*"
+        ],
+        "entity_kind": [
+          "motion"
+        ]
+      },
+      "how": "Walk through what it covers for the stretches it should detect, and keep everyone out for the rest.",
+      "effort": 2,
+      "risk": "low: say beforehand that it is a test, so that nobody acts on the alerts"
+    },
+    {
+      "id": "lock",
+      "match": {
+        "kind": "state",
+        "entity": [
+          "lock.*"
+        ],
+        "entity_kind": [
+          "lock"
+        ]
+      },
+      "how": "Lock or unlock it by hand.",
+      "effort": 2,
+      "risk": "medium: an unlocked door is unlocked for real while the test runs",
+      "remedy": {
+        "unlocked": "Lock {name}."
+      }
+    },
+    {
+      "id": "siren",
+      "match": {
+        "kind": "state",
+        "entity": [
+          "siren.*"
+        ],
+        "entity_kind": [
+          "siren"
+        ]
+      },
+      "how": "Sound or silence it by hand.",
+      "effort": 2,
+      "risk": "medium: it is loud, and neighbours or a monitoring service may respond",
+      "remedy": {
+        "on": "Silence {name}."
+      }
+    }
+  ]
+}
