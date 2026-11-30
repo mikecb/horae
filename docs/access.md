@@ -15,9 +15,9 @@ Every token carries roles, and each API route needs one.
 | Role | Allows | Give it to |
 |---|---|---|
 | `read` | Reading anything Horae holds or has concluded, and the event stream | Dashboards, agents |
-| `ingest` | Sending events, history, entities and relations | Connectors |
+| `ingest` | Sending events, history, entities and relations; registering as a connector | Connectors |
 | `propose` | Posing questions, adding hypotheses, asking for an investigation, reporting a test, running a replay | Agents, people |
-| `execute` | Claiming an action that is due and reporting what happened | A connector that carries out actions |
+| `execute` | Registering what it can carry out, claiming an action that is due and reporting what happened | A connector that carries out actions |
 | `approve` | Deciding on recommendations, approving and cancelling plans, rollback, halt and resume, setting objectives | People |
 
 A request with no valid token gets 401. A valid token without the role gets 403.

@@ -1,0 +1,24 @@
+{
+  "name": "reliability",
+  "description": "Services and networks, and the changes made to them.",
+  "levers": [
+    {
+      "id": "rollback",
+      "match": {
+        "kind": "after"
+      },
+      "how": "Undo the change, then leave things alone while the effect is watched.",
+      "effort": 4,
+      "risk": "medium: undoing a change can itself cause a brief outage",
+      "one_sided": true,
+      "remedy": {
+        "*": "Undo the change made at {time}."
+      }
+    }
+  ],
+  "kinds": {
+    "service": "Something that serves requests.",
+    "host": "A machine or device on the network.",
+    "change": "A deploy, update or configuration change."
+  }
+}

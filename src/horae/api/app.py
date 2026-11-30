@@ -32,6 +32,7 @@ from horae.belief.models import (
     RivalSetPatch,
 )
 from horae.config import Settings
+from horae.connectors import PARTS, ConnectorIn
 from horae.models import (
     Anomaly,
     BackfillBatch,
@@ -54,6 +55,7 @@ from horae.models import (
     to_utc,
 )
 from horae.objectives import Objective, ObjectiveIn
+from horae.operations import OPERATIONS
 from horae.runtime import Runtime
 from horae.series import bucket_time, load_frame
 from horae.stream import MAX_SUBSCRIBERS
@@ -79,11 +81,11 @@ def _authorize(
             )
     route = request.scope.get("route")
     needed = role_for(request.method, getattr(route, "path", ""))
-    if needed is None:
+    if not needed:
         # Nobody has said who this route is for, so it is for no one.
         raise HTTPException(status.HTTP_403_FORBIDDEN, "this route has not been assigned a role")
-    if needed not in grant.roles:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, f"this token lacks the {needed} role")
+    if not grant.roles.intersection(needed):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"this token lacks the {' or '.join(needed)} role")
     request.state.grant = grant
     return grant
 
@@ -469,6 +471,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except KeyError:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly") from None
 
+    # Connectors
+
+    @v1.post("/connectors", tags=["connectors"])
+    async def register_connector(body: ConnectorIn, rt: Rt, grant: Who) -> dict[str, Any]:
+        """A connector says which system it speaks for, which parts it plays and
+        what it can carry out. It is known by its token's name. Send this at start
+        and every few minutes after; a connector not heard from for fifteen
+        minutes is treated as gone, and nothing is marked executable on its word."""
+        if body.capabilities and "execute" not in grant.roles:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "listing capabilities needs a token with the execute role"
+            )
+
+        def register() -> dict[str, Any]:
+            now = datetime.now(UTC)
+            known = rt.connectors.register(grant.name, body.model_dump(), now)
+            rt.planner.refresh_executable(now)
+            return known
+
+        return await rt.write(register)
+
+    @v1.get("/connectors", tags=["connectors"])
+    async def get_connectors(rt: Rt) -> list[dict[str, Any]]:
+        """The connectors that have announced themselves, and whether each is in touch."""
+        return rt.connectors.list(datetime.now(UTC))
+
+    @v1.get("/contract", tags=["connectors"])
+    async def get_contract(rt: Rt) -> dict[str, Any]:
+        """What a connector works to: the parts it can play, the kinds of entity
+        each domain knows, and the operations it can be asked for with how each
+        is undone."""
+        return {
+            "parts": list(PARTS),
+            "entity_kinds": rt.entity_kinds,
+            "operations": [
+                {"name": op.name, "params": list(op.params), "summary": op.summary, "undo": op.undo}
+                for op in OPERATIONS.values()
+            ],
+        }
+
     # Objectives
 
     @v1.post(
@@ -778,6 +820,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "in_progress": len(
                     [a for a in rt.meta.list_actions() if a["status"] in ("approved", "dispatched")]
                 ),
+            },
+            "connectors": {
+                c["name"]: "online" if c["online"] else "offline"
+                for c in rt.connectors.list(datetime.now(UTC))
             },
             "objectives": {
                 state: sum(1 for st in rt.objectives.statuses.values() if st.get("status") == state)

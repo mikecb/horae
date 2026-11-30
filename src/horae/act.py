@@ -17,7 +17,7 @@ from typing import Any
 
 import numpy as np
 
-from horae import signals
+from horae import operations, signals
 from horae.belief.service import Beliefs
 from horae.decide import Planner
 from horae.packs import Lever
@@ -69,7 +69,6 @@ class Actions:
         h = self.meta.get_hypothesis(rec["hypothesis_id"])
         rs = self.meta.get_rival_set(rec["rival_set_id"])
         lever, entity, state, other = self._target(h["condition"])
-
         if any(a["status"] in ACTIVE for a in self.meta.list_actions(entity=entity)):
             raise ActionError(f"another plan is already acting on {entity}")
         day_ago = (now - timedelta(days=1)).isoformat()
@@ -85,6 +84,8 @@ class Actions:
             raise ActionError(f"Horae has not seen the state of {entity}, so it could not put it back")
         before = prior[0][1]
         self._check_preconditions(lever, entity, now)
+        if not self.planner.can_be_carried_out(lever, h["condition"], now):
+            raise ActionError(f"no connector in touch has said it can {lever.operation} {entity}")
 
         common = {
             "recommendation_id": rec_id,
@@ -102,7 +103,7 @@ class Actions:
                 {
                     **common,
                     "kind": kind,
-                    "operation": {"operation": "set_state", "entity": entity, "state": to},
+                    "operation": operations.make(lever.operation, entity=entity, state=to),
                     "held": held,
                     "not_before": at.isoformat(),
                     "hold_until": until.isoformat() if until else None,
@@ -176,6 +177,11 @@ class Actions:
             raise ActionError(f"this action is not due until {a['not_before']}")
         if self.halted() and a["kind"] in FORWARD:
             raise ActionError("actions are halted")
+        connectors = self.planner.connectors
+        # Claiming shows the connector is in touch, so only what it registered
+        # matters here: a restore must not wait on a missed heartbeat.
+        if not (connectors and connectors.registered(actor, a["operation"]["operation"], a["entity"])):
+            raise ActionError(f"{actor} has not registered that it can do this to {a['entity']}")
         self.meta.update_action(
             action_id, {"status": "dispatched", "claimed_by": actor, "claimed_at": now.isoformat()}
         )
@@ -333,7 +339,7 @@ class Actions:
                 "lever": a["lever"],
                 "kind": kind,
                 "entity": a["entity"],
-                "operation": {"operation": "set_state", "entity": a["entity"], "state": to},
+                "operation": operations.undo_of(a["operation"], previous=to),
                 "undo_state": None,
                 "not_before": now.isoformat(),
                 "approved_by": actor,

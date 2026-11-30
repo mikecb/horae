@@ -184,6 +184,15 @@ CREATE TABLE IF NOT EXISTS outcomes (
     due_at TEXT NOT NULL,
     measured_at TEXT
 );
+CREATE TABLE IF NOT EXISTS connectors (
+    name TEXT PRIMARY KEY,
+    system TEXT NOT NULL,
+    version TEXT,
+    parts TEXT NOT NULL,
+    capabilities TEXT NOT NULL,
+    registered_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -522,6 +531,8 @@ class MetaStore:
         "operation",
         "detail",
         "effects",
+        "parts",
+        "capabilities",
     }
 
     def _insert(self, table: str, row: dict[str, Any]) -> int:
@@ -772,6 +783,31 @@ class MetaStore:
     def list_outcomes(self, pending: bool = False, limit: int = 1000) -> list[dict[str, Any]]:
         rows = self._select("outcomes", {}, "id DESC", limit)
         return [r for r in rows if r["measured_at"] is None] if pending else rows
+
+    # Connectors
+
+    def upsert_connector(self, name: str, spec: dict[str, Any], now: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """INSERT INTO connectors
+                       (name, system, version, parts, capabilities, registered_at, last_seen)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (name) DO UPDATE SET system = excluded.system, version = excluded.version,
+                       parts = excluded.parts, capabilities = excluded.capabilities,
+                       last_seen = excluded.last_seen""",
+                [
+                    name,
+                    spec["system"],
+                    spec.get("version"),
+                    json.dumps(spec.get("parts") or []),
+                    json.dumps(spec.get("capabilities") or []),
+                    now,
+                    now,
+                ],
+            )
+
+    def list_connectors(self) -> list[dict[str, Any]]:
+        return self._select("connectors", {}, "name")
 
     # Small named values, such as how far detection has run.
 

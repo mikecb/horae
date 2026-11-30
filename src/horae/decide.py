@@ -19,9 +19,10 @@ from typing import Any
 import numpy as np
 
 from horae import objectives as goals
-from horae import signals
+from horae import operations, signals
 from horae.belief.likelihood import FAMILIES
 from horae.belief.service import SUPPORTED
+from horae.connectors import Connectors
 from horae.packs import Lever
 from horae.store import MetaStore
 
@@ -104,9 +105,44 @@ class Planner:
         self.actions_enabled = actions_enabled
         # Set by the runtime. Without it, recommendations are ranked as before.
         self.objectives: goals.Objectives | None = None
+        self.connectors: Connectors | None = None
 
     def lever_for(self, condition: dict[str, Any]) -> Lever | None:
-        return next((lv for lv in self.levers if lv.fits(condition)), None)
+        entity = condition.get("entity")
+        found = self.meta.get_entity(entity) if entity and self.meta else None
+        kind = (found or {}).get("kind")
+        return next((lv for lv in self.levers if lv.fits(condition, kind)), None)
+
+    def can_be_carried_out(self, lever: Lever, condition: dict[str, Any], now: datetime) -> bool:
+        """Whether a client could do this if a person approved it: actions are
+        on, the lever is one a client may set, the operation can be undone, and
+        a connector that is in touch has said it can do it to this entity."""
+        state = condition.get("state")
+        return bool(
+            self.actions_enabled
+            and lever.actuated
+            and not lever.one_sided
+            and isinstance(state, str)
+            and lever.other_state(state) is not None
+            and operations.undoable(lever.operation)
+            and self.connectors is not None
+            and self.connectors.capable(lever.operation, condition.get("entity") or "", now)
+        )
+
+    def refresh_executable(self, now: datetime) -> int:
+        """Bring open recommendations in line with the connectors now in touch.
+        Returns how many changed."""
+        changed = 0
+        for rec in self.meta.list_recommendations(status="open"):
+            h = self.meta.get_hypothesis(rec["hypothesis_id"]) if rec["hypothesis_id"] else None
+            lever = self.lever_for(h["condition"]) if h and h["condition"] else None
+            if lever is None:
+                continue
+            able = int(self.can_be_carried_out(lever, h["condition"], now))
+            if able != int(rec["executable"] or 0):
+                self.meta.update_recommendation(rec["id"], {"executable": able})
+                changed += 1
+        return changed
 
     def plan(self, set_id: int, data: dict[str, Any]) -> list[dict[str, Any]]:
         """Bring the set's recommendations up to date with its latest test."""
@@ -158,11 +194,7 @@ class Planner:
         common = {
             # Whether a client could carry this out once a person approves it.
             "executable": int(
-                self.actions_enabled
-                and lever.actuated
-                and not lever.one_sided
-                and isinstance(state, str)
-                and lever.other_state(state) is not None
+                self.can_be_carried_out(lever, h["condition"], data.get("now") or datetime.now(UTC))
             ),
             "hypothesis_id": h["id"],
             "lever": f"{lever.pack}/{lever.id}",

@@ -65,9 +65,9 @@ curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json
 
 The API is on port 8750. Every endpoint is documented interactively at `/v1/docs`.
 
-In practice you will not send readings by hand. The Home Assistant integration,
-[horae-ha](https://github.com/mikecb/horae-ha), forwards them and shows what Horae
-concludes.
+In practice you will not send readings by hand. A *connector* does it for one system.
+The Home Assistant integration, [horae-ha](https://github.com/mikecb/horae-ha), is the
+first; [the connector guide](docs/connectors/README.md) says how to build another.
 
 ## Guides
 
@@ -81,7 +81,7 @@ concludes.
 | [Event stream](docs/stream.md) | Hearing about changes without polling |
 | [Configuration](docs/configuration.md) | Every setting and its default |
 | [Design](design.md) | Why it is built this way, and what is and is not built |
-| [Home Assistant brief](docs/integrations/home-assistant.md) | The contract the integration is built from |
+| [Connectors](docs/connectors/README.md) | The contract for linking a system to Horae, the kit for building one, and the [Home Assistant brief](docs/connectors/home-assistant.md) |
 
 ## Status
 

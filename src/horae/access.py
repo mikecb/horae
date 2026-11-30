@@ -25,7 +25,9 @@ _FIXED = {"data_dir", "host", "port", "tokens", "auth_disabled", "access_file"}
 
 # The role each route needs. Anything that only reads needs "read" and is
 # not listed. Anything else must appear here, or it is refused.
-ROUTE_ROLES: dict[tuple[str, str], str] = {
+ROUTE_ROLES: dict[tuple[str, str], str | tuple[str, ...]] = {
+    # A connector announces itself, whichever part it plays.
+    ("POST", "/v1/connectors"): ("ingest", "execute"),
     # Connectors send what they see.
     ("POST", "/v1/events"): "ingest",
     ("POST", "/v1/backfill"): "ingest",
@@ -60,11 +62,12 @@ ROUTE_ROLES: dict[tuple[str, str], str] = {
 }
 
 
-def role_for(method: str, path: str) -> str | None:
-    """The role a route needs, or None if it has not been given one."""
+def role_for(method: str, path: str) -> tuple[str, ...]:
+    """The roles any one of which opens a route. Empty if it has been given none."""
     if method in ("GET", "HEAD"):
-        return "read"
-    return ROUTE_ROLES.get((method, path))
+        return ("read",)
+    needed = ROUTE_ROLES.get((method, path), ())
+    return (needed,) if isinstance(needed, str) else needed
 
 
 class AccessError(ValueError):

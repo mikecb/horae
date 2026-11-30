@@ -29,15 +29,24 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `src/horae/objectives.py` – limits, service-level objectives and budgets, their
   standing, and how recommendations are weighed against them.
 - `src/horae/act.py` – approved plans, the actions a client carries out, and the audit log.
+- `src/horae/operations.py`, `connectors.py` – the operations a connector can be asked
+  for with their undo, and what each connector has registered it can do.
+- `kit/` – `horae-kit`, a separate package for building connectors. It depends only on
+  `httpx` and imports nothing from `horae`.
 - `src/horae/worker/` – the forecast server for the GPU machine.
 
 ## Rules
 
 - No Home Assistant code or dependency here. It talks to Horae through the API, and
-  its integration is built elsewhere from `docs/integrations/home-assistant.md`.
+  its integration is built elsewhere from `docs/connectors/home-assistant.md`.
 - Horae never touches the system it watches and holds no credentials for it. It may
   only recommend what a domain pack declares as a lever, and may only ask a client to
   carry out a plan that a person has approved, on a lever marked actuated.
+- Nothing vendor-specific goes in the core or in a pack. A system is linked by a
+  connector that keeps the contract in `docs/connectors/README.md`; what is particular
+  to it goes in that connector and its page.
+- An action asks for an operation from `operations.py`, and an operation with no undo
+  is never planned. Adding one means adding its undo, the contract's table and a test.
 - Every action must be undoable: record the state before, and put it back on any
   failure, cancellation or halt. Every decision and action goes in the audit log.
 - Objectives are ranked, never summed or converted into one another. A limit is not
@@ -55,7 +64,7 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - The core runs on a small machine without a GPU. Keep heavy work off the ingest path.
 - All writes to the stores go through `Runtime.write`, which is a single thread.
 - When behaviour changes, update the matching guide in `docs/`, the "as built" notes
-  in `design.md`, and the Home Assistant brief in the same change. Keep the README
+  in `design.md`, and the connector contract or Home Assistant brief in the same change. Keep the README
   short: it says what Horae does and points to the guides.
 - The diagram in `docs/images/` exists as a light and a dark SVG. Change both
   together, and keep it true when a stage or a kind of model changes.
