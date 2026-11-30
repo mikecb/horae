@@ -96,7 +96,7 @@ class Beliefs:
         if found and found not in rs["exclude"]:
             # Data that suggested a hypothesis must not also be used to confirm it.
             self.meta.update_rival_set(set_id, {"exclude": rs["exclude"] + [found]})
-        return self.meta.insert_hypothesis(
+        new_id = self.meta.insert_hypothesis(
             {
                 "rival_set_id": set_id,
                 "kind": "cause",
@@ -111,6 +111,13 @@ class Beliefs:
                 "discovered_from": found,
             }
         )
+        if spec.get("source") == "agent":
+            # An agent can offer as many explanations as it likes, so they share
+            # one unit of prior: offering more must not buy more belief.
+            offered = [h for h in self.meta.list_hypotheses(rival_set_id=set_id) if h["source"] == "agent"]
+            for h in offered:
+                self.meta.update_hypothesis(h["id"], {"prior": 1.0 / len(offered)})
+        return new_id
 
     def describe(self, set_id: int) -> dict[str, Any] | None:
         rs = self.meta.get_rival_set(set_id)

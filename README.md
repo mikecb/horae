@@ -78,6 +78,7 @@ first; [the connector guide](docs/connectors/README.md) says how to build anothe
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
 | [Sites, tokens and roles](docs/access.md) | Keeping unrelated systems apart, and limiting what each client may do |
+| [Agents](docs/agents.md) | Letting an AI agent read, propose and carry out, but never approve, over the Model Context Protocol |
 | [Event stream](docs/stream.md) | Hearing about changes without polling |
 | [Configuration](docs/configuration.md) | Every setting and its default |
 | [Design](design.md) | Why it is built this way, and what is and is not built |

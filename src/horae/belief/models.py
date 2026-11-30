@@ -40,7 +40,13 @@ class HypothesisIn(BaseModel):
         default=1.0, gt=0, description="Weight before evidence, relative to the other rivals."
     )
     rationale: str | None = None
-    source: Literal["user", "statistical", "llm"] = "user"
+    source: Literal["user", "statistical", "llm", "agent"] = Field(
+        default="user",
+        description=(
+            "Who offered it. Hypotheses from an agent share one unit of prior between "
+            "them, as the built-in language model's do, whatever prior is sent."
+        ),
+    )
     discovered_from: Span | None = Field(
         default=None,
         description="The data that suggested this hypothesis. It is left out of every test of the set.",

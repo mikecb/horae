@@ -32,7 +32,8 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `src/horae/operations.py`, `connectors.py` – the operations a connector can be asked
   for with their undo, and what each connector has registered it can do.
 - `kit/` – `horae-kit`, a separate package for building connectors. It depends only on
-  `httpx` and imports nothing from `horae`.
+  `httpx` and imports nothing from `horae`. It also holds `horae-mcp`
+  (`mcp_server.py`), the MCP server for agents, behind the `mcp` extra.
 - `src/horae/worker/` – the forecast server for the GPU machine.
 
 ## Rules
@@ -57,6 +58,9 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
   learned from it, reaches another.
 - Every route that changes something needs an entry in `ROUTE_ROLES`. An agent's
   token is never given the approve role.
+- Every MCP tool is one call to an API route, declared with `@tool(role, method,
+  route)`. Never add a tool for a route that needs `approve`, for sending events, or
+  for reporting a test. When a tool changes, update `docs/agents.md`.
 - The LLM proposes and explains. It never computes a probability or decides that a
   hypothesis is true, and it is given no tools.
 - Evidence from watching is labelled observational. Only a deliberate test makes a

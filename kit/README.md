@@ -30,4 +30,14 @@ async def main():
 asyncio.run(main())
 ```
 
+## For agents
+
+The same package holds `horae-mcp`, a Model Context Protocol server over Horae's API,
+installed with the `mcp` extra. See [`docs/agents.md`](../docs/agents.md).
+
+```sh
+pip install "horae-kit[mcp] @ git+https://github.com/mikecb/horae#subdirectory=kit"
+HORAE_URL=http://nas:8750 HORAE_TOKEN=the-token horae-mcp
+```
+
 The contract a connector keeps is in [`docs/connectors/README.md`](../docs/connectors/README.md).

@@ -20,7 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = ["pytest>=8", "ruff>=0.8", "mcp>=2.3"]
 # For the forecast server on the GPU machine.
 worker = ["timesfm[torch]"]
 # For the Anthropic API as the LLM backend (Claude Code and Ollama need nothing extra).
