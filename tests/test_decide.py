@@ -404,4 +404,4 @@ def test_api_flow(tmp_path):
         assert c.get("/v1/recommendations/999").status_code == 404
         assert c.post("/v1/recommendations/999/accept").status_code == 404
         levers = c.get("/v1/levers").json()
-        assert {"physical", "reliability"} == {lv["pack"] for lv in levers}
+        assert {"physical", "reliability", "security"} == {lv["pack"] for lv in levers}

@@ -9,6 +9,7 @@ This page is the contract every connector keeps. The pages beside it say what is
 particular to one system:
 
 - [Home Assistant](home-assistant.md)
+- [UniFi Protect](unifi-protect.md)
 
 `GET /v1/contract` returns the parts, entity kinds and operations below as data, and
 `/v1/openapi.json` is authoritative for every payload. Where this page disagrees with
@@ -19,7 +20,7 @@ the server, correct this page.
 | | One per | Holds |
 |---|---|---|
 | **Connector** | system | A client for that system's API, and its credentials. |
-| **Domain pack** | domain: physical, reliability, later security | The vocabulary: kinds of entity, levers, and the operation each lever needs. Names no vendor. |
+| **Domain pack** | domain: physical, reliability, security | The vocabulary: kinds of entity, levers, and the operation each lever needs. Names no vendor. |
 | **Contract** | Horae | The event shape, the entity kinds, the operations, and the action loop. |
 
 A connector maps its system onto a pack's vocabulary. Adding a system is a mapping,
@@ -114,8 +115,18 @@ a lever apply to an entity whose id says nothing. The kinds today:
 | reliability | `service` | Something that serves requests. |
 | reliability | `host` | A machine or device on the network. |
 | reliability | `change` | A deploy, update or configuration change. |
+| security | `motion` | A sensor that reports movement or presence in a space. |
+| security | `camera` | A camera, including what it recognises. |
+| security | `doorbell` | A doorbell, and the rings it reports. |
+| security | `lock` | A lock that is locked or unlocked. |
+| security | `siren` | A siren or alarm sounder that is on or off. |
+| security | `tamper` | A report that a device was opened, moved or covered. |
+| security | `leak` | A sensor that reports water where it should not be. |
 
-Any other kind is stored and shown but matches no lever. Include network identifiers
+A thing has one kind. Packs are vocabularies, not silos: a door contact is an
+`opening` whether the question is about heating or about who came in. A declared kind
+outranks what an id looks like, so a motion sensor named after a door is still a motion
+sensor. Any other kind is stored and shown but matches no lever. Include network identifiers
 (MAC and IP address) where known: they let Horae join one system's device to another's.
 
 ## Operations
