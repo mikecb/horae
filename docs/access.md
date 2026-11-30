@@ -27,6 +27,9 @@ approves a plan it will then carry out. A client that fronts a person, such as t
 Assistant integration, may hold both `approve` and `execute`, because the approval it
 sends is a person's click. The audit log records which token did what.
 
+An agent from outside connects through the [MCP adapter](agents.md), which has no tool
+for anything that needs `approve` even if its token holds it.
+
 A route that has not been assigned a role is refused, so a new endpoint is closed
 until someone decides who it is for.
 

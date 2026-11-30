@@ -661,7 +661,7 @@ Every token carries a set of roles, and each API route needs one.
 - **Routes are denied unless mapped.** A route with no role assigned is refused, and
   a test fails if one is added without a mapping.
 
-**External agents (MCP), proposed.** A model-context-protocol server is a thin adapter
+**External agents (MCP).** A model-context-protocol server is a thin adapter
 over the API, in its own process so the core stays small. It exposes read, propose and
 execute tools according to its token, and never an approve tool.
 
@@ -671,6 +671,28 @@ execute tools according to its token, and never an approve tool.
 - Horae's data contains raw log text, and an agent usually has other tools. Tool
   results return templates and structured fields by default, with raw messages behind
   an explicit option, and mark them as untrusted.
+
+**As built.** `horae-mcp` is in the kit package (`kit/src/horae_kit/mcp_server.py`),
+on the official MCP SDK, and shares no code with the core. The guide is
+`docs/agents.md`.
+
+- Each tool is declared with the role it needs and the one API route it calls. A test
+  walks that list against the role map and fails if any tool reaches a route that
+  needs approve. There is also no tool for sending events or for reporting a test: an
+  agent's word that it ran one should not make a hypothesis interventional.
+- Over stdio the adapter has one token and offers only the tools its roles can use.
+  Over HTTP it holds no token and passes each caller's own to Horae.
+- Hypotheses offered through it are marked `agent`, and those on one question share
+  one unit of prior, re-divided each time one is added.
+- Every result carries a caution that its text is data. Log lines come back as their
+  template, and only for templates matching at least five events; raw text is behind
+  an option.
+- Checked against a real server with the SDK's client in process, over stdio and over
+  HTTP in both the current protocol and the older handshake, and once with Claude Code
+  as the client.
+- *Not built:* narrowing the tool list per caller over HTTP; TLS; a way for the API to
+  tell an agent's token from a person's, so that the shared prior could be enforced on
+  direct API calls as well; pushing news to an agent.
 
 ## 8. Domain packs
 
@@ -919,7 +941,7 @@ Authentication is a bearer token per client.
 9. **Connectors** (done): the contract, a connector kit, typed operations with undo, and
    connectors registering what they can do; the Home Assistant brief reduced to one
    page under it (section 8.4).
-10. **Agents**: a model-context-protocol server over the API, with read, propose and
+10. **Agents** (done): a model-context-protocol server over the API, with read, propose and
     execute tools and no approve tool (section 7.2).
 11. **Plan**: the world-model interface with a fitted thermal baseline, planning over
     it, and the JEPA experiment against that baseline, per site from the start
