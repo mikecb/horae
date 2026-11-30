@@ -10,6 +10,15 @@ It is built for a home first: heating and cooling, the network, and the automati
 platform that ties them together. The same engine is meant to serve other
 operations work.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img alt="Events flow from your system through six stages in the Horae core, each served by a different kind of model, and out to a client that carries out approved steps." src="docs/images/architecture-light.svg">
+</picture>
+
+Each kind of model does one job. Learned models forecast and suggest; explicit maths
+sets the probabilities and makes the choices. [How the parts fit together](docs/architecture.md)
+explains the diagram.
+
 ## What it does
 
 1. **Takes in events.** Sensor readings, state changes and logs arrive over HTTP or
@@ -64,6 +73,7 @@ concludes.
 
 | Guide | Covers |
 |---|---|
+| [How the parts fit together](docs/architecture.md) | The diagram above, the five kinds of model and what each may not do |
 | [Detection](docs/detection.md) | Series, anomalies, replaying history to tune detection, the optional forecast server |
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
