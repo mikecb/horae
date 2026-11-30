@@ -1,6 +1,6 @@
 {
   "name": "security",
-  "description": "Physical security: who and what is on the premises, and the devices that watch and secure it.",
+  "description": "Security: who and what is on the premises and on the network, and the devices and rules that watch and secure them.",
   "kinds": {
     "motion": "A sensor that reports movement or presence in a space.",
     "camera": "A camera, including what it recognises: a person, a vehicle, a package, an animal.",
@@ -8,7 +8,10 @@
     "lock": "A lock that is locked or unlocked.",
     "siren": "A siren or alarm sounder that is on or off.",
     "tamper": "A report that a device was opened, moved or covered.",
-    "leak": "A sensor that reports water where it should not be."
+    "leak": "A sensor that reports water where it should not be.",
+    "network": "A network or segment: a VLAN, a wireless network, a guest network.",
+    "account": "A login that can administer or reach the system: an administrator, a VPN user.",
+    "policy": "A rule that allows, blocks or inspects traffic: a firewall rule, an intrusion-prevention setting."
   },
   "levers": [
     {
@@ -62,6 +65,58 @@
       "risk": "medium: it is loud, and neighbours or a monitoring service may respond",
       "remedy": {
         "on": "Silence {name}."
+      }
+    },
+    {
+      "id": "contain",
+      "match": {
+        "kind": "state",
+        "entity": [
+          "device_tracker.*"
+        ],
+        "entity_kind": [
+          "host"
+        ]
+      },
+      "how": "Block it from the network, or move it to an isolated one, by hand; and let it back the same way.",
+      "effort": 2,
+      "risk": "medium: whatever the device does stops while it is blocked. Never the gateway or the machine Horae runs on",
+      "remedy": {
+        "connected": "Block {name} from the network until it is understood.",
+        "home": "Block {name} from the network until it is understood.",
+        "online": "Block {name} from the network until it is understood."
+      }
+    },
+    {
+      "id": "policy",
+      "match": {
+        "kind": "state",
+        "entity_kind": [
+          "policy"
+        ]
+      },
+      "how": "Switch the rule on or off by hand.",
+      "effort": 2,
+      "risk": "medium: a rule switched off stops protecting, and one switched on can cut off something that was working",
+      "remedy": {
+        "disabled": "Switch {name} back on.",
+        "off": "Switch {name} back on."
+      }
+    },
+    {
+      "id": "account",
+      "match": {
+        "kind": "state",
+        "entity_kind": [
+          "account"
+        ]
+      },
+      "how": "Disable the account, or end its sessions, by hand.",
+      "effort": 2,
+      "risk": "medium: its owner is locked out until it is restored",
+      "remedy": {
+        "active": "Disable {name} and end its sessions until the logins are explained.",
+        "connected": "End the sessions of {name} until the logins are explained."
       }
     }
   ]

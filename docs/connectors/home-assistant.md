@@ -41,6 +41,7 @@ minutes, and whenever the allow-list changes.
 | `binary_sensor` of class motion, occupancy or presence | kind `motion` |
 | `binary_sensor` of class tamper; of class moisture | kind `tamper`; kind `leak` |
 | `lock`; `siren`; `camera` and its detection sensors | kind `lock`; `siren`; `camera` |
+| `device_tracker` from a network integration | kind `host`, with MAC and IP address |
 | `climate` | kind `thermostat`; send current and target temperature, mode, action, fan mode and humidity as attributes |
 | `sensor`, other `binary_sensor` | kind `sensor` |
 | Device, area, integration, MAC and IP address | entity attributes; area as a `located_in` relation |
