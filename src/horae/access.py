@@ -59,6 +59,12 @@ ROUTE_ROLES: dict[tuple[str, str], str | tuple[str, ...]] = {
     ("POST", "/v1/objectives"): "approve",
     ("PUT", "/v1/objectives/{objective_id}"): "approve",
     ("DELETE", "/v1/objectives/{objective_id}"): "approve",
+    # Declaring what may be planned over is a decision; asking it questions is not.
+    ("POST", "/v1/world-models"): "approve",
+    ("DELETE", "/v1/world-models/{model_id}"): "approve",
+    ("POST", "/v1/world-models/{model_id}/fit"): "propose",
+    ("POST", "/v1/world-models/{model_id}/predict"): "propose",
+    ("POST", "/v1/world-models/{model_id}/plan"): "propose",
 }
 
 

@@ -158,7 +158,7 @@ class Recommendation(BaseModel):
     id: int
     rival_set_id: int
     hypothesis_id: int | None = None
-    kind: Literal["test", "remedy", "investigate"]
+    kind: Literal["test", "remedy", "investigate", "schedule"]
     title: str
     reason: str
     plan: dict[str, Any] | None = None
@@ -206,7 +206,7 @@ class Action(BaseModel):
     rival_set_id: int
     hypothesis_id: int | None = None
     lever: str
-    kind: Literal["test", "remedy", "restore", "rollback"]
+    kind: Literal["test", "remedy", "schedule", "restore", "rollback"]
     entity: str
     operation: dict[str, Any] = Field(description="What to do, e.g. set_state of an entity to a state.")
     held: bool | None = Field(

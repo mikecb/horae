@@ -59,6 +59,8 @@ from horae.operations import OPERATIONS
 from horae.runtime import Runtime
 from horae.series import bucket_time, load_frame
 from horae.stream import MAX_SUBSCRIBERS
+from horae.world import NotFitted
+from horae.world.service import ScheduleIn, WorldModelIn
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -557,6 +559,80 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         six before. It is a before-and-after comparison, not a controlled one."""
         return rt.meta.list_outcomes(limit=limit)
 
+    # World models
+
+    def _world(rt: Runtime, model_id: int) -> dict[str, Any]:
+        found = rt.meta.get_world_model(model_id)
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such world model")
+        return found
+
+    def _shown(wm: dict[str, Any]) -> dict[str, Any]:
+        """A world model without its fitted numbers, which are large."""
+        return {k: v for k, v in wm.items() if k != "params"} | {"fitted": bool(wm.get("params"))}
+
+    @v1.post("/world-models", status_code=status.HTTP_201_CREATED, tags=["plan"])
+    async def post_world_model(body: WorldModelIn, rt: Rt) -> dict[str, Any]:
+        """Declare what to predict (targets), from what (drivers), and which
+        levers a plan may use. Every lever must be one a pack lets a client set.
+        The model is fitted at once if there is enough history, and planned over
+        at every step from then on."""
+        try:
+            wm = await rt.write(rt.worlds.create, body.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        try:
+            wm = await rt.fit_world(wm["id"])
+        except NotFitted:
+            pass  # it will be fitted when there is enough history
+        return _shown(wm)
+
+    @v1.get("/world-models", tags=["plan"])
+    async def get_world_models(rt: Rt) -> list[dict[str, Any]]:
+        return [_shown(wm) for wm in rt.meta.list_world_models()]
+
+    @v1.get("/world-models/{model_id}", tags=["plan"])
+    async def get_world_model(model_id: int, rt: Rt) -> dict[str, Any]:
+        """A world model with its report: what was learned, and how well each
+        kind of model predicted history it was not fitted on."""
+        return _shown(_world(rt, model_id))
+
+    @v1.delete("/world-models/{model_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["plan"])
+    async def delete_world_model(model_id: int, rt: Rt) -> None:
+        if not await rt.write(rt.worlds.delete, model_id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no such world model")
+
+    async def _asking(rt: Runtime, model_id: int, call: Any) -> Any:
+        _world(rt, model_id)
+        try:
+            return await call
+        except NotFitted as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
+    @v1.post("/world-models/{model_id}/fit", tags=["plan"])
+    async def fit_world_model(model_id: int, rt: Rt) -> dict[str, Any]:
+        """Fit again now, and score the result on history held back from it."""
+        return _shown(await _asking(rt, model_id, rt.fit_world(model_id)))
+
+    @v1.post("/world-models/{model_id}/predict", tags=["plan"])
+    async def predict_world_model(model_id: int, rt: Rt, body: ScheduleIn | None = None) -> dict[str, Any]:
+        """What the targets would do under a schedule, with a 90% band, and what
+        that means for each objective. With no schedule, the levers are left as
+        they are. Nothing is changed or recommended."""
+        wm = _world(rt, model_id)
+        schedule = body.schedule if body else None
+        call = asyncio.to_thread(rt.worlds.predict, wm, schedule, datetime.now(UTC))
+        return await _asking(rt, model_id, call)
+
+    @v1.post("/world-models/{model_id}/plan", tags=["plan"])
+    async def plan_world_model(model_id: int, rt: Rt) -> dict[str, Any]:
+        """Plan now. Returns the recommended schedule, or says that leaving
+        things as they are is best. Carrying it out still needs approval."""
+        rec = await _asking(rt, model_id, rt.plan_world(model_id))
+        return {"recommendation": Recommendation(**rec) if rec else None, "leave_as_is": rec is None}
+
     # Recommendations
 
     @v1.get("/recommendations", response_model=list[Recommendation], tags=["decide"])
@@ -661,7 +737,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         Only for recommendations marked `executable`. The reply lists every action
         the plan will ask for, with when. A test holds the device in each state
-        for the planned windows in random order, then puts it back."""
+        for the planned windows in random order, then puts it back. A schedule is
+        planned again at every step, so approving one needs `start` set to the
+        `plan.start` of the schedule that was looked at."""
         start = body.start if body else None
         return await _acting(rt, rt.actions.approve, rec_id, actor, datetime.now(UTC), start)
 
@@ -820,6 +898,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "in_progress": len(
                     [a for a in rt.meta.list_actions() if a["status"] in ("approved", "dispatched")]
                 ),
+            },
+            "world_models": {
+                wm["name"]: "fitted" if wm["fitted_at"] else "waiting for data"
+                for wm in rt.meta.list_world_models()
             },
             "connectors": {
                 c["name"]: "online" if c["online"] else "offline"

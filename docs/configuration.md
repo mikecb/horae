@@ -24,6 +24,8 @@ Set through environment variables.
 | `HORAE_FORECAST_URL` | none | Forecast server address. Unset uses the baseline only. |
 | `HORAE_FORECAST_TOKEN` | none | Bearer token for the forecast server. |
 | `HORAE_FORECAST_CONTEXT` | `2048` | Buckets of history sent to the forecast server. |
+| `HORAE_WORLD_URL` | none | Model server address for the learned world model. Unset uses the fitted baseline only. |
+| `HORAE_WORLD_TOKEN` | none | Bearer token for it. |
 | `HORAE_PROPOSE_AUTO` | `1` | Propose hypotheses whenever a live anomaly opens. |
 | `HORAE_PROPOSE_LOOKBACK` | `7200` | Seconds before an anomaly searched for candidate causes. |
 | `HORAE_LLM_BACKEND` | none | `claude-code`, `anthropic` or `ollama`. Unset uses no LLM. |
@@ -35,7 +37,9 @@ Set through environment variables.
 | `HORAE_PACKS_DIR` | none | Directory of extra domain packs. A pack with a built-in pack's name replaces it. |
 
 The forecast server reads `HORAE_WORKER_TOKEN`, `HORAE_WORKER_HOST`,
-`HORAE_WORKER_PORT` (`8760`), `HORAE_WORKER_MODEL` and `HORAE_WORKER_MAX_CONTEXT`.
+`HORAE_WORKER_PORT` (`8760`), `HORAE_WORKER_MODEL` and `HORAE_WORKER_MAX_CONTEXT`. It
+also trains and serves the learned world model. `HORAE_WORKER_MODEL=none` serves that
+alone, without loading TimesFM.
 
 Syslog has no authentication, so expose its port only on a trusted network.
 RFC 3164 timestamps carry no time zone and are read in the zone of the machine

@@ -28,6 +28,9 @@ from horae.propose import PROPOSAL_SCHEMA, SYSTEM_PROMPT, Proposer
 from horae.replay import Injection, run_replay
 from horae.store import EventStore, MetaStore
 from horae.stream import Broker
+from horae.world import NotFitted
+from horae.world.remote import RemoteWorld
+from horae.world.service import REFIT_AFTER, Worlds
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -84,6 +87,13 @@ class Runtime:
         self._objectives: asyncio.Task | None = None
         self.actions = Actions(self.events, self.meta, self.beliefs, self.planner, settings.actions)
         self._act: asyncio.Task | None = None
+        learned = None
+        if settings.world_url:
+            url, token = settings.world_url, settings.world_token
+            learned = lambda params=None, horizon=48: RemoteWorld(url, token, params, horizon)  # noqa: E731
+        self.worlds = Worlds(self.meta, self.beliefs.ctx, self.objectives, self.planner, learned)
+        self._world: asyncio.Task | None = None
+        self._planned: dict[int, int] = {}  # world model id -> the step it was last planned at
         # Every test of a rival set is followed by a fresh look at what to recommend.
         self.beliefs.on_evaluated = self.planner.plan
         self.proposer = Proposer(self.events, self.meta, self.beliefs, settings.propose_lookback)
@@ -121,6 +131,7 @@ class Runtime:
         if s.retention_days > 0:
             self._retention = asyncio.create_task(self._retention_loop())
         self._objectives = asyncio.create_task(self._objectives_loop())
+        self._world = asyncio.create_task(self._world_loop())
         if self.actions.enabled:
             self._act = asyncio.create_task(self._act_loop())
         if s.detect_enabled:
@@ -144,6 +155,7 @@ class Runtime:
             self._investigate,
             self._act,
             self._objectives,
+            self._world,
             self._replay_task,
             *self._llm_tasks,
         ):
@@ -179,6 +191,47 @@ class Runtime:
             except Exception:
                 log.exception("refreshing objectives failed")
             await asyncio.sleep(60)
+
+    async def fit_world(self, model_id: int, now: datetime | None = None) -> dict[str, Any]:
+        """Fit a world model on this site's history and score it on what it
+        was not fitted on. The work is done off the write thread."""
+        wm = self.meta.get_world_model(model_id)
+        if wm is None:
+            raise KeyError(model_id)
+        fitted = await asyncio.to_thread(self.worlds.fit, wm, now or datetime.now(UTC))
+        return await self.write(self.worlds.save_fit, model_id, fitted)
+
+    async def plan_world(self, model_id: int, now: datetime | None = None) -> dict[str, Any] | None:
+        """Plan over a world model and keep its recommendation in step."""
+        wm = self.meta.get_world_model(model_id)
+        if wm is None:
+            raise KeyError(model_id)
+        rec = await asyncio.to_thread(self.worlds.plan, wm, now or datetime.now(UTC))
+        return await self.write(self.worlds.save_plan, model_id, rec)
+
+    async def _world_loop(self) -> None:
+        """Refit each world model daily, plan again at every step, and hold
+        finished schedules to what happened."""
+        while True:
+            await asyncio.sleep(60)
+            now = datetime.now(UTC)
+            for wm in self.meta.list_world_models():
+                try:
+                    stale = (now - timedelta(seconds=REFIT_AFTER)).isoformat()
+                    if not wm["fitted_at"] or wm["fitted_at"] < stale:
+                        wm = await self.fit_world(wm["id"], now)
+                    step = int(now.timestamp()) // wm["spec"]["step_seconds"]
+                    if wm["spec"]["plan"] and self._planned.get(wm["id"]) != step:
+                        self._planned[wm["id"]] = step
+                        await self.plan_world(wm["id"], now)
+                except NotFitted as exc:
+                    log.info("world model %s is waiting for data: %s", wm["name"], exc)
+                except Exception:
+                    log.exception("world model %s failed", wm["name"])
+            try:
+                await self.write(self.worlds.review, now)
+            except Exception:
+                log.exception("reviewing schedules failed")
 
     async def _act_loop(self) -> None:
         """Give up on actions that no client picked up or reported on."""

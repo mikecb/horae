@@ -4,7 +4,7 @@ Back to the [README](../README.md). The reasoning behind this is in [design.md](
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/architecture-dark.svg">
-  <img alt="Events flow from your system through six stages in the Horae core: ingest, detect, propose, believe, decide and act, then to a client that carries out approved steps. A time-series model serves detection, a language model serves proposing, a statistical model serves belief, and a decision model and a planned world model serve deciding. You set objectives and approve plans." src="images/architecture-light.svg">
+  <img alt="Events flow from your system through six stages in the Horae core: ingest, detect, propose, believe, decide and act, then to a client that carries out approved steps. A time-series model serves detection, a language model serves proposing, a statistical model serves belief, and a decision model and a world model serve deciding. You set objectives and approve plans." src="images/architecture-light.svg">
 </picture>
 
 Events flow left to right through six stages. Each kind of model serves one stage.
@@ -29,7 +29,7 @@ the choices. A person sets the goals and approves anything that changes the syst
 | Language | Suggest candidate causes | Claude through Claude Code or the API, or a local model through Ollama | Hosted, or the GPU machine | Use tools, set a probability, or choose an action | Built |
 | Statistical | Turn evidence into a probability for each cause | Bayesian likelihoods in closed form | Core | Call an association a cause without a deliberate test | Built |
 | Decision | Choose what to recommend | Ranked objectives, and the information a test would yield | Core | Permit anything a lever, approval or limit would not | Built |
-| World | Predict what a sequence of actions leads to, for planning | A fitted thermal model first; JEPA as the experiment to beat it | Core; JEPA on the GPU machine | Choose between outcomes | Planned |
+| World | Predict what a sequence of actions leads to, for planning | A fitted linear model as the baseline; a JEPA for any target it predicts better on held-out history | Core; JEPA on the GPU machine | Choose between outcomes, or be trusted alone about a limit | Built; the JEPA tried only on synthetic data |
 
 ## Where to read more
 

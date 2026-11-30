@@ -26,7 +26,8 @@ from horae.store import EventStore, MetaStore
 TTL = 600  # seconds a due action may wait to be claimed, or a claimed one to report
 REMEDY_WINDOWS = 6  # windows after a remedy that count as the condition held off
 ACTIVE = ("approved", "dispatched")
-FORWARD = ("test", "remedy")  # kinds that change things; restores and rollbacks undo
+FORWARD = ("test", "remedy", "schedule")  # kinds that change things; restores and rollbacks undo
+HOLDING = ("test", "schedule")  # kinds that end with the device put back as it was
 
 
 class ActionError(ValueError):
@@ -66,6 +67,8 @@ class Actions:
             raise KeyError(rec_id)
         if rec["status"] not in ("open", "accepted") or rec["kind"] not in FORWARD:
             raise ActionError(f"a {rec['kind']} recommendation that is {rec['status']} cannot be approved")
+        if rec["kind"] == "schedule":
+            return self._approve_schedule(rec, actor, now, start)
         h = self.meta.get_hypothesis(rec["hypothesis_id"])
         rs = self.meta.get_rival_set(rec["rival_set_id"])
         lever, entity, state, other = self._target(h["condition"])
@@ -130,6 +133,90 @@ class Actions:
         self.meta.update_recommendation(rec_id, {"status": "approved", "decided_at": now.isoformat()})
         self.meta.audit(actor, "plan.approved", recommendation_id=rec_id, detail={"entity": entity})
         return self.describe(rec_id)
+
+    def _approve_schedule(
+        self, rec: dict[str, Any], actor: str, now: datetime, seen: datetime | None
+    ) -> dict[str, Any]:
+        """Turn a planned schedule into actions: each change of each lever at
+        its time, then everything put back as it was when the horizon ends."""
+        plan = rec["plan"]
+        start = datetime.fromisoformat(plan["start"])
+        step = timedelta(seconds=plan["step_seconds"])
+        # The plan is made again as things change, so the person says which
+        # one they looked at, and one that has gone out of date is not run.
+        if seen is not None and seen.tzinfo is None:
+            seen = seen.replace(tzinfo=start.tzinfo)
+        if seen is None or seen != start:
+            raise ActionError(f"say which plan is approved by sending its start, {plan['start']}")
+        if now >= start + 2 * step:
+            raise ActionError("this plan is out of date; a new one will replace it shortly")
+        end = start + len(plan["schedule"]) * step
+        day_ago = (now - timedelta(days=1)).isoformat()
+        requests: list[dict[str, Any]] = []
+        for i, lv in enumerate(plan["levers"]):
+            entity = lv["entity"]
+            condition = {"kind": "state", "entity": entity, "state": lv["on"]}
+            lever = self.planner.lever_for(condition)
+            if lever is None or f"{lever.pack}/{lever.id}" != lv["lever"] or not lever.actuated:
+                raise ActionError(f"no declared lever lets a client set {entity}")
+            if any(a["status"] in ACTIVE for a in self.meta.list_actions(entity=entity)):
+                raise ActionError(f"another plan is already acting on {entity}")
+            recent = {
+                a["recommendation_id"]
+                for a in self.meta.list_actions(entity=entity)
+                if a["created"] >= day_ago and a["kind"] in FORWARD
+            }
+            if len(recent) >= lever.max_per_day:
+                raise ActionError(f"{entity} has had {lever.max_per_day} plans in the last day, its limit")
+            prior = self.events.state_changes(entity, now, now)
+            if not prior or prior[0][1] not in lever.states:
+                raise ActionError(f"Horae has not seen the state of {entity}, so it could not put it back")
+            before = prior[0][1]
+            if before != plan["before"][i]:
+                raise ActionError(f"{entity} has changed since this plan was made")
+            self._check_preconditions(lever, entity, now)
+            if not self.planner.can_be_carried_out(lever, condition, now):
+                raise ActionError(f"no connector in touch has said it can {lever.operation} {entity}")
+            common = {
+                "recommendation_id": rec["id"],
+                "rival_set_id": 0,
+                "hypothesis_id": None,
+                "lever": lv["lever"],
+                "entity": entity,
+                "undo_state": before,
+                "approved_by": actor,
+                "created": now.isoformat(),
+            }
+            state = before
+            for change in plan["steps"]:
+                if change["entity"] != entity or change["state"] == state:
+                    continue
+                state = change["state"]
+                requests.append(
+                    {
+                        **common,
+                        "kind": "schedule",
+                        "operation": operations.make(lever.operation, entity=entity, state=state),
+                        "not_before": max(datetime.fromisoformat(change["at"]), now).isoformat(),
+                    }
+                )
+            if state != before:
+                requests.append(
+                    {
+                        **common,
+                        "kind": "restore",
+                        "operation": operations.make(lever.operation, entity=entity, state=before),
+                        "not_before": end.isoformat(),
+                    }
+                )
+        if not requests:
+            raise ActionError("this plan changes nothing")
+        for request in sorted(requests, key=lambda r: r["not_before"]):
+            self.meta.insert_action(request)
+        self.meta.update_recommendation(rec["id"], {"status": "approved", "decided_at": now.isoformat()})
+        entities = [lv["entity"] for lv in plan["levers"]]
+        self.meta.audit(actor, "plan.approved", recommendation_id=rec["id"], detail={"entities": entities})
+        return self.describe(rec["id"])
 
     def describe(self, rec_id: int) -> dict[str, Any]:
         return {
@@ -354,14 +441,18 @@ class Actions:
         for a in actions:
             if a["status"] == "approved" and a["kind"] in FORWARD + ("restore",):
                 self.meta.update_action(a["id"], {"status": "cancelled", "completed_at": now.isoformat()})
-        changed = [a for a in actions if a["kind"] == "test" and a["status"] in ("succeeded", "dispatched")]
-        restoring = any(
-            a["kind"] == "restore" and a["status"] in ("dispatched", "succeeded") for a in actions
-        )
-        if changed and not restoring:
-            self._undo(changed[0], changed[0]["undo_state"], "restore", actor, now, None)
+        # Each device the plan changed is put back, once.
+        for entity in dict.fromkeys(a["entity"] for a in actions):
+            mine = [a for a in actions if a["entity"] == entity]
+            changed = [a for a in mine if a["kind"] in HOLDING and a["status"] in ("succeeded", "dispatched")]
+            restoring = any(
+                a["kind"] == "restore" and a["status"] in ("dispatched", "succeeded") for a in mine
+            )
+            if changed and not restoring:
+                self._undo(changed[0], changed[0]["undo_state"], "restore", actor, now, None)
         # Stretches that were going to be held are cut short at this moment.
-        for span in self.meta.list_interventions(rival_set_id=actions[0]["rival_set_id"]) if actions else []:
+        tested = actions[0]["rival_set_id"] if actions else 0
+        for span in self.meta.list_interventions(rival_set_id=tested) if tested else []:
             if span["recommendation_id"] == rec_id and span["until"] > now.isoformat():
                 self.meta.shorten_intervention(span["id"], max(now.isoformat(), span["since"]))
         rec = self.meta.get_recommendation(rec_id)
@@ -372,6 +463,8 @@ class Actions:
             self._retest(actions[0]["rival_set_id"], now)
 
     def _retest(self, set_id: int, now: datetime) -> None:
+        if not set_id:
+            return  # a schedule answers no question
         try:
             self.beliefs.evaluate(set_id, now)
         except ValueError:

@@ -171,6 +171,15 @@ CREATE TABLE IF NOT EXISTS objectives (
     enabled INTEGER NOT NULL DEFAULT 1,
     created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS world_models (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    definition TEXT NOT NULL,
+    params TEXT,
+    report TEXT,
+    fitted_at TEXT,
+    created TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS outcomes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     recommendation_id INTEGER NOT NULL,
@@ -533,6 +542,9 @@ class MetaStore:
         "effects",
         "parts",
         "capabilities",
+        "definition",
+        "params",
+        "report",
     }
 
     def _insert(self, table: str, row: dict[str, Any]) -> int:
@@ -770,6 +782,28 @@ class MetaStore:
     def delete_objective(self, objective_id: int) -> bool:
         with self._lock, self._conn:
             cur = self._conn.execute("DELETE FROM objectives WHERE id = ?", [objective_id])
+        return cur.rowcount > 0
+
+    # World models: what a site has declared can be predicted and planned over.
+
+    def insert_world_model(self, spec: dict[str, Any]) -> int:
+        row = {"name": spec["name"], "definition": spec, "created": _now()}
+        return self._insert("world_models", row)
+
+    def update_world_model(self, model_id: int, changes: dict[str, Any]) -> None:
+        self._update("world_models", model_id, changes)
+
+    def get_world_model(self, model_id: int) -> dict[str, Any] | None:
+        found = [m for m in self.list_world_models() if m["id"] == model_id]
+        return found[0] if found else None
+
+    def list_world_models(self) -> list[dict[str, Any]]:
+        rows = self._select("world_models", {}, "id")
+        return [{**r, "spec": r.pop("definition")} for r in rows]
+
+    def delete_world_model(self, model_id: int) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM world_models WHERE id = ?", [model_id])
         return cur.rowcount > 0
 
     # Outcomes: what a remedy was predicted to do, and what was then seen.

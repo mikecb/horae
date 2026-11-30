@@ -96,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="horae", description="The Horae eventing engine.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="run the Horae core")
-    sub.add_parser("worker", help="run the forecast server (on the GPU machine)")
+    sub.add_parser("worker", help="run the model server (on the GPU machine)")
     t = sub.add_parser("token", help="print a new random bearer token")
     t.add_argument("--name", help="name it, and also print its entry for the access file")
     t.add_argument("--site", default="default", help="the site the token belongs to")

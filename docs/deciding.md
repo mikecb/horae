@@ -133,7 +133,8 @@ the track record across many.
   the question was about energy.
 - Effects on limits and bands are judged on hourly averages, so a brief excursion
   inside an hour is missed.
-- Objectives rank recommendations within a question. They do not yet plan a schedule.
+- Objectives rank recommendations within a question. Schedules over time are chosen
+  against the same objectives by the planner in [Planning ahead](planning.md).
 
 ## Actions
 

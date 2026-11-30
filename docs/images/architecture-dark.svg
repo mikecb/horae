@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1190 688" width="1190" height="688" role="img" aria-labelledby="dt dd">
   <title id="dt">Horae system diagram</title>
-  <desc id="dd">Sources send events to the Horae core, which ingests, detects, proposes, believes, decides and acts, then asks a client to carry out approved plans. A time-series model serves detection, a language model serves proposing, a statistical model serves belief, a decision model and a planned world model serve deciding. A person sets objectives and approves plans.</desc>
+  <desc id="dd">Sources send events to the Horae core, which ingests, detects, proposes, believes, decides and acts, then asks a client to carry out approved plans. A time-series model serves detection, a language model serves proposing, a statistical model serves belief, a decision model and a world model serve deciding. A person sets objectives and approves plans.</desc>
   <style>
 text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fill: #e7ece9; }
 .t-title { font-weight: 600; font-size: 14px; }
@@ -121,13 +121,13 @@ text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fil
   <text class="chip e" x="577" y="398">EXPLICIT MATHS</text>
   <path class="serve e" d="M678 296 V232" marker-end="url(#a-e)"/>
 
-  <rect class="learned planned" x="840" y="296" width="230" height="118" rx="8"/>
+  <rect class="learned" x="840" y="296" width="230" height="118" rx="8"/>
   <text class="t-title" x="854" y="320">World model</text>
   <text class="t-sub" x="854" y="339">Predicts what a sequence of</text>
   <text class="t-sub" x="854" y="354">actions would lead to.</text>
-  <text class="t-ex" x="854" y="377">Thermal fit · JEPA</text>
-  <text class="chip m" x="854" y="398">PLANNED · PREDICTS, NEVER CHOOSES</text>
-  <path class="serve l planned" d="M862 296 V232" marker-end="url(#a-l)"/>
+  <text class="t-ex" x="854" y="377">Fitted baseline · JEPA where better</text>
+  <text class="chip m" x="854" y="398">PREDICTS, NEVER CHOOSES</text>
+  <path class="serve l" d="M862 296 V232" marker-end="url(#a-l)"/>
 
   <!-- Models, lower row -->
   <rect class="learned" x="423" y="450" width="230" height="118" rx="8"/>
@@ -160,6 +160,5 @@ text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fil
     <rect class="learned" x="0" y="0" width="22" height="14" rx="3"/><text class="t-small" x="30" y="11">Learned model: forecasts or suggests</text>
     <rect class="explicit" x="262" y="0" width="22" height="14" rx="3"/><text class="t-small" x="292" y="11">Explicit maths or rules: sets probabilities and choices</text>
     <rect class="person" x="612" y="0" width="22" height="14" rx="3"/><text class="t-small" x="642" y="11">A person</text>
-    <rect class="learned planned" x="722" y="0" width="22" height="14" rx="3"/><text class="t-small" x="752" y="11">Dashed: planned, not built</text>
   </g>
 </svg>
