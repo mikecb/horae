@@ -15,6 +15,11 @@ at `GET /v1/recommendations`, best first. There are three kinds:
 - **investigate**: look for more candidates, when "a cause that has not been
   proposed" is the leading explanation.
 
+Each one says what it is about before anything else. The title names the effect
+("Test whether Attic fan being on affects Living room power"), and the reason opens
+with the anomaly that raised the question and when it began, or with the question
+itself when no anomaly did.
+
 `POST /v1/recommendations/{id}/accept`, `/reject` and `/done` record what you decided.
 A rejected recommendation is not made again. Each recommendation keeps the
 probability that justified it, so its track record can be judged later.

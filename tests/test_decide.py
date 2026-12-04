@@ -181,12 +181,12 @@ def test_recommends_tests_and_remedies_with_reasons(house):
 
     found = recs(meta, set_id)
     assert set(found) == {
-        ("test", "Test whether Attic fan is a cause"),
+        ("test", "Test whether Attic fan being on affects sensor.power"),
         ("remedy", "Turn Attic fan off."),
-        ("test", "Test whether Pump is a cause"),
+        ("test", "Test whether Pump being on affects sensor.power"),
         ("remedy", "Turn Pump off."),
     }  # and nothing for the roam hypothesis: no lever can cause a log line
-    test = found[("test", "Test whether Pump is a cause")]
+    test = found[("test", "Test whether Pump being on affects sensor.power")]
     assert test["hypothesis_id"] == pump["id"] and test["lever"] == "physical/switchable"
     assert test["effort"] == 1 and test["risk"] == "low"
     assert test["posterior_at"] == pump["posterior"]
@@ -246,7 +246,10 @@ def test_deliberate_tests_separate_cause_from_fellow_traveller(house):
     assert set(found) == {("remedy", "Turn Attic fan off.")}
     assert "shown by a deliberate test" in found[("remedy", "Turn Attic fan off.")]["reason"]
     withdrawn = recs(meta, set_id, "withdrawn")
-    assert ("test", "Test whether Pump is a cause") in withdrawn and ("remedy", "Turn Pump off.") in withdrawn
+    assert ("test", "Test whether Pump being on affects sensor.power") in withdrawn and (
+        "remedy",
+        "Turn Pump off.",
+    ) in withdrawn
 
 
 def test_decisions_are_respected(house):
@@ -254,14 +257,16 @@ def test_decisions_are_respected(house):
     beliefs.evaluate(set_id, END)
     found = recs(meta, set_id)
     declined = found[("remedy", "Turn Pump off.")]
-    taken = found[("test", "Test whether Pump is a cause")]
+    taken = found[("test", "Test whether Pump being on affects sensor.power")]
     now = datetime.now(UTC)
     assert planner.decide(declined["id"], "rejected", "It has to run.", now)["outcome"] == "It has to run."
     assert planner.decide(taken["id"], "accepted", None, now)["status"] == "accepted"
     with pytest.raises(ValueError):
         planner.decide(declined["id"], "accepted", None, now)
     with pytest.raises(ValueError):
-        planner.decide(found[("test", "Test whether Attic fan is a cause")]["id"], "done", None, now)
+        planner.decide(
+            found[("test", "Test whether Attic fan being on affects sensor.power")]["id"], "done", None, now
+        )
     assert planner.decide(999, "accepted", None, now) is None
 
     beliefs.evaluate(set_id, END)  # a re-test must not undo either decision
@@ -312,10 +317,11 @@ def test_unexplained_effect_and_rollback(tmp_path):
     )
     beliefs.evaluate(set_id, END)
     found = recs(meta, set_id)
-    look = found[("investigate", "Look for other causes")]
+    look = found[("investigate", "Look for other causes of log lines like template 9")]
     assert "a cause that has not been proposed" in look["reason"] and look["posterior_at"] >= 0.5
+    assert look["reason"].startswith("The question: errors.")
     # A change can be undone but not re-applied, so its test is one-sided.
-    test = found.get(("test", "Test whether the change is a cause"))
+    test = found.get(("test", "Test whether the change affects log lines like template 9"))
     if test:
         assert test["lever"] == "reliability/rollback" and test["plan"]["windows_held"] == 0
         assert test["effort"] == 4 and "Undo the change" in test["plan"]["steps"]
@@ -375,8 +381,12 @@ def test_api_flow(tmp_path):
 
         (rec,) = c.get("/v1/recommendations").json()
         assert rec["kind"] == "test" and rec["status"] == "open" and rec["rival_set_id"] == rs["id"]
+        shown = c.get(f"/v1/recommendations/{rec['id']}").json()
+        assert shown["title"] == "Test whether fan.attic being on affects sensor.power"
+        assert shown["reason"].startswith("The question: power. One explanation, “fan”, stands at")
         assert (
-            c.get(f"/v1/recommendations/{rec['id']}").json()["title"] == "Test whether fan.attic is a cause"
+            "one-hour windows" in shown["plan"]["steps"]
+            and "regard to sensor.power" in shown["plan"]["steps"]
         )
         assert c.post(f"/v1/recommendations/{rec['id']}/done").status_code == 409
         assert c.post(f"/v1/recommendations/{rec['id']}/accept").json()["status"] == "accepted"
