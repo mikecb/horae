@@ -14,6 +14,10 @@ Things to know:
 
 - Forecasts are made once an hour for the hour ahead, so TimesFM is called about once
   an hour for all series together.
+- A reading that moves between levels as part of its normal behaviour, such as power
+  when a fridge's compressor cycles, is judged against the spread of all its past
+  errors, so a switch to a level it has been at before is not an anomaly. A level it
+  has never reached still is.
 - A persistent shift is absorbed into the baseline's expectation after a few hours,
   so a long-running fault shows as an anomaly that closes, not one that stays open.
 - A sensor that stops reporting is not yet detected: its last value is carried

@@ -15,6 +15,8 @@ from horae.forecast.base import Forecast
 
 _NORMAL_Q90 = 1.2816
 _MAD_TO_SIGMA = 1.4826
+TAIL = 0.95  # share of past errors the spread must account for
+_NORMAL_TAIL = 1.96  # a normal distribution's 95% two-sided point, in standard deviations
 
 
 class SeasonalBaseline:
@@ -106,8 +108,15 @@ class SeasonalBaseline:
             windows = sliding_window_view(residual, w, axis=1)[:, origins - w]
             errors = residual[:, targets] - np.nanmedian(windows, axis=2)
         centre = np.nanmedian(errors, axis=1, keepdims=True)
-        sigma = _MAD_TO_SIGMA * np.nanmedian(np.abs(errors - centre), axis=1)
+        spread = np.abs(errors - centre)
+        sigma = _MAD_TO_SIGMA * np.nanmedian(spread, axis=1)
         # A series that barely moves has a zero median deviation; fall back.
         std = np.nanstd(errors, axis=1)
         sigma = np.where(sigma > 0, sigma, std)
-        return np.nan_to_num(sigma)
+        # The median deviation sees only the common case. A series that switches
+        # between levels, such as power when an appliance comes on, has errors
+        # far larger than that a good part of the time, and they are not
+        # anomalies. So the spread is at least what makes this method's own
+        # past errors as rare as they would be from a normal distribution.
+        tail = np.nanquantile(spread, TAIL, axis=1) / _NORMAL_TAIL
+        return np.nan_to_num(np.fmax(sigma, tail))
