@@ -147,6 +147,15 @@ As built:
 - A score is the deviation from the forecast median in forecast standard deviations.
   The spread is floored at the sensor's reporting resolution for readings and at
   Poisson noise for counts.
+- The baseline's spread covers the tail of its own past errors, not only their
+  median: it is at least what makes 95% of past errors fall within the normal 95%
+  band. Without this, a reading that switches between levels (a compressor cycling,
+  an appliance coming on) was flagged whenever it switched, because the median
+  deviation sees only the more common level. Measured on synthetic series with 1, 3,
+  7 and 14 days of history: a compressor cycle went from alarming in every window
+  from three days of history on, and an intermittent appliance in up to 60% of
+  windows, to none; shifts to a new level were still all found, and the replay
+  recall test is unchanged. Found on the first real deployment.
 - An anomaly opens after three consecutive buckets beyond four standard deviations.
 - Not yet handled: a source that goes silent, and faults that last long enough for
   the baseline to absorb them. Both matter for the Bayesian stage and are noted there.

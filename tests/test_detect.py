@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from conftest import AUTH, make_settings
 from horae.api import create_app
-from horae.detect import DetectConfig, Detector, RunTracker
+from horae.detect import DetectConfig, Detector, RunTracker, _resolution
 from horae.forecast import FallbackForecaster, RemoteForecaster, SeasonalBaseline
 from horae.replay import Injection, run_replay
 from horae.series import load_frame, local_times
@@ -331,3 +331,37 @@ def test_series_anomaly_and_replay_api(tmp_path):
         )
         health = c.get("/v1/health").json()["detection"]
         assert health["enabled"] is False and health["forecast_server"] == {"configured": False}
+
+
+def test_a_series_that_switches_between_levels_is_not_an_anomaly():
+    """A fridge's compressor or an appliance coming on moves power between two
+    levels many times a day. That is its normal behaviour. A new level is not."""
+    bucket, horizon, per_day = 300, 12, 288
+    start = 1764547200  # a Monday, 00:00 UTC
+
+    def fridge(rng, n):
+        t = np.arange(n)
+        return np.where((t % 12) < 4, 150.0, 5.0) + rng.normal(0, 3, n)
+
+    def appliance(rng, n):
+        on = rng.random(n) < 0.15
+        return np.convolve(80 + np.where(on, 1200.0, 0.0) + rng.normal(0, 15, n), np.ones(3) / 3, "same")
+
+    def alarmed(y, history):
+        times = start + np.arange(history + horizon) * bucket
+        fc = SeasonalBaseline().forecast(y[None, :history], times, horizon, bucket)
+        scale = np.maximum(fc.scale, _resolution(y[:history]))
+        z = (y[history : history + horizon] - fc.median[0]) / scale[0]
+        return int((np.abs(z) >= 4).sum()) >= 3
+
+    rng = np.random.default_rng(0)
+    for make in (fridge, appliance):
+        for days in (1, 3, 7, 14):
+            history = days * per_day
+            trials = [make(rng, history + horizon) for _ in range(30)]
+            # False alarms: none, whatever the history.
+            assert sum(alarmed(y, history) for y in trials) == 0, (make.__name__, days)
+            # Known answer: a level it has never been at is still found.
+            for y in trials[:10]:
+                y[history:] += 2500
+            assert all(alarmed(y, history) for y in trials[:10]), (make.__name__, days)
