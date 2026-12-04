@@ -12,6 +12,9 @@ license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
+    # FastAPI 0.165.1 calls opentelemetry's get_logger in a way 1.46.0 no longer
+    # accepts, and every request then fails. Lift this once the two agree again.
+    "opentelemetry-api<1.46",
     "uvicorn>=0.30",
     "duckdb>=1.1",
     "drain3>=0.9.11",
