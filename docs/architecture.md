@@ -28,7 +28,7 @@ the choices. A person sets the goals and approves anything that changes the syst
 | Time-series | Forecast each signal, so a departure can be seen | TimesFM, with a seasonal baseline as fallback and benchmark | GPU machine; baseline in the core | Decide what an anomaly means | Built |
 | Language | Suggest candidate causes | Claude through Claude Code or the API, or a local model through Ollama | Hosted, or the GPU machine | Use tools, set a probability, or choose an action | Built |
 | Statistical | Turn evidence into a probability for each cause | Bayesian likelihoods in closed form | Core | Call an association a cause without a deliberate test | Built |
-| Decision | Choose what to recommend | Ranked objectives, and the information a test would yield | Core | Permit anything a lever, approval or limit would not | Built |
+| Decision | Choose what to recommend | Ranked objectives and the information a test would yield; a learned decision model (Clef, Jev) beside them, used only once it beats them on your own choices | Rules in the core; the learned one hosted or on the GPU machine | Permit anything a lever, approval or limit would not, or reorder across urgency | Rules built; learned model built, untried against a real one |
 | World | Predict what a sequence of actions leads to, for planning | A fitted linear model as the baseline; a JEPA for any target it predicts better on held-out history | Core; JEPA on the GPU machine | Choose between outcomes, or be trusted alone about a limit | Built; the JEPA tried only on synthetic data |
 
 ## Where to read more

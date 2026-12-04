@@ -612,18 +612,56 @@ The guide is `docs/planning.md`.
   for objectives that apply only at certain times; a check of predictions under
   schedules unlike those in the history; anything on real data, or on a GPU.
 
+#### Step 4: a learned decision model beside the rules
+
+A *decision model* in the current sense (Cloudflare's Clef, TypeSafe's Jev, NVIDIA's
+Nemotron 3.5 Decision) reads a state once and returns a probability for each of a fixed
+set of options, with no text. That is the shape of Horae's question "which of these
+should a person take next?", so it is asked that question beside the rules, and held to
+them.
+
+- **Rules first.** The explicit rules above stay the decision model. The learned one
+  chooses only among options they found eligible, and never permits, approves, makes
+  executable, or sets the probability of an explanation.
+- **Earned, not assumed.** Every question is logged with both answers and, later, the
+  person's own choice. The learned model is used to order anything only in `rank` mode
+  and only while it has matched the person's choices more often than the rules, by an
+  exact one-sided test on the questions where the two disagreed. Even then it reorders
+  only within one question and one urgency tier.
+- **The log is the training set.** What the design called for before a learned policy
+  ("enough logged decisions and outcomes to evaluate it offline against the explicit
+  one") is what the decision log collects.
+
+**As built** (`src/horae/choose/`, guide in `docs/deciding.md`):
+
+- A client for the System One API shared by Clef and Jev, so either, or a self-hosted
+  server, is a URL. Field names follow published tutorials; the provider schema pages
+  could not be read from where this was built, so it reads answers strictly and logs
+  anything it cannot read as an error.
+- Modes `off`, `shadow`, `advise`, `rank`, set per site by `HORAE_DECIDER`. Asked in
+  a background loop when a question's options change, capped per hour.
+- The person's choice is the label: an option accepted, approved or done after the
+  question was asked, or "wait" if every option was rejected. Questions nobody answers
+  in fourteen days are dropped, and a newer question replaces an older unanswered one.
+- The gate needs 30 labelled choices, 8 disagreements and p < 0.05. Measured on
+  simulated choices: at most 5% admitted when no better than the rules; over 80%
+  admitted after 60 choices when right 80% of the time against 55%.
+- *Not built:* judging it on outcomes as well as on agreement; asking it about
+  schedules; serving an open model (Clef weights, Nemotron 3.5 Decision) on the GPU
+  machine behind the same API; fine-tuning from the log.
+
 #### What is deliberately left out
 
 - **A single currency.** Pricing comfort in money makes a freezing house look like a
   large bill. Objectives stay in their own units, and limits are outside any trade.
-- **Learned decision models**, meaning a policy trained to output actions directly
+- **A learned policy in charge**, meaning one trained to output actions directly
   (reinforcement learning, decision transformers). They need far more trial and error
   than one site can safely provide, and they cannot give a reason for a choice, which
   matters most exactly when Horae is trusted to act without approval. Choosing
   against explicit objectives over an explicit world model uses the data a site has,
   and every choice can be traced to a probability, a prediction and a stated
-  objective. This is worth revisiting only if a site produces enough logged decisions
-  and outcomes to evaluate a learned policy offline against the explicit one.
+  objective. A learned model is therefore asked beside the rules and earns a say only on
+  its record (step 4); it never replaces them or acts by itself.
 
 #### Rules
 
@@ -978,7 +1016,7 @@ external integration depends on it.
 The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest,
 back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
 recommendations, interventions, actions, the audit log, the event stream, objectives,
-outcomes, connectors, world models, entities,
+outcomes, connectors, world models, decisions, entities,
 relations and health exist today. No row below is provisional any longer.
 
 | Area | Provisional path | Purpose |
@@ -998,6 +1036,7 @@ relations and health exist today. No row below is provisional any longer.
 | Action requests | `/v1/recommendations/{id}/approve`, `/v1/actions`, `/v1/audit` | Approve a plan; list, claim and report its actions; halt everything; read the audit log. |
 | Subscriptions | `GET /v1/stream` | A server-sent event stream so a client hears about anomalies, tests, recommendations and actions without polling. Events are notices carrying ids, not records, and are not replayed. |
 | Connectors | `/v1/connectors`, `GET /v1/contract` | A connector registers its system, parts and what it can carry out; read who is in touch, and the contract's parts, entity kinds and operations. |
+| Decision model | `GET /v1/decider`, `GET /v1/decisions` | How the learned decision model is used and its record against people's choices; the decision log. |
 | World models | `/v1/world-models`, `.../fit`, `.../predict`, `.../plan` | Declare what to predict and which levers a plan may use; read how well it predicts held-out history; ask what a schedule would lead to; plan. |
 | Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
 

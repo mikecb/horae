@@ -95,6 +95,7 @@ Everything in the list above is built and tested, with these caveats:
 - Of the LLM backends, only Claude Code has been run against the real service.
 - Acting is off by default and limited to simple on/off devices.
 - Planning has only been run on synthetic houses, and the JEPA only on those.
+- The learned decision model has only been run against a stand-in for Clef and Jev.
 
 ## Develop
 

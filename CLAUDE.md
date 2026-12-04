@@ -37,6 +37,8 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `src/horae/world/` – world models (the fitted baseline, the backtest, the client for a
   learned one), the planner that searches schedules against objectives, and the service
   that keeps them per site.
+- `src/horae/choose/` – the learned decision model: a System One client (Clef, Jev), the
+  decision log, and the gate that decides whether it has earned a say.
 - `src/horae/worker/` – the model server for the GPU machine: TimesFM forecasts and the
   JEPA world model. It keeps nothing between requests.
 
@@ -71,6 +73,10 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
   stateless: weights live in the site's own store.
 - A schedule is a recommendation like any other: it goes through `Actions.approve`,
   uses only pack-declared actuated levers, and ends with everything put back.
+- The explicit rules decide. A learned decision model only chooses among options the
+  rules allowed, never permits or approves, and orders anything only in `rank` mode
+  while `choose/gate.py` says its record against people's own choices has earned it,
+  and then only within one question and urgency tier.
 - The LLM proposes and explains. It never computes a probability or decides that a
   hypothesis is true, and it is given no tools.
 - Evidence from watching is labelled observational. Only a deliberate test makes a

@@ -644,14 +644,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ] = "open",
     ) -> list[dict[str, Any]]:
         """What Horae suggests doing, best first. Horae never does any of it itself."""
-        return rt.meta.list_recommendations(rival_set_id=rival_set_id, status=status_)
+        return rt.decider.annotate(rt.meta.list_recommendations(rival_set_id=rival_set_id, status=status_))
 
     @v1.get("/recommendations/{rec_id}", response_model=Recommendation, tags=["decide"])
     async def get_recommendation(rec_id: int, rt: Rt) -> dict[str, Any]:
         found = rt.meta.get_recommendation(rec_id)
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such recommendation")
-        return found
+        return rt.decider.annotate([found])[0]
+
+    @v1.get("/decider", tags=["decide"])
+    async def get_decider(rt: Rt) -> dict[str, Any]:
+        """The learned decision model: how it is used, and its record against the
+        rules on the choices people actually made."""
+        return {**rt.decider.status(), "error": rt.decider_error}
+
+    @v1.get("/decisions", tags=["decide"])
+    async def get_decisions(
+        rt: Rt,
+        state: Annotated[str | None, Query(pattern="^(open|labelled|superseded|expired|failed)$")] = None,
+        limit: Annotated[int, Query(ge=1, le=10000)] = 200,
+    ) -> list[dict[str, Any]]:
+        """The decision log, newest first: each question the decision model was
+        asked, its answer, the rules' choice and, once known, the person's. The
+        labelled ones are the data a model could be tuned on."""
+        return rt.meta.list_decisions(state=state, limit=limit)
 
     def _decision(verb: str, new_status: str, summary: str):
         @v1.post(
@@ -913,6 +930,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
             "stream": {"clients": rt.stream.subscribers, "events_published": rt.stream.published},
             "llm": rt.llm.status() if rt.llm else {"backend": None, "error": rt.llm_error},
+            "decider": {
+                "mode": rt.decider.mode,
+                "model": getattr(rt.decider.model, "name", None),
+                "error": rt.decider_error or getattr(rt.decider.model, "last_error", None),
+            },
             "syslog": {
                 "enabled": syslog is not None,
                 "udp_port": syslog.udp_port if syslog else None,
