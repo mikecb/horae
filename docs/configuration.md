@@ -31,6 +31,11 @@ Set through environment variables.
 | `HORAE_LLM_BACKEND` | none | `claude-code`, `anthropic` or `ollama`. Unset uses no LLM. |
 | `HORAE_LLM_MODEL` | backend default | Model name or alias. Required for `ollama`. |
 | `HORAE_LLM_MAX_PER_HOUR` | `6` | Cap on LLM calls. |
+| `HORAE_DECIDER` | `off` | Learned decision model: `off`, `shadow`, `advise` or `rank` ([deciding](deciding.md#a-learned-decision-model)). |
+| `HORAE_DECIDER_URL` | none | Its endpoint, speaking the System One API (Clef, Jev, or your own). |
+| `HORAE_DECIDER_KEY` | none | Bearer token for it. |
+| `HORAE_DECIDER_MODEL` | none | Model name to send, for an endpoint that serves several. |
+| `HORAE_DECIDER_MAX_PER_HOUR` | `30` | Cap on calls to it. |
 | `HORAE_OLLAMA_URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
 | `HORAE_ACCESS_FILE` | none | A JSON file of further sites and tokens with limited roles. See [Sites, tokens and roles](access.md). |
 | `HORAE_ACTIONS` | `off` | `approve` lets a client carry out plans a person has approved. |

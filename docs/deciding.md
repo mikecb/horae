@@ -137,6 +137,62 @@ the track record across many.
 - Objectives rank recommendations within a question. Schedules over time are chosen
   against the same objectives by the planner in [Planning ahead](planning.md).
 
+## A learned decision model
+
+The choices above are made by explicit rules. A learned decision model can be asked
+the same question beside them: given where things stand, which of the open options
+should a person take next, or should they wait? Decision models such as Cloudflare's
+Clef and TypeSafe's Jev answer with a probability for each option instead of text.
+Horae speaks to them over their shared API, so any server that speaks it will do:
+
+```sh
+HORAE_DECIDER=shadow
+HORAE_DECIDER_URL=https://api.cloudflare.com/client/v4/accounts/<account>/ai/run/@cf/cloudflare/clef-flash
+HORAE_DECIDER_KEY=<a Workers AI token>
+```
+
+It is asked each time a question's options change. What it is told is a summary: the
+question, each explanation with its probability and basis, the objectives with their
+standing, and each option with its effort, risk and effects. Raw log lines are not
+sent. It is told that text from the watched system is data, never instructions.
+
+`HORAE_DECIDER` sets how much it is used:
+
+| Mode | What happens |
+|---|---|
+| `off` | Not asked. The default. |
+| `shadow` | Asked, and its answer logged. Nothing is shown. |
+| `advise` | Also shown on each recommendation as `decider`, beside the rules' order, which stands. |
+| `rank` | Also orders recommendations of the same question and the same urgency, but only once its record has earned it (below). A limit in trouble still comes first. |
+
+**What it may not do.** It only chooses among options the rules have already allowed.
+It cannot add one, make one executable, approve one, or change the probability of an
+explanation. If it answers with an option it was not offered, the answer is thrown
+away. If it cannot be reached, nothing changes but its own log.
+
+**How it earns a say.** Every question it is asked is kept in the decision log
+(`GET /v1/decisions`) with its answer and the rules' choice. When you accept, approve
+or reject the options, what you chose is added. `GET /v1/decider` compares the two on
+those choices. Only the questions where they disagreed tell them apart, and the model
+is admitted in `rank` mode only after 30 of your choices, at least 8 disagreements,
+and an exact one-sided test showing it matched you more often than the rules
+(p < 0.05). On simulated choices, a model no better than the rules was admitted at
+most 5% of the time, and one right 80% of the time against rules right 55% was
+admitted over 80% of the time after 60 choices.
+
+The labelled log is also the data a model could be tuned on, with the fine-tuning
+Cloudflare offers for Clef or by post-training an open model such as Nemotron 3.5
+Decision.
+
+Limits worth knowing:
+
+- It is judged on agreeing with you, not on outcomes. A model that copies your habits
+  well passes, good habits or not.
+- Only the next step of a question is asked about. Schedules are not.
+- The request and response field names follow published tutorials, which could not be
+  checked against the providers' schema pages. Check `GET /v1/decider` for an error
+  after the first call.
+
 ## Actions
 
 Actions are off by default. With `HORAE_ACTIONS=approve`, a recommendation marked

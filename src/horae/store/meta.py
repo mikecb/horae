@@ -171,6 +171,25 @@ CREATE TABLE IF NOT EXISTS objectives (
     enabled INTEGER NOT NULL DEFAULT 1,
     created TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS decisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    rival_set_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    context TEXT NOT NULL,
+    choices TEXT NOT NULL,
+    rules_choice TEXT,
+    model TEXT,
+    probabilities TEXT,
+    model_choice TEXT,
+    error TEXT,
+    mode TEXT NOT NULL,
+    state TEXT NOT NULL,
+    label TEXT,
+    labelled_at TEXT,
+    created TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS decisions_set ON decisions (rival_set_id);
 CREATE TABLE IF NOT EXISTS world_models (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -543,6 +562,9 @@ class MetaStore:
         "parts",
         "capabilities",
         "definition",
+        "context",
+        "choices",
+        "probabilities",
         "params",
         "report",
     }
@@ -783,6 +805,21 @@ class MetaStore:
         with self._lock, self._conn:
             cur = self._conn.execute("DELETE FROM objectives WHERE id = ?", [objective_id])
         return cur.rowcount > 0
+
+    # Decisions: what the decision model was asked, its answer and the rules',
+    # and, once known, what the person chose.
+
+    def insert_decision(self, row: dict[str, Any]) -> int:
+        return self._insert("decisions", row)
+
+    def update_decision(self, decision_id: int, changes: dict[str, Any]) -> None:
+        self._update("decisions", decision_id, changes)
+
+    def list_decisions(
+        self, state: str | None = None, rival_set_id: int | None = None, limit: int = 10_000
+    ) -> list[dict[str, Any]]:
+        """Newest first."""
+        return self._select("decisions", {"state": state, "rival_set_id": rival_set_id}, "id DESC", limit)
 
     # World models: what a site has declared can be predicted and planned over.
 

@@ -374,7 +374,8 @@ def test_a_schedule_is_planned_approved_and_carried_out_like_any_other_plan(tmp_
                 }
             },
         }
-        ran = rt.meta.insert_recommendation({**rec, "id": None, "status": "done", "plan": past})
+        stored = {k: v for k, v in rec.items() if k != "decider"}
+        ran = rt.meta.insert_recommendation({**stored, "id": None, "status": "done", "plan": past})
         assert rt.worlds.review(now) == 1 and rt.worlds.review(now) == 0
         realized = rt.meta.get_recommendation(ran)["plan"]["realized"]["reading:sensor.room"]
         assert 0.05 < realized["mean_error"] < 0.2 and realized["inside_90"] > 0.9

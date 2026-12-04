@@ -181,6 +181,13 @@ class Recommendation(BaseModel):
         default=None, description="The hypothesis's probability when this was last recommended."
     )
     status: Literal["open", "accepted", "approved", "rejected", "done", "cancelled", "withdrawn"]
+    decider: dict[str, Any] | None = Field(
+        default=None,
+        description=(
+            "What the learned decision model makes of this option, when it is shown: the "
+            "probability it is the one to take next. The rules' order stands unless `ranking`."
+        ),
+    )
     outcome: str | None = None
     created: datetime
     updated: datetime

@@ -142,15 +142,15 @@ text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fil
   <text class="t-title" x="704" y="474">Decision model</text>
   <text class="t-sub" x="704" y="493">Ranks options by objective, and</text>
   <text class="t-sub" x="704" y="508">sizes what a test would teach.</text>
-  <text class="t-ex" x="704" y="531">Ranked objectives · test value</text>
-  <text class="chip e" x="704" y="552">EXPLICIT RULES, NOT LEARNED</text>
+  <text class="t-ex" x="704" y="531">Rules · Clef or Jev in shadow</text>
+  <text class="chip e" x="704" y="552">RULES FIRST · LEARNED MUST EARN IT</text>
   <path class="serve e" d="M816 450 V232" marker-end="url(#a-e)"/>
 
   <!-- Where the heavy models run -->
   <text class="t-small" x="283" y="432">Runs on the GPU machine; baseline in the core</text>
   <text class="t-small" x="840" y="432">Fit in the core; JEPA on the GPU machine</text>
   <text class="t-small" x="423" y="586">Hosted, or local on the GPU machine</text>
-  <text class="t-small" x="690" y="586">Runs in the core</text>
+  <text class="t-small" x="690" y="586">Rules in the core; a learned one hosted</text>
 
   <!-- The loop -->
   <path class="loop" d="M1150 230 V614 H60 V232" marker-end="url(#a-m)"/>

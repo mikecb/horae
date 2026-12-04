@@ -54,6 +54,14 @@ class Settings:
     llm_model: str = ""
     llm_max_per_hour: int = 6
     ollama_url: str = "http://127.0.0.1:11434"
+    # Learned decision model, asked beside the rules: "off", "shadow" (asked and
+    # logged), "advise" (shown beside the rules' choice) or "rank" (orders options
+    # of the same urgency, once its record has earned it).
+    decider: str = "off"
+    decider_url: str = ""  # a System One endpoint: Clef on Workers AI, Jev, or one of your own
+    decider_key: str = ""
+    decider_model: str = ""
+    decider_max_per_hour: int = 30
     # Directory of extra domain packs (JSON). Empty uses the built-in ones only.
     packs_dir: str = ""
     # Whether Horae may ask a client to act: "off", or "approve" (each plan needs a
@@ -96,6 +104,11 @@ class Settings:
             llm_model=env.get("HORAE_LLM_MODEL", ""),
             llm_max_per_hour=_int(env, "HORAE_LLM_MAX_PER_HOUR", 6),
             ollama_url=env.get("HORAE_OLLAMA_URL", "http://127.0.0.1:11434"),
+            decider=env.get("HORAE_DECIDER", "off"),
+            decider_url=env.get("HORAE_DECIDER_URL", ""),
+            decider_key=env.get("HORAE_DECIDER_KEY", ""),
+            decider_model=env.get("HORAE_DECIDER_MODEL", ""),
+            decider_max_per_hour=_int(env, "HORAE_DECIDER_MAX_PER_HOUR", 30),
             packs_dir=env.get("HORAE_PACKS_DIR", ""),
             actions=env.get("HORAE_ACTIONS", "off"),
             access_file=env.get("HORAE_ACCESS_FILE", ""),

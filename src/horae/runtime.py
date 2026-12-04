@@ -14,6 +14,10 @@ from typing import Any, TypeVar
 from horae import llm, packs
 from horae.act import Actions
 from horae.belief.service import Beliefs
+from horae.choose import DecisionError
+from horae.choose.service import Decider
+from horae.choose.systemone import Limited as DecisionLimited
+from horae.choose.systemone import SystemOne
 from horae.config import Settings
 from horae.connectors import Connectors
 from horae.decide import Planner
@@ -93,6 +97,19 @@ class Runtime:
             learned = lambda params=None, horizon=48: RemoteWorld(url, token, params, horizon)  # noqa: E731
         self.worlds = Worlds(self.meta, self.beliefs.ctx, self.objectives, self.planner, learned)
         self._world: asyncio.Task | None = None
+        model, self.decider_error = None, None
+        if settings.decider != "off":
+            try:
+                model = DecisionLimited(
+                    SystemOne(settings.decider_url, settings.decider_key, settings.decider_model),
+                    settings.decider_max_per_hour,
+                )
+            except DecisionError as exc:
+                # A misconfigured decision model must not stop anything else.
+                self.decider_error = str(exc)
+                log.error("decision model unavailable: %s", exc)
+        self.decider = Decider(self.meta, self.objectives, model, settings.decider)
+        self._decide: asyncio.Task | None = None
         self._planned: dict[int, int] = {}  # world model id -> the step it was last planned at
         # Every test of a rival set is followed by a fresh look at what to recommend.
         self.beliefs.on_evaluated = self.planner.plan
@@ -132,6 +149,8 @@ class Runtime:
             self._retention = asyncio.create_task(self._retention_loop())
         self._objectives = asyncio.create_task(self._objectives_loop())
         self._world = asyncio.create_task(self._world_loop())
+        if self.decider.enabled:
+            self._decide = asyncio.create_task(self._decide_loop())
         if self.actions.enabled:
             self._act = asyncio.create_task(self._act_loop())
         if s.detect_enabled:
@@ -156,6 +175,7 @@ class Runtime:
             self._act,
             self._objectives,
             self._world,
+            self._decide,
             self._replay_task,
             *self._llm_tasks,
         ):
@@ -232,6 +252,35 @@ class Runtime:
                 await self.write(self.worlds.review, now)
             except Exception:
                 log.exception("reviewing schedules failed")
+
+    async def ask_decider(self, now: datetime | None = None) -> int:
+        """Ask the decision model about every question whose options changed,
+        then note what people have chosen since. Returns how many were asked."""
+        now = now or datetime.now(UTC)
+        asked = 0
+        for question in self.decider.pending():
+            try:
+                found = await asyncio.to_thread(
+                    self.decider.model.choose,
+                    question["state"],
+                    question["instructions"],
+                    question["options"],
+                )
+                error = None
+            except DecisionError as exc:
+                found, error = None, str(exc)
+            await self.write(self.decider.record, question, found, error, now)
+            asked += 1
+        await self.write(self.decider.label, now)
+        return asked
+
+    async def _decide_loop(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await self.ask_decider()
+            except Exception:
+                log.exception("asking the decision model failed")
 
     async def _act_loop(self) -> None:
         """Give up on actions that no client picked up or reported on."""

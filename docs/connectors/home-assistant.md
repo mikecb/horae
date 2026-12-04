@@ -74,6 +74,9 @@ the event loop.
   (each change and when) and, if there is room, chart `plan.predicted` against
   `plan.if_left`. Approving one must send `{"start": plan.start}` of the plan shown;
   on a 409, fetch it again and show the new plan before asking again.
+- A recommendation's `decider`, when present: the learned decision model's view. Show
+  its probability beside the recommendation, and say it is the model's view, not
+  Horae's choice, unless `decider.ranking` is true.
 - Services: `horae.investigate` (ask again about an anomaly) and
   `horae.report_intervention` (a stretch a person chose to hold as a test; never
   report stretches from ordinary state changes).
