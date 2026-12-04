@@ -197,6 +197,10 @@ def test_only_declared_actuated_levers_are_executable(house):
 def test_actions_are_off_unless_enabled(tmp_path):
     events, meta, beliefs, actions, set_id, rng = build(tmp_path, mode="off")
     fan = rec(meta, set_id, "test", "fan.attic")
+    # It says which anomaly it is about, not only which hypothesis it tests.
+    assert fan["title"] == "Test whether fan.attic being on affects sensor.power"
+    assert fan["reason"].startswith("The rise in sensor.power that began ")
+    assert "(anomaly " in fan["reason"] and "One explanation, “fan”" in fan["reason"]
     assert fan["executable"] == 0
     with pytest.raises(ActionError, match="switched off"):
         actions.approve(fan["id"], "me", NOW)

@@ -174,7 +174,7 @@ class Planner:
                     wanted += self._for_cause(rs, h, anomaly, data)
             unlisted = next((h for h in hypotheses if h["kind"] == "catch_all"), None)
             if unlisted and (unlisted["posterior"] or 0) >= 0.5:
-                wanted.append(self._investigate(rs, unlisted))
+                wanted.append(self._investigate(rs, unlisted, self.subject(rs, anomaly)))
 
         existing = {
             (r["kind"], r["hypothesis_id"]): r for r in self.meta.list_recommendations(rival_set_id=set_id)
@@ -196,6 +196,45 @@ class Planner:
         found = self.meta.get_entity(entity) if entity else None
         return (found or {}).get("name") or entity or "the change"
 
+    def _series_name(self, series: str) -> str:
+        kind, _, rest = series.partition(":")
+        if kind == "reading":
+            return self._name({"entity": rest})
+        return f"log lines like template {rest}" if kind == "template" else series
+
+    def subject(self, rs: dict[str, Any], anomaly: dict[str, Any] | None) -> dict[str, str]:
+        """What a recommendation is about, in words: the anomaly that raised the
+        question if there is one, or else the effect being explained. ``short``
+        fits a title; ``text`` opens a reason."""
+        effect = rs["effect"]
+        kind = effect.get("kind")
+        if kind in ("series", "exceeds"):
+            short = self._series_name(effect["series"])
+        else:
+            short = self._name({"entity": effect.get("entity")}) if effect.get("entity") else rs["title"]
+        if kind == "exceeds":
+            bound = (
+                f"above {effect['above']:g}"
+                if effect.get("above") is not None
+                else f"below {effect['below']:g}"
+            )
+            short = f"{short} {bound}"
+        elif kind == "event" and effect.get("contains"):
+            short = f"“{effect['contains']}” in {short}"
+        elif kind == "anomaly":
+            short = f"anomalies in {short}"
+        elif kind == "state":
+            short = f"{short} being {effect.get('state')}"
+        if anomaly:
+            began = datetime.fromisoformat(anomaly["start_time"]).astimezone()
+            moved = {"high": "rise", "low": "drop"}.get(anomaly.get("direction") or "", "change")
+            what = self._series_name(anomaly["series"])
+            return {
+                "short": what,
+                "text": f"The {moved} in {what} that began {began:%a %d %b %H:%M} (anomaly {anomaly['id']}).",
+            }
+        return {"short": short, "text": f"The question: {rs['title']}."}
+
     def _for_cause(self, rs, h, anomaly, data) -> list[dict[str, Any]]:
         lever = self.lever_for(h["condition"])
         if lever is None:
@@ -207,8 +246,10 @@ class Planner:
         belief = h["posterior"] or 0.0
         causal = belief if h["basis"] == "interventional" else belief * CAUSAL_IF_ASSOCIATED
         hours = rs["window_seconds"] / 3600
+        window = f"{hours:g}-hour" if hours != 1 else "one-hour"
         name = self._name(h["condition"])
         state = h["condition"].get("state")
+        about = self.subject(rs, anomaly)
         common = {
             # Whether a client could carry this out once a person approves it.
             "executable": int(
@@ -240,18 +281,20 @@ class Planner:
                 else:
                     steps = (
                         f"{lever.how} Hold it {state if isinstance(state, str) else 'on'} for {n} "
-                        f"windows of {hours:g} hours and the opposite for {n}, at times chosen "
-                        f"without regard to the effect. Report each stretch to Horae."
+                        f"{window} windows and the opposite for {n}, at times chosen without regard "
+                        f"to {about['short']}. Report each stretch to Horae."
                     )
+                held_as = f" being {state}" if isinstance(state, str) and not lever.one_sided else ""
                 out.append(
                     {
                         **common,
                         "kind": "test",
-                        "title": f"Test whether {name} is a cause",
+                        "title": f"Test whether {name}{held_as} affects {about['short']}",
                         "reason": (
-                            f"“{h['title']}” stands at {belief:.0%} from watching alone, which cannot tell a "
-                            f"cause from something that travels with one. This test is expected to yield "
-                            f"{gain:.2f} bits and has a {settles:.0%} chance of settling it either way."
+                            f"{about['text']} One explanation, “{h['title']}”, stands at {belief:.0%} from "
+                            f"watching alone, which cannot tell a cause from something that travels with "
+                            f"one. This test is expected to yield {gain:.2f} bits and has a {settles:.0%} "
+                            f"chance of settling it either way."
                         ),
                         "plan": {
                             "steps": steps,
@@ -310,8 +353,8 @@ class Planner:
             )
             when = h["condition"].get("time")
             reason = (
-                f"“{h['title']}” is supported at {belief:.0%} ({sure}). When it holds, the effect is "
-                f"{difference:+.3g} per window"
+                f"{about['text']} “{h['title']}” is supported at {belief:.0%} ({sure}). When it holds, "
+                f"{about['short']} is {difference:+.3g} per window"
             )
             reason += ", in the direction of the anomaly that raised this." if unwanted else "."
             if fix["tier"] >= 2:
@@ -344,15 +387,15 @@ class Planner:
         return out
 
     @staticmethod
-    def _investigate(rs, unlisted) -> dict[str, Any]:
+    def _investigate(rs, unlisted, about: dict[str, str]) -> dict[str, Any]:
         p = unlisted["posterior"]
         return {
             "hypothesis_id": unlisted["id"],
             "kind": "investigate",
-            "title": "Look for other causes",
+            "title": f"Look for other causes of {about['short']}",
             "reason": (
-                f"No listed cause explains the effect: “a cause that has not been proposed” stands at "
-                f"{p:.0%}. The effect comes and goes in a way none of them accounts for."
+                f"{about['text']} No listed cause explains it: “a cause that has not been proposed” "
+                f"stands at {p:.0%}. The effect comes and goes in a way none of them accounts for."
             ),
             "plan": {
                 "steps": (
