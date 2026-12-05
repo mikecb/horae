@@ -17,6 +17,17 @@ _NORMAL_Q90 = 1.2816
 _MAD_TO_SIGMA = 1.4826
 TAIL = 0.95  # share of past errors the spread must account for
 _NORMAL_TAIL = 1.96  # a normal distribution's 95% two-sided point, in standard deviations
+# A series switches between levels when at least SWITCHING_SHARE of its
+# bucket-to-bucket changes are jumps of more than JUMP times their usual size.
+# Normal noise almost never makes such a jump (eight standard deviations).
+JUMP = 8.0
+SWITCHING_SHARE = 0.01
+
+
+def _resolution(y: np.ndarray) -> float:
+    """Smallest step between distinct values: how finely a sensor reports."""
+    distinct = np.unique(y[np.isfinite(y)])
+    return float(np.diff(distinct).min()) if len(distinct) > 1 else 0.0
 
 
 class SeasonalBaseline:
@@ -40,7 +51,60 @@ class SeasonalBaseline:
         spread = _NORMAL_Q90 * sigma[:, None]
         return Forecast(median, median - spread, median + spread, self.name)
 
+    def switching_spread(
+        self, histories: np.ndarray, times: np.ndarray, horizon: int, bucket: int
+    ) -> np.ndarray:
+        """For each series that switches between levels, the spread this
+        baseline gives it, which covers its switches; zero for the others. [S]
+
+        A learned forecaster's interval is drawn from the recent past and is
+        narrow for such a series at whichever level it is on, so it is held to
+        at least this. A series that moves smoothly gets nothing, so a learned
+        model keeps whatever sensitivity it has there.
+        """
+        out = np.zeros(len(histories))
+        for i in range(0, len(histories), self.chunk):
+            y = histories[i : i + self.chunk]
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN slices are expected
+                switching = self._switches(y)
+                if not switching.any():
+                    continue
+                _, residual = self._fit(y, times, bucket)
+                spread = self._error_spread(residual, horizon)
+            out[i : i + self.chunk] = np.where(switching, spread, 0.0)
+        return out
+
+    @staticmethod
+    def _switches(y: np.ndarray) -> np.ndarray:
+        """Whether each series often jumps between consecutive buckets by far
+        more than its usual change. [S] bool"""
+        step = np.diff(y, axis=1)
+        # Most sensors report only when their value changes, so most buckets
+        # repeat the last reading. The usual change is the usual size of the
+        # changes there are, and never less than one step of the sensor's
+        # resolution (whole degrees, say).
+        moved = np.where(step != 0, np.abs(step), np.nan)
+        usual = np.nan_to_num(np.nanmedian(moved, axis=1))
+        resolution = np.array([_resolution(row) for row in y])
+        jumps = np.abs(step) > JUMP * np.fmax(usual, resolution)[:, None]
+        seen = np.isfinite(step).sum(axis=1)
+        share = np.where(np.isfinite(step), jumps, False).sum(axis=1) / np.maximum(seen, 1)
+        return share >= SWITCHING_SHARE
+
     def _forecast(self, y: np.ndarray, times: np.ndarray, horizon: int, bucket: int):
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN slices are expected
+            expected, residual = self._fit(y, times, bucket)
+            w = min(self.level_window, y.shape[1])
+            level = np.nan_to_num(np.nanmedian(residual[:, -w:], axis=1))
+            median = expected[:, y.shape[1] :] + level[:, None]
+            sigma = self._error_spread(residual, horizon)
+        return median, sigma
+
+    def _fit(self, y: np.ndarray, times: np.ndarray, bucket: int) -> tuple[np.ndarray, np.ndarray]:
+        """The time-of-day expectation over history and horizon, and the history's
+        residual from it."""
         length = y.shape[1]
         hour = (times % 86400) // 3600
         weekend = ((times // 86400 + 3) % 7) >= 5  # the epoch began on a Thursday
@@ -66,12 +130,7 @@ class SeasonalBaseline:
                 profile[:, k] = np.where(enough, np.nanmedian(block, axis=1), profile[:, k])
 
             expected = self._interpolate(profile, times, weekend)
-            residual = y - expected[:, :length]
-            w = min(self.level_window, length)
-            level = np.nan_to_num(np.nanmedian(residual[:, -w:], axis=1))
-            median = expected[:, length:] + level[:, None]
-            sigma = self._error_spread(residual, horizon)
-        return median, sigma
+        return expected, y - expected[:, :length]
 
     @staticmethod
     def _daily_mean(y: np.ndarray, day: int) -> np.ndarray:
@@ -98,6 +157,17 @@ class SeasonalBaseline:
     def _error_spread(self, residual: np.ndarray, horizon: int) -> np.ndarray:
         """Robust spread of the errors this method would have made in the past,
         at lead times spread across the horizon."""
+        sigma, tail = self._spreads(residual, horizon)
+        # The median deviation sees only the common case. A series that switches
+        # between levels, such as power when an appliance comes on, has errors
+        # far larger than that a good part of the time, and they are not
+        # anomalies. So the spread is at least what makes this method's own
+        # past errors as rare as they would be from a normal distribution.
+        return np.nan_to_num(np.fmax(sigma, tail))
+
+    def _spreads(self, residual: np.ndarray, horizon: int) -> tuple[np.ndarray, np.ndarray]:
+        """The past errors' median spread and their tail spread, each as a
+        standard deviation. For normal errors the two are about equal."""
         length = residual.shape[1]
         w = self.level_window
         if length < w + 2:
@@ -113,10 +183,5 @@ class SeasonalBaseline:
         # A series that barely moves has a zero median deviation; fall back.
         std = np.nanstd(errors, axis=1)
         sigma = np.where(sigma > 0, sigma, std)
-        # The median deviation sees only the common case. A series that switches
-        # between levels, such as power when an appliance comes on, has errors
-        # far larger than that a good part of the time, and they are not
-        # anomalies. So the spread is at least what makes this method's own
-        # past errors as rare as they would be from a normal distribution.
         tail = np.nanquantile(spread, TAIL, axis=1) / _NORMAL_TAIL
-        return np.nan_to_num(np.fmax(sigma, tail))
+        return sigma, tail

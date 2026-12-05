@@ -36,7 +36,11 @@ class TimesFM:
     """TimesFM 2.5 (200M, PyTorch)."""
 
     def __init__(
-        self, repo: str = "google/timesfm-2.5-200m-pytorch", max_context: int = 2048, max_horizon: int = 256
+        self,
+        repo: str = "google/timesfm-2.5-200m-pytorch",
+        max_context: int = 2048,
+        max_horizon: int = 256,
+        batch: int = 128,
     ):
         import timesfm
         import torch
@@ -44,12 +48,17 @@ class TimesFM:
         torch.set_float32_matmul_precision("high")
         self.name = repo.rsplit("/", 1)[-1]
         self.max_horizon = max_horizon
+        self.batch = batch
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self._model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(repo)
         self._model.compile(
             timesfm.ForecastConfig(
                 max_context=max_context,
                 max_horizon=max_horizon,
+                # Series run through the model together. TimesFM's default is
+                # one at a time, which makes a forecast of every series take
+                # minutes even on a large GPU.
+                per_core_batch_size=batch,
                 normalize_inputs=True,
                 use_continuous_quantile_head=True,
                 force_flip_invariance=True,
@@ -139,7 +148,13 @@ def create_worker_app(
         name = os.environ.get("HORAE_WORKER_MODEL", "google/timesfm-2.5-200m-pytorch")
         # "none" serves world models only, for a machine that does not hold TimesFM.
         app.state.backend = backend or (
-            None if name == "none" else TimesFM(name, int(os.environ.get("HORAE_WORKER_MAX_CONTEXT", "2048")))
+            None
+            if name == "none"
+            else TimesFM(
+                name,
+                int(os.environ.get("HORAE_WORKER_MAX_CONTEXT", "2048")),
+                batch=int(os.environ.get("HORAE_WORKER_BATCH", "128")),
+            )
         )
         app.state.world = world
         app.state.lock = asyncio.Lock()  # one batch on the GPU at a time
@@ -160,6 +175,7 @@ def create_worker_app(
             "status": "ok",
             "model": b.name if b else None,
             "device": getattr(b, "device", None),
+            "batch": getattr(b, "batch", None),
             "world_model": "jepa",
         }
 

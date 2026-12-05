@@ -156,6 +156,22 @@ As built:
   from three days of history on, and an intermittent appliance in up to 60% of
   windows, to none; shifts to a new level were still all found, and the replay
   recall test is unchanged. Found on the first real deployment.
+- A learned forecaster's interval is held to the same standard for a series that
+  switches between levels. TimesFM's interval comes from the recent past, so it is
+  narrow at whichever level such a series is on; on the first deployment's replay it
+  flagged ordinary steps in rack outlets, UPS output and NAS load that the baseline
+  no longer did. A series switches when at least 1% of its bucket-to-bucket changes
+  are more than eight times the usual size of its changes, never less than one step
+  of its resolution; its spread is then at least the baseline's. Measured with a
+  model that predicts the current level with an interval as narrow as the noise
+  within it: the compressor cycle and intermittent appliance went from false alarms
+  in 73% to 100% of windows to none, with 1, 3, 7 and 14 days of history, and every
+  shift to a new level was still found. A daily cycle with normal noise is never
+  marked as switching (100 of 100 series), so a learned model keeps its sensitivity
+  there: a shift of six noise standard deviations is still found every time. On the
+  deployment's own week of history, 54 of 327 reading series were marked: heat pumps,
+  appliance and outlet power, UPS output, NAS load, memory and disk use, and three
+  room temperatures.
 - An anomaly opens after three consecutive buckets beyond four standard deviations.
 - Not yet handled: a source that goes silent, and faults that last long enough for
   the baseline to absorb them. Both matter for the Bayesian stage and are noted there.
@@ -403,7 +419,16 @@ Horae's core runs without a GPU. Every model is a network client behind its inte
   Claude Code's own OAuth login; Horae never handles the subscription credentials.
 - **TimesFM**: Ollama serves language models, not TimesFM, so the GPU machine also
   runs a small forecast server that ships with this repository. The core falls back
-  to the seasonal baseline when it is unreachable.
+  to the seasonal baseline when it is unreachable or a forecast fails, and says so in
+  its health (`in_use`), because a server can be reachable and still too slow.
+- **Forecast throughput, as built**: the first deployment found every hourly forecast
+  of its ~600 series timing out. TimesFM's `per_core_batch_size` defaults to 1, so
+  the server ran one series at a time, about 0.16 s each on an RTX 4090: 96 s for 608
+  series against the core's 120 s limit, and live detection had quietly fallen back to
+  the baseline. The server now batches (`HORAE_WORKER_BATCH`, 128), and the core sends
+  `HORAE_FORECAST_BATCH` series per request and tries a timed-out request once more,
+  so a request's time is bounded however many series a site has, and a replay is not
+  lost to one slow answer.
 - **JEPA**: trained and served on the GPU machine by the same server as TimesFM. The
   server keeps nothing: weights are stored by the site that trained them.
 

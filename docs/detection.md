@@ -12,12 +12,14 @@ open an anomaly; it closes once the series is back inside for more than two buck
 
 Things to know:
 
-- Forecasts are made once an hour for the hour ahead, so TimesFM is called about once
-  an hour for all series together.
+- Forecasts are made once an hour for the hour ahead, so TimesFM is asked about once
+  an hour for every series, in requests of `HORAE_FORECAST_BATCH` series each.
 - A reading that moves between levels as part of its normal behaviour, such as power
   when a fridge's compressor cycles, is judged against the spread of all its past
   errors, so a switch to a level it has been at before is not an anomaly. A level it
-  has never reached still is.
+  has never reached still is. This holds whichever forecaster is used: TimesFM's own
+  interval is narrow at whichever level such a series is on, so for a series that
+  often jumps by far more than its usual change, it is widened to the baseline's.
 - A persistent shift is absorbed into the baseline's expectation after a few hours,
   so a long-running fault shows as an anomaly that closes, not one that stays open.
 - A sensor that stops reporting is not yet detected: its last value is carried
@@ -52,4 +54,22 @@ HORAE_WORKER_TOKEN=<token> horae worker        # listens on port 8760
 
 or `docker compose -f compose.worker.yaml up -d`. It downloads TimesFM 2.5 from
 Hugging Face on first start. Then point the core at it with `HORAE_FORECAST_URL` and
-`HORAE_FORECAST_TOKEN`. `GET /v1/health` on the core reports whether it is reachable.
+`HORAE_FORECAST_TOKEN`.
+
+TimesFM runs `HORAE_WORKER_BATCH` series through the GPU together (128 by default;
+TimesFM's own default is one at a time, which made a forecast of 600 series take over
+a minute and a half on an RTX 4090). Lower it if the GPU runs out of memory.
+
+If a forecast fails, detection uses the baseline for that hour and tries the server
+again five minutes later. A request that times out or meets a server error is tried
+once more first. `GET /v1/health` on the core reports, under
+`detection.forecast_server`:
+
+| Field | Meaning |
+|---|---|
+| `reachable` | The server answers a health check. |
+| `in_use` | The latest forecast came from the server. `false` means detection fell back to the baseline, even if the server is reachable: a server can answer a health check and still be too slow for a forecast of every series. |
+| `last_error`, `last_failure` | Why and when a forecast last failed. Cleared once one succeeds. |
+| `retry_at` | When the server will be tried again. |
+
+The server's own health reports its `model`, `device` and `batch`.

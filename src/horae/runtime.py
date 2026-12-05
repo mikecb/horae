@@ -73,7 +73,10 @@ class Runtime:
         self.forecaster: Forecaster = self.baseline
         if settings.forecast_url:
             self.remote = RemoteForecaster(
-                settings.forecast_url, settings.forecast_token, settings.forecast_context
+                settings.forecast_url,
+                settings.forecast_token,
+                settings.forecast_context,
+                batch=settings.forecast_batch,
             )
             self.forecaster = FallbackForecaster(self.remote, self.baseline)
         self.detector = Detector(self.events, self.meta, self.forecaster, self.detect_config)
