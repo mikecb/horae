@@ -33,45 +33,44 @@ class Backend(Protocol):
 
 
 class TimesFM:
-    """TimesFM 2.5 (200M, PyTorch)."""
+    """TimesFM 3 (PyTorch)."""
 
     def __init__(
         self,
-        repo: str = "google/timesfm-2.5-200m-pytorch",
-        max_context: int = 2048,
+        repo: str = "google/timesfm-3.0-pytorch",
+        max_context: int = 15360,
         max_horizon: int = 256,
         batch: int = 128,
     ):
-        import timesfm
+        import timesfm3
         import torch
 
         torch.set_float32_matmul_precision("high")
         self.name = repo.rsplit("/", 1)[-1]
+        self.max_context = max_context
         self.max_horizon = max_horizon
         self.batch = batch
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        self._model = timesfm.TimesFM_2p5_200M_torch.from_pretrained(repo)
-        self._model.compile(
-            timesfm.ForecastConfig(
-                max_context=max_context,
-                max_horizon=max_horizon,
-                # Series run through the model together. TimesFM's default is
-                # one at a time, which makes a forecast of every series take
-                # minutes even on a large GPU.
-                per_core_batch_size=batch,
-                normalize_inputs=True,
-                use_continuous_quantile_head=True,
-                force_flip_invariance=True,
-                infer_is_positive=True,
-                fix_quantile_crossing=True,
-            )
+        # Series run through the model together, ``batch`` at a time. With
+        # one at a time a forecast of every series takes minutes even on a
+        # large GPU.
+        self._model = timesfm3.TimesFM3Forecaster.from_pretrained(
+            repo, device=self.device, per_core_batch_size=batch
         )
+        quantiles = [round(q, 2) for q in self._model.config.quantiles]
+        self._columns = [quantiles.index(q) for q in (0.5, 0.1, 0.9)]
 
     def forecast(self, histories, horizon):
-        _, quantiles = self._model.forecast(horizon=horizon, inputs=histories)
-        # Last axis: 0 is the mean, then the 10th to 90th percentiles.
-        quantiles = np.asarray(quantiles)
-        return quantiles[:, :, 5], quantiles[:, :, 1], quantiles[:, :, 9]
+        out = self._model.predict_batch(
+            contexts=[h[-self.max_context :] for h in histories],
+            horizon=horizon,
+            return_quantiles=True,
+            use_symmetric_averaging=True,  # f(-x) = -f(x), so a dip is treated as a rise is
+            make_positive=True,  # a series that has never been negative is not forecast to be
+            sort_quantiles=True,
+        )
+        quantiles = np.stack([o.quantiles for o in out])  # [S, horizon, quantile]
+        return tuple(quantiles[:, :, c] for c in self._columns)
 
 
 class ForecastRequest(BaseModel):
@@ -145,14 +144,14 @@ def create_worker_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        name = os.environ.get("HORAE_WORKER_MODEL", "google/timesfm-2.5-200m-pytorch")
+        name = os.environ.get("HORAE_WORKER_MODEL", "google/timesfm-3.0-pytorch")
         # "none" serves world models only, for a machine that does not hold TimesFM.
         app.state.backend = backend or (
             None
             if name == "none"
             else TimesFM(
                 name,
-                int(os.environ.get("HORAE_WORKER_MAX_CONTEXT", "2048")),
+                int(os.environ.get("HORAE_WORKER_MAX_CONTEXT", "15360")),
                 batch=int(os.environ.get("HORAE_WORKER_BATCH", "128")),
             )
         )

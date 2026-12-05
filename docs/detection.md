@@ -52,7 +52,7 @@ pip install '.[worker]'
 HORAE_WORKER_TOKEN=<token> horae worker        # listens on port 8760
 ```
 
-or `docker compose -f compose.worker.yaml up -d`. It downloads TimesFM 2.5 from
+or `docker compose -f compose.worker.yaml up -d`. It downloads TimesFM 3.0 (1.3 GB) from
 Hugging Face on first start. Then point the core at it with `HORAE_FORECAST_URL` and
 `HORAE_FORECAST_TOKEN`.
 

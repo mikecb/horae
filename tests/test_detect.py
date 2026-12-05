@@ -519,34 +519,55 @@ def httpx_client_that_times_out():
 
 
 def test_worker_runs_series_through_timesfm_together(monkeypatch):
-    """TimesFM's own default is one series at a time, which made a forecast of
-    six hundred series take over a minute and a half on a large GPU."""
+    """The forecast server runs series through TimesFM 3 in batches and reads
+    the median and the 10th and 90th percentiles from its quantiles. Run one
+    at a time, a forecast of six hundred series took over a minute and a half
+    on a large GPU."""
     import sys
     import types
 
-    compiled = {}
+    loaded, asked = {}, {}
 
-    class Model:
+    class Forecaster:
+        config = types.SimpleNamespace(quantiles=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9])
+
         @classmethod
-        def from_pretrained(cls, repo):
+        def from_pretrained(cls, repo, **kwargs):
+            loaded.update(repo=repo, **kwargs)
             return cls()
 
-        def compile(self, config):
-            compiled.update(config)
+        def predict_batch(self, contexts, horizon, **kwargs):
+            asked.update(contexts=contexts, **kwargs)
+            for c in contexts:
+                # Quantile q of each step is the last value plus 10 q.
+                q = np.array(self.config.quantiles)
+                yield types.SimpleNamespace(quantiles=c[-1] + 10 * q * np.ones((horizon, 1)))
 
-    fake = types.SimpleNamespace(TimesFM_2p5_200M_torch=Model, ForecastConfig=lambda **kw: kw)
+    fake = types.SimpleNamespace(TimesFM3Forecaster=Forecaster)
     torch = types.SimpleNamespace(
         set_float32_matmul_precision=lambda p: None, cuda=types.SimpleNamespace(is_available=lambda: False)
     )
-    monkeypatch.setitem(sys.modules, "timesfm", fake)
+    monkeypatch.setitem(sys.modules, "timesfm3", fake)
     monkeypatch.setitem(sys.modules, "torch", torch)
     from horae.worker.app import TimesFM
 
-    assert TimesFM().batch == 128 and compiled["per_core_batch_size"] == 128
+    model = TimesFM()
+    assert model.batch == 128 and loaded["per_core_batch_size"] == 128
+    assert loaded["repo"] == "google/timesfm-3.0-pytorch" and model.name == "timesfm-3.0-pytorch"
     TimesFM(batch=32)
-    assert compiled["per_core_batch_size"] == 32
+    assert loaded["per_core_batch_size"] == 32
+
+    histories = [np.arange(40.0), np.arange(20000.0)]
+    median, q10, q90 = model.forecast(histories, 12)
+    assert median.shape == q10.shape == q90.shape == (2, 12)
+    assert np.allclose(median[:, 0], [39 + 5, 19999 + 5])
+    assert np.allclose(q10[:, 0], [39 + 1, 19999 + 1]) and np.allclose(q90[:, 0], [39 + 9, 19999 + 9])
+    assert len(asked["contexts"][1]) == 15360  # history beyond the model's context is dropped
+    assert asked["return_quantiles"] and asked["make_positive"]
 
     monkeypatch.setenv("HORAE_WORKER_BATCH", "64")
     monkeypatch.setenv("HORAE_WORKER_TOKEN", "w")
     with TestClient(create_worker_app(), headers={"Authorization": "Bearer w"}) as http:
         assert http.get("/v1/health").json()["batch"] == 64
+        body = {"histories": [[float(i) for i in range(40)]], "horizon": 3}
+        assert http.post("/v1/forecast", json=body).json()["median"] == [[44.0, 44.0, 44.0]]

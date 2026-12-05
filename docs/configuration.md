@@ -43,10 +43,11 @@ Set through environment variables.
 | `HORAE_PACKS_DIR` | none | Directory of extra domain packs. A pack with a built-in pack's name replaces it. |
 
 The forecast server reads `HORAE_WORKER_TOKEN`, `HORAE_WORKER_HOST`,
-`HORAE_WORKER_PORT` (`8760`), `HORAE_WORKER_MODEL`, `HORAE_WORKER_MAX_CONTEXT` and
+`HORAE_WORKER_PORT` (`8760`), `HORAE_WORKER_MODEL` (`google/timesfm-3.0-pytorch`),
+`HORAE_WORKER_MAX_CONTEXT` (`15360`, the most TimesFM 3 accepts) and
 `HORAE_WORKER_BATCH` (`128`, the series TimesFM runs through the GPU together; lower it
-if the GPU runs out of memory). It also trains and serves the learned world model. `HORAE_WORKER_MODEL=none` serves that
-alone, without loading TimesFM.
+if the GPU runs out of memory). It also trains and serves the learned world model.
+`HORAE_WORKER_MODEL=none` serves that alone, without loading TimesFM.
 
 Syslog has no authentication, so expose its port only on a trusted network.
 RFC 3164 timestamps carry no time zone and are read in the zone of the machine

@@ -175,9 +175,15 @@ As built:
 - An anomaly opens after three consecutive buckets beyond four standard deviations.
 - Not yet handled: a source that goes silent, and faults that last long enough for
   the baseline to absorb them. Both matter for the Bayesian stage and are noted there.
-- TimesFM 3.0 was released while this was being built. The forecast server targets
-  2.5, whose interface is documented; the backend is one small class, so moving to
-  3.0 is a contained change to make once 2.5 has been compared with the baseline.
+- The forecast server runs TimesFM 3.0 (`google/timesfm-3.0-pytorch`, through
+  `timesfm3.TimesFM3Forecaster`). 3.0 came out while this was being built, so the
+  server was first built on 2.5, whose interface was documented, and moved to 3.0
+  after the first deployment, before 2.5 had been compared with the baseline on real
+  data. That comparison is now 3.0's to pass. The median
+  and the 10th and 90th percentiles are read from its quantiles by value, with flip
+  invariance (symmetric averaging) and non-negativity kept as they were for 2.5. It
+  accepts up to 15,360 buckets of context; the core still sends
+  `HORAE_FORECAST_CONTEXT`, 2,048 by default.
 
 ### 4.5 Correlate and propose
 
