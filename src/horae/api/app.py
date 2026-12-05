@@ -33,6 +33,7 @@ from horae.belief.models import (
 )
 from horae.config import Settings
 from horae.connectors import PARTS, ConnectorIn
+from horae.forecast import FallbackForecaster
 from horae.models import (
     Anomaly,
     BackfillBatch,
@@ -112,10 +113,13 @@ Actor = Annotated[str, Depends(_actor)]
 async def _forecast_server_status(rt: Runtime) -> dict[str, Any]:
     if rt.remote is None:
         return {"configured": False}
+    # Whether detection is actually using it: a server can answer a health
+    # check and still fail a forecast of every series.
+    use = rt.forecaster.status() if isinstance(rt.forecaster, FallbackForecaster) else {}
     try:
-        return {"configured": True, "reachable": True, **await asyncio.to_thread(rt.remote.health)}
+        return {"configured": True, "reachable": True, **await asyncio.to_thread(rt.remote.health), **use}
     except Exception as exc:
-        return {"configured": True, "reachable": False, "error": f"{type(exc).__name__}: {exc}"}
+        return {"configured": True, "reachable": False, "error": f"{type(exc).__name__}: {exc}", **use}
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:

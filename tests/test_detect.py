@@ -7,10 +7,10 @@ from fastapi.testclient import TestClient
 
 from conftest import AUTH, make_settings
 from horae.api import create_app
-from horae.detect import DetectConfig, Detector, RunTracker, _resolution
+from horae.detect import DetectConfig, Detector, RunTracker, _resolution, forecast_origin
 from horae.forecast import FallbackForecaster, RemoteForecaster, SeasonalBaseline
 from horae.replay import Injection, run_replay
-from horae.series import load_frame, local_times
+from horae.series import Frame, load_frame, local_times
 from horae.store import EventStore, MetaStore
 from horae.store.events import EventRow
 from horae.worker.app import create_worker_app
@@ -365,3 +365,209 @@ def test_a_series_that_switches_between_levels_is_not_an_anomaly():
             for y in trials[:10]:
                 y[history:] += 2500
             assert all(alarmed(y, history) for y in trials[:10]), (make.__name__, days)
+
+
+class Overconfident:
+    """A learned forecaster as it behaves on a series that switches between
+    levels: it predicts the level the series is on, with an interval as narrow
+    as the noise within that level."""
+
+    name = "overconfident-model"
+
+    def forecast(self, histories, times, horizon, bucket):
+        from horae.forecast.base import DECILE_SPAN, Forecast
+
+        recent = histories[:, -6:]
+        level = np.nanmedian(recent, axis=1, keepdims=True) * np.ones((1, horizon))
+        noise = np.nanmedian(np.abs(np.diff(recent, axis=1)), axis=1, keepdims=True) + 1e-6
+        half = 0.5 * DECILE_SPAN * noise * np.ones((1, horizon))
+        return Forecast(level, level - half, level + half, self.name)
+
+
+def _alarmed(y, history, forecaster, horizon=12):
+    """Whether the horizon after ``history`` would open an anomaly."""
+    b0 = 1764547200 // BUCKET  # a Monday, 00:00 UTC
+    frame = Frame(
+        b0,
+        BUCKET,
+        ["reading:sensor.x"],
+        y[None, : history + horizon].copy(),
+        np.array([False]),
+        np.array([0]),
+    )
+    fc = forecast_origin(frame, b0 + history, forecaster, DetectConfig(bucket=BUCKET, horizon=horizon))
+    z = (y[history : history + horizon] - fc.median[0]) / fc.scale[0]
+    return int((np.abs(z) >= 4).sum()) >= 3
+
+
+def test_a_learned_forecast_is_widened_for_a_series_that_switches_between_levels():
+    """A learned model's interval is narrow at whichever level a series is on,
+    so without this every switch would be an anomaly. A new level still is."""
+    horizon, per_day = 12, 288
+
+    def fridge(rng, n):
+        t = np.arange(n)
+        return np.where((t % 12) < 4, 150.0, 5.0) + rng.normal(0, 3, n)
+
+    def appliance(rng, n):
+        on = rng.random(n) < 0.15
+        return np.convolve(80 + np.where(on, 1200.0, 0.0) + rng.normal(0, 15, n), np.ones(3) / 3, "same")
+
+    rng = np.random.default_rng(0)
+    for make in (fridge, appliance):
+        for days in (1, 3, 7, 14):
+            history = days * per_day
+            trials = [make(rng, history + horizon) for _ in range(30)]
+            # False alarms: none, whatever the history.
+            assert sum(_alarmed(y, history, Overconfident()) for y in trials) == 0, (make.__name__, days)
+            # Known answer: a level it has never been at is still found.
+            for y in trials[:10]:
+                y[history:] += 2500
+            assert all(_alarmed(y, history, Overconfident()) for y in trials[:10]), (make.__name__, days)
+
+
+def test_a_learned_forecast_keeps_its_sensitivity_on_a_steady_series():
+    """The widening is only for series whose past errors are heavy-tailed. On a
+    daily cycle with normal noise it adds nothing, so a learned model that
+    forecasts well still finds a shift the baseline's wider spread would miss."""
+    from horae.forecast.base import DECILE_SPAN, Forecast
+
+    horizon, history = 12, 7 * 288
+    b0 = 1764547200 // BUCKET
+    times = local_times(b0, b0 + history + horizon, BUCKET)
+
+    class Good:
+        """Knows the cycle exactly; its interval is the noise."""
+
+        name = "good-model"
+
+        def forecast(self, histories, times, horizon, bucket):
+            i = np.arange(history, history + horizon)
+            median = np.tile(21 + 2 * np.sin(2 * np.pi * i / 288), (len(histories), 1))
+            half = 0.5 * DECILE_SPAN * 0.1
+            return Forecast(median, median - half, median + half, self.name)
+
+    ys = np.vstack([temperature(history + horizon, seed=s) for s in range(100)])
+    spread = SeasonalBaseline().switching_spread(ys[:, :history], times, horizon, BUCKET)
+    assert (spread == 0).all()  # never widened: no false trigger in 100 series
+    assert sum(_alarmed(y, history, Good()) for y in ys) <= 1  # false alarms stay rare
+    shifted = ys[:20].copy()
+    shifted[:, history:] += 0.6  # six of its own standard deviations
+    assert all(_alarmed(y, history, Good()) for y in shifted)
+
+
+class Flaky:
+    """Fails the first ``failures`` posts, then forwards to ``client``."""
+
+    def __init__(self, client, failures, error):
+        self.client, self.failures, self.error, self.posts = client, failures, error, []
+
+    def post(self, url, json):
+        self.posts.append(len(json["histories"]))
+        if len(self.posts) <= self.failures:
+            raise self.error
+        return self.client.post(url, json=json)
+
+
+def test_remote_forecaster_sends_batches_and_tries_again():
+    import httpx
+
+    with TestClient(
+        create_worker_app(FakeBackend(), token="w"), headers={"Authorization": "Bearer w"}
+    ) as http:
+        y = np.vstack([temperature(100, seed=s) for s in range(7)])
+        remote = RemoteForecaster("http://testserver", context=50, batch=3)
+        remote._client = Flaky(http, 0, None)
+        fc = remote.forecast(y, np.arange(112), 12, BUCKET)
+        assert remote._client.posts == [3, 3, 1]  # however many series, a request stays small
+        assert fc.median.shape == (7, 12) and np.allclose(fc.median[:, 0], y[:, -1])
+
+        remote._client = Flaky(http, 1, httpx.ReadTimeout("timed out"))
+        assert remote.forecast(y, np.arange(112), 12, BUCKET).median.shape == (7, 12)
+        assert remote._client.posts == [3, 3, 3, 1]  # the timed-out batch was sent again
+
+        remote._client = Flaky(http, 2, httpx.ReadTimeout("timed out"))
+        with pytest.raises(httpx.ReadTimeout):  # once more, not forever
+            remote.forecast(y, np.arange(112), 12, BUCKET)
+
+
+def test_health_says_when_detection_has_fallen_back(tmp_path):
+    with TestClient(
+        create_app(make_settings(tmp_path, forecast_url="http://127.0.0.1:9")), headers=AUTH
+    ) as c:
+        server = c.get("/v1/health").json()["detection"]["forecast_server"]
+        assert server["configured"] and server["in_use"] is None  # nothing forecast yet
+
+        rt = c.app.state.runtime
+        rt.remote._client = httpx_client_that_times_out()
+        y = np.vstack([temperature(400)])
+        fc = rt.forecaster.forecast(y, local_times(0, 412, BUCKET), 12, BUCKET)
+        assert fc.model == "baseline"
+
+        server = c.get("/v1/health").json()["detection"]["forecast_server"]
+        assert server["in_use"] is False and "ReadTimeout" in server["last_error"]
+        assert server["last_failure"] and server["retry_at"] > server["last_failure"]
+
+
+def httpx_client_that_times_out():
+    import httpx
+
+    def handler(request):
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_worker_runs_series_through_timesfm_together(monkeypatch):
+    """The forecast server runs series through TimesFM 3 in batches and reads
+    the median and the 10th and 90th percentiles from its quantiles. Run one
+    at a time, a forecast of six hundred series took over a minute and a half
+    on a large GPU."""
+    import sys
+    import types
+
+    loaded, asked = {}, {}
+
+    class Forecaster:
+        config = types.SimpleNamespace(quantiles=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9])
+
+        @classmethod
+        def from_pretrained(cls, repo, **kwargs):
+            loaded.update(repo=repo, **kwargs)
+            return cls()
+
+        def predict_batch(self, contexts, horizon, **kwargs):
+            asked.update(contexts=contexts, **kwargs)
+            for c in contexts:
+                # Quantile q of each step is the last value plus 10 q.
+                q = np.array(self.config.quantiles)
+                yield types.SimpleNamespace(quantiles=c[-1] + 10 * q * np.ones((horizon, 1)))
+
+    fake = types.SimpleNamespace(TimesFM3Forecaster=Forecaster)
+    torch = types.SimpleNamespace(
+        set_float32_matmul_precision=lambda p: None, cuda=types.SimpleNamespace(is_available=lambda: False)
+    )
+    monkeypatch.setitem(sys.modules, "timesfm3", fake)
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    from horae.worker.app import TimesFM
+
+    model = TimesFM()
+    assert model.batch == 128 and loaded["per_core_batch_size"] == 128
+    assert loaded["repo"] == "google/timesfm-3.0-pytorch" and model.name == "timesfm-3.0-pytorch"
+    TimesFM(batch=32)
+    assert loaded["per_core_batch_size"] == 32
+
+    histories = [np.arange(40.0), np.arange(20000.0)]
+    median, q10, q90 = model.forecast(histories, 12)
+    assert median.shape == q10.shape == q90.shape == (2, 12)
+    assert np.allclose(median[:, 0], [39 + 5, 19999 + 5])
+    assert np.allclose(q10[:, 0], [39 + 1, 19999 + 1]) and np.allclose(q90[:, 0], [39 + 9, 19999 + 9])
+    assert len(asked["contexts"][1]) == 15360  # history beyond the model's context is dropped
+    assert asked["return_quantiles"] and asked["make_positive"]
+
+    monkeypatch.setenv("HORAE_WORKER_BATCH", "64")
+    monkeypatch.setenv("HORAE_WORKER_TOKEN", "w")
+    with TestClient(create_worker_app(), headers={"Authorization": "Bearer w"}) as http:
+        assert http.get("/v1/health").json()["batch"] == 64
+        body = {"histories": [[float(i) for i in range(40)]], "horizon": 3}
+        assert http.post("/v1/forecast", json=body).json()["median"] == [[44.0, 44.0, 44.0]]

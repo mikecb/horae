@@ -8,6 +8,8 @@ services:
     restart: unless-stopped
     environment:
       HORAE_WORKER_TOKEN: ${HORAE_WORKER_TOKEN:?set HORAE_WORKER_TOKEN in .env}
+      # Series TimesFM runs through the GPU together. Lower it if the GPU runs out of memory.
+      HORAE_WORKER_BATCH: ${HORAE_WORKER_BATCH:-128}
     ports:
       - "8760:8760"
     volumes:

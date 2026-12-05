@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 
 from horae.forecast.base import Forecaster
+from horae.forecast.baseline import SeasonalBaseline, _resolution
 from horae.series import Frame, bucket_time, load_frame, local_times
 from horae.store import EventStore, MetaStore
 
@@ -20,6 +21,10 @@ log = logging.getLogger(__name__)
 
 # A series is scored once it has this many buckets of history.
 MIN_HISTORY = 288
+
+# Measures how far a series' readings routinely jump, to widen a learned
+# forecaster's interval for a series that switches between levels.
+_SWITCHING = SeasonalBaseline()
 
 
 @dataclass
@@ -45,14 +50,6 @@ class OriginForecast:
     median: np.ndarray  # [S, H]
     scale: np.ndarray  # [S, H] standard deviation used for scoring
     model: str
-
-
-def _resolution(history: np.ndarray) -> float:
-    """Smallest step between distinct values: a floor on how finely a sensor reports."""
-    distinct = np.unique(history[np.isfinite(history)])
-    if len(distinct) < 2:
-        return 0.0
-    return float(np.diff(distinct).min())
 
 
 def forecast_origin(
@@ -81,7 +78,15 @@ def forecast_origin(
     floor[counts] = np.sqrt(np.maximum(median[counts], 1.0))
     for i in np.flatnonzero(~counts):
         floor[i] = _resolution(history[i])
-    scale = np.maximum(np.maximum(fc.scale, floor), 1e-9)
+    scale = np.maximum(fc.scale, floor)
+    if fc.model != SeasonalBaseline.name:
+        # A learned model's interval comes from the recent past, so for a
+        # series that switches between levels it is narrow at whichever level
+        # it is on, and every switch would score as an anomaly. Hold it to
+        # the spread those switches need, as the baseline holds itself.
+        switching = _SWITCHING.switching_spread(history, times, cfg.horizon, frame.bucket)
+        scale = np.maximum(scale, switching[:, None])
+    scale = np.maximum(scale, 1e-9)
     return OriginForecast(origin, [frame.ids[r] for r in rows], median, scale, fc.model)
 
 

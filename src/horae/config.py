@@ -42,6 +42,7 @@ class Settings:
     forecast_url: str = ""
     forecast_token: str = ""
     forecast_context: int = 2048  # buckets of history sent to the forecast server
+    forecast_batch: int = 128  # series sent to the forecast server in one request
     # World-model server (the JEPA experiment on the GPU machine). Empty uses the
     # fitted baseline only.
     world_url: str = ""
@@ -96,6 +97,7 @@ class Settings:
             forecast_url=env.get("HORAE_FORECAST_URL", "").rstrip("/"),
             forecast_token=env.get("HORAE_FORECAST_TOKEN", ""),
             forecast_context=_int(env, "HORAE_FORECAST_CONTEXT", 2048),
+            forecast_batch=_int(env, "HORAE_FORECAST_BATCH", 128),
             world_url=env.get("HORAE_WORLD_URL", "").rstrip("/"),
             world_token=env.get("HORAE_WORLD_TOKEN", ""),
             propose_auto=env.get("HORAE_PROPOSE_AUTO", "1") not in ("0", "false", "no"),
