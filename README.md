@@ -54,6 +54,9 @@ export HORAE_TOKENS=$(.venv/bin/horae token)
 
 Or with containers: put `HORAE_TOKENS=<token>` in `.env`, then `docker compose up -d`.
 
+Every push to `main` publishes the image as `ghcr.io/mikecb/horae:latest` (and
+`:sha-<commit>`), so `docker compose pull && docker compose up -d` updates without building.
+
 Send it a reading:
 
 ```sh
