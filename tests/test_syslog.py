@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from conftest import AUTH, make_settings
 from horae.api import create_app
-from horae.ingest.syslog import SyslogServer, parse_syslog
+from horae.ingest.syslog import MAX_FRAME, SyslogServer, parse_syslog
 
 NOW = datetime(2026, 11, 29, 15, 0, tzinfo=UTC)
 
@@ -84,6 +84,49 @@ def test_tcp_framing():
         return [e.message for e in got]
 
     assert asyncio.run(run()) == ["first", "counted", "last"]
+
+
+def test_tcp_frame_lengths_are_checked_before_reading():
+    """A sender's claimed frame length is not trusted: one too large, or zero,
+    closes the connection without anything being buffered for it."""
+
+    async def run():
+        got = []
+
+        async def sink(batch):
+            got.extend(batch)
+
+        server = SyslogServer(sink, "127.0.0.1", 0, 0, flush_interval=0.05)
+        server._tcp = await asyncio.start_server(server._handle_tcp, "127.0.0.1", 0, limit=MAX_FRAME)
+        port = server._tcp.sockets[0].getsockname()[1]
+        server._flusher = asyncio.create_task(server._flush_loop())
+
+        ok = b"<13>Nov 29 14:00:00 gw app: fine"
+        largest = b"<13>Nov 29 14:00:00 gw app: " + b"x" * (MAX_FRAME - 28)
+        # Each connection is closed by the server: the over-long ones at once,
+        # the good ones once the client has sent everything and stopped.
+        for data in (
+            b"999999999 <13>a claim of a gigabyte",
+            str(MAX_FRAME + 1).encode() + b" <13>one byte too many",
+            b"0 ",
+        ):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(data)
+            await writer.drain()
+            assert await asyncio.wait_for(reader.read(), 2) == b""  # closed by the server, unasked
+            writer.close()
+        for data in (str(len(ok)).encode() + b" " + ok, str(len(largest)).encode() + b" " + largest):
+            _, writer = await asyncio.open_connection("127.0.0.1", port)
+            writer.write(data)
+            await writer.drain()
+            writer.close()
+        await asyncio.sleep(0.3)
+        oversized = server.oversized
+        await server.stop()
+        return [len(e.message) for e in got], oversized
+
+    lengths, oversized = asyncio.run(run())
+    assert oversized == 3 and lengths == [4, MAX_FRAME - 28]
 
 
 def test_udp_end_to_end(tmp_path):

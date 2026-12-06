@@ -10,9 +10,10 @@ Set through environment variables.
 | `HORAE_AUTH_DISABLED` | off | Set to `1` to accept unauthenticated requests. Development only. |
 | `HORAE_DATA_DIR` | `data` | Where the stores live. |
 | `HORAE_HOST`, `HORAE_PORT` | `0.0.0.0`, `8750` | API listen address. |
-| `HORAE_SYSLOG_UDP_PORT`, `HORAE_SYSLOG_TCP_PORT` | `5514` | Syslog listen ports. `0` disables one. |
+| `HORAE_SYSLOG_UDP_PORT`, `HORAE_SYSLOG_TCP_PORT` | `5514` | Syslog listen ports. `0` disables one. Over TCP a message may be at most 64 KiB; a sender that claims more is disconnected, and counted as `oversized` in health. |
 | `HORAE_SYSLOG_HOST` | `0.0.0.0` | Syslog listen address. |
-| `HORAE_DUCKDB_MEMORY_LIMIT` | `512MB` | Memory cap for the event store. |
+| `HORAE_DUCKDB_MEMORY_LIMIT` | `512MB` | Memory cap for the event store, a size such as `512MB` or `2GB`. Anything else stops Horae at start. |
+| `HORAE_MAX_BODY_BYTES` | `33554432` (32 MiB) | The largest request body accepted. A larger one gets 413 as soon as it passes the limit. |
 | `HORAE_DUCKDB_THREADS` | `2` | Threads the event store may use. |
 | `HORAE_RETENTION_DAYS` | `0` | Delete events older than this. `0` keeps everything. |
 | `HORAE_BUCKET_SECONDS` | `300` | Width of the buckets series are aggregated into. |

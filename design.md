@@ -324,7 +324,10 @@ Scanning thousands of signal pairs will always find something. Three defences:
   after removing the daily rhythm. This is an approximation, and it under-corrects
   for counts driven by a hidden autocorrelated process.
 - **A claimed direction** halves what a model allows: right earns up to a factor of
-  two per block, wrong forfeits the evidence that the regimes differ.
+  two, wrong forfeits the evidence that the regimes differ. It is one claim about the
+  cause, judged once on the like-for-like difference averaged over the blocks of the
+  day. It was first judged per block, which let it earn up to 2⁴: with no real effect
+  that gave up to 9 times the evidence, and more than 2 times in 15% of trials.
 - **Posteriors are recomputed from all admissible history at each test**, not
   accumulated across tests. Each test is kept as an evidence record, so the history of
   belief is visible. A second posterior is reported from data after registration only.
@@ -632,7 +635,9 @@ The guide is `docs/planning.md`.
   moves the latent state one step given that step's drivers and lever settings, trained
   to match a slowly-following copy of the encoder on the real future, with a read-out
   to the targets. The server is stateless: weights are returned, stored per site, and
-  sent with each request.
+  sent with each request. It keeps the last four models built from weights it was
+  sent, in memory and keyed by a hash of those weights, so the requests of one plan do
+  not each rebuild the model. Held-out stretches are rolled out together.
 - **How the JEPA is admitted.** Per target, only where its held-out error is at least
   5% below the baseline's. A plan made with it is re-scored by the baseline, and if the
   baseline finds it worse for any limit than the baseline's own plan, the baseline's

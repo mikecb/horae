@@ -7,12 +7,24 @@ so nothing learned from one site can reach another through it.
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 import httpx
 import numpy as np
 
 from horae.world import Data, NotFitted
+
+_clients: dict[str, httpx.Client] = {}
+_clients_lock = threading.Lock()
+
+
+def _client(url: str) -> httpx.Client:
+    """A client kept for this server, so its connection is reused."""
+    with _clients_lock:
+        if url not in _clients:
+            _clients[url] = httpx.Client()
+        return _clients[url]
 
 
 def _plain(a: np.ndarray) -> list:
@@ -39,7 +51,10 @@ class RemoteWorld:
         self.context = int(params["context"]) if params else 16
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
-        response = httpx.post(self.url + path, json=body, headers=self._headers, timeout=self._timeout)
+        # One connection kept per server: planning sends dozens of requests in a row.
+        response = _client(self.url).post(
+            self.url + path, json=body, headers=self._headers, timeout=self._timeout
+        )
         if response.status_code == 409:
             raise NotFitted(response.json().get("detail", "not enough history"))
         response.raise_for_status()
@@ -79,6 +94,6 @@ class RemoteWorld:
         return self.params or {}
 
     def health(self) -> dict[str, Any]:
-        response = httpx.get(self.url + "/v1/health", headers=self._headers, timeout=5.0)
+        response = _client(self.url).get(self.url + "/v1/health", headers=self._headers, timeout=5.0)
         response.raise_for_status()
         return response.json()

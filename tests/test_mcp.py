@@ -243,3 +243,32 @@ def test_the_command_serves_over_stdio_with_the_tools_its_token_allows(tmp_path)
     # The token is never taken from the command line, where other users could read it.
     with pytest.raises(SystemExit):
         main(["--url", "http://localhost:1", "--token", "x"])
+
+
+def test_clients_let_go_over_http_are_closed(monkeypatch):
+    """Each caller's token gets its own client. Past the limit, the least
+    recently used is closed, not left holding its connections."""
+    import horae_kit.mcp_server as server
+
+    monkeypatch.setattr(server, "MAX_CLIENTS", 2)
+
+    class Ctx:
+        def __init__(self, token):
+            self.headers = {"authorization": f"Bearer {token}"}
+
+    async def run():
+        gateway = server.Gateway("http://horae.invalid", None)
+        a = gateway.client(Ctx("a"))
+        b = gateway.client(Ctx("b"))
+        assert gateway.client(Ctx("a")) is a  # used again, so b is now the oldest
+        c = gateway.client(Ctx("c"))
+        await asyncio.sleep(0)  # let the close run
+        await asyncio.gather(*gateway._closing)
+        assert b._http.is_closed and not a._http.is_closed and not c._http.is_closed
+        assert gateway.client(Ctx("b")) is not b  # a new one if it comes back
+        await asyncio.gather(*gateway._closing)
+        assert a._http.is_closed  # a was then the least recently used
+        for client in gateway._clients.values():
+            await client.close()
+
+    asyncio.run(run())

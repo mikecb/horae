@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -11,6 +12,8 @@ from typing import Any
 import duckdb
 
 # Column name -> DuckDB type, in table order.
+_MEMORY = re.compile(r"\d+(\.\d+)?\s*(B|KB|MB|GB|TB|KiB|MiB|GiB|TiB)", re.IGNORECASE)
+
 COLUMNS: dict[str, str] = {
     "time": "TIMESTAMP",  # UTC
     "received": "TIMESTAMP",  # UTC
@@ -66,6 +69,13 @@ class EventStore:
     """
 
     def __init__(self, path: Path | str, memory_limit: str = "512MB", threads: int = 2):
+        # A setting cannot be passed as a query parameter, so it is checked
+        # before it is written into one.
+        if not _MEMORY.fullmatch(memory_limit.strip()):
+            raise ValueError(
+                f"the DuckDB memory limit must be a size such as 512MB or 2GB, not {memory_limit!r}"
+            )
+        memory_limit = memory_limit.strip()
         self._conn = duckdb.connect(str(path))
         self._conn.execute(f"SET memory_limit = '{memory_limit}'")
         self._conn.execute(f"SET threads = {int(threads)}")
@@ -246,6 +256,15 @@ class EventStore:
             {"id": sid, "events": n, "first": _aware(first), "last": _aware(last)}
             for sid, n, first, last in cur.fetchall()
         ]
+
+    def first_state_time(self, entity: str) -> datetime | None:
+        """When the entity first reported a state, or None if it never has."""
+        found = (
+            self._conn.cursor()
+            .execute("SELECT min(time) FROM events WHERE kind = 'state' AND entity = ?", [entity])
+            .fetchone()[0]
+        )
+        return _aware(found) if found is not None else None
 
     def state_changes(self, entity: str, start: datetime, end: datetime) -> list[tuple[datetime, str]]:
         """The entity's state events in [start, end), preceded by the state it

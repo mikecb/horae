@@ -15,7 +15,9 @@ predicting takes them.
 from __future__ import annotations
 
 import base64
+import hashlib
 import io
+from collections import OrderedDict
 from typing import Any
 
 import numpy as np
@@ -23,6 +25,7 @@ import numpy as np
 LATENT, HIDDEN = 32, 128
 ROLLOUT = 8  # steps the predictor is unrolled in training
 MIN_WINDOWS = 200
+CACHED_MODELS = 4  # sets of weights kept built between requests
 
 
 class TooLittle(ValueError):
@@ -67,6 +70,7 @@ class Jepa:
         self.epochs = epochs
         self.seed = seed
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self._cache: OrderedDict[str, tuple[Any, Any, Any]] = OrderedDict()
 
     def fit(
         self, targets: np.ndarray, drivers: np.ndarray, levers: np.ndarray, context: int, horizon: int
@@ -147,28 +151,29 @@ class Jepa:
             "scale": scale.tolist(),
             "weights": _pack(weights),
         }
-        # How far off it is at each step ahead, on stretches it was not trained on.
-        errors = []
-        for k in held:
-            if k + horizon >= len(ok) or not ok[k + 1 : k + horizon + 1].all():
-                continue
-            future = both[k + 1 : k + horizon + 1]
-            got = self._roll(
+        # How far off it is at each step ahead, on stretches it was not trained
+        # on, all rolled out together.
+        starts = [k for k in held if k + horizon < len(ok) and ok[k + 1 : k + horizon + 1].all()]
+        errors = np.empty((0, horizon, t))
+        if starts:
+            futures = np.stack([both[k + 1 : k + horizon + 1] for k in starts])
+            d = drivers.shape[1]
+            got = self._roll_many(
                 packed,
-                both[k - context + 1 : k + 1],
-                future[:, t : t + drivers.shape[1]],
-                future[None, :, t + drivers.shape[1] :],
+                np.stack([both[k - context + 1 : k + 1] for k in starts]),
+                futures[:, :, t : t + d],
+                futures[:, :, t + d :],
             )
-            errors.append(got[0] - future[:, :t])
-        if errors:
-            sd = np.sqrt((np.array(errors) ** 2).mean(axis=0))
+            errors = got - futures[:, :, :t]
+        if len(errors):
+            sd = np.sqrt((errors**2).mean(axis=0))
             sd = np.maximum.accumulate(sd, axis=0)  # no surer further out than nearer
         else:
             sd = np.tile(scale[:t], (horizon, 1))
         packed["sd"] = sd.tolist()
         report = {
             "windows_used": int(len(train)),
-            "held_back": int(len(errors)),
+            "held_back": len(errors),
             "final_loss": float(loss.detach()),
         }
         return packed, report
@@ -184,38 +189,71 @@ class Jepa:
             sd = np.vstack([sd, sd[-1] * grow])
         return mean, sd[:horizon]
 
-    def _roll(
-        self, params: dict[str, Any], recent: np.ndarray, future_drivers: np.ndarray, schedules: np.ndarray
-    ) -> np.ndarray:
-        """Targets over the horizon for each schedule. ``recent`` is [context, F]."""
+    def _modules(self, params: dict[str, Any]) -> tuple[Any, Any, Any]:
+        """The networks for these weights, built once and kept for the next
+        request with the same weights. Planning asks about the same model many
+        times in a row; unpacking and building it each time was most of the
+        cost. Kept only in this process's memory, a few at a time, and keyed by
+        the weights themselves, so nothing is shared that the caller did not send."""
+        key = hashlib.sha256(params["weights"].encode()).hexdigest()
+        found = self._cache.get(key)
+        if found is not None:
+            self._cache.move_to_end(key)
+            return found
         torch = self.torch
-        context, t = params["context"], params["targets"]
-        mean, scale = (
-            np.asarray(params["mean"], dtype=np.float32),
-            np.asarray(params["scale"], dtype=np.float32),
-        )
-        features = len(mean)
-        encoder, predictor, readout = _nets(torch, features, features - t, t, context)
+        t, features = params["targets"], len(params["mean"])
+        nets = _nets(torch, features, features - t, t, params["context"])
         weights = _unpack(params["weights"])
-        for name, net in (("encoder", encoder), ("predictor", predictor), ("readout", readout)):
+        for name, net in zip(("encoder", "predictor", "readout"), nets):
             state = {
                 k.split(".", 1)[1]: torch.tensor(v) for k, v in weights.items() if k.startswith(name + ".")
             }
             net.load_state_dict(state)
             net.to(self.device).eval()
+        self._cache[key] = nets
+        while len(self._cache) > CACHED_MODELS:
+            self._cache.popitem(last=False)
+        return nets
+
+    def _roll(
+        self, params: dict[str, Any], recent: np.ndarray, future_drivers: np.ndarray, schedules: np.ndarray
+    ) -> np.ndarray:
+        """Targets over the horizon for each schedule, from one starting point.
+        ``recent`` is [context, F]."""
+        context = params["context"]
         if len(recent) < context or not np.isfinite(recent[-context:]).all():
             raise TooLittle(f"the last {context} steps must all be known to predict from them")
-        window = torch.tensor((recent[-context:].astype(np.float32) - mean) / scale, device=self.device)
-        p, horizon, _ = schedules.shape
-        d = future_drivers.shape[1]
-        drivers = (future_drivers.astype(np.float32) - mean[t : t + d]) / scale[t : t + d]
-        levers = (schedules.astype(np.float32) - mean[t + d :]) / scale[t + d :]
-        acts = torch.tensor(
-            np.concatenate([np.broadcast_to(drivers, (p, horizon, d)), levers], axis=2), device=self.device
+        p = schedules.shape[0]
+        windows = np.broadcast_to(recent[-context:], (p, context, recent.shape[1]))
+        drivers = np.broadcast_to(future_drivers, (p, *future_drivers.shape))
+        return self._roll_many(params, windows, drivers, schedules)
+
+    def _roll_many(
+        self, params: dict[str, Any], windows: np.ndarray, drivers: np.ndarray, levers: np.ndarray
+    ) -> np.ndarray:
+        """Targets over the horizon for each of B starting points at once.
+        ``windows`` is [B, context, F], ``drivers`` [B, H, D], ``levers`` [B, H, L]."""
+        torch = self.torch
+        t = params["targets"]
+        mean, scale = (
+            np.asarray(params["mean"], dtype=np.float32),
+            np.asarray(params["scale"], dtype=np.float32),
         )
-        out = np.empty((p, horizon, t), dtype=np.float32)
+        encoder, predictor, readout = self._modules(params)
+        d = drivers.shape[2]
+        start = torch.tensor((windows.astype(np.float32) - mean) / scale, device=self.device)
+        acts = np.concatenate(
+            [
+                (drivers.astype(np.float32) - mean[t : t + d]) / scale[t : t + d],
+                (levers.astype(np.float32) - mean[t + d :]) / scale[t + d :],
+            ],
+            axis=2,
+        )
+        acts = torch.tensor(acts, device=self.device)
+        b, horizon = acts.shape[0], acts.shape[1]
+        out = np.empty((b, horizon, t), dtype=np.float32)
         with torch.no_grad():
-            state = encoder(window[None]).expand(p, -1)
+            state = encoder(start)
             for h in range(horizon):
                 state = state + predictor(torch.cat([state, acts[:, h]], dim=1))
                 out[:, h] = readout(state).cpu().numpy()

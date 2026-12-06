@@ -40,7 +40,8 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `src/horae/choose/` – the learned decision model: a System One client (Clef, Jev), the
   decision log, and the gate that decides whether it has earned a say.
 - `src/horae/worker/` – the model server for the GPU machine: TimesFM forecasts and the
-  JEPA world model. It keeps nothing between requests.
+  JEPA world model. It keeps nothing a caller did not send (a few built models, keyed
+  by their weights, in memory only).
 
 ## Rules
 
@@ -81,6 +82,12 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
   hypothesis is true, and it is given no tools.
 - Evidence from watching is labelled observational. Only a deliberate test makes a
   hypothesis interventional.
+- Never trust a size the sender states: syslog frames are capped at `MAX_FRAME` and
+  request bodies at `HORAE_MAX_BODY_BYTES`. A value that has to be written into SQL is
+  checked first; everything else is a query parameter.
+- Store reads run off the event loop: a read route is a plain `def` (FastAPI runs it
+  in a thread), or wraps the call in `asyncio.to_thread`. Reads use `MetaStore`'s
+  per-thread read connections and never take the write lock.
 - The core runs on a small machine without a GPU. Keep heavy work off the ingest path.
 - All writes to the stores go through `Runtime.write`, which is a single thread.
 - When behaviour changes, update the matching guide in `docs/`, the "as built" notes

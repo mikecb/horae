@@ -523,3 +523,22 @@ def test_api_flow(tmp_path):
             "/v1/rival-sets", json={"title": "x", "effect": {"kind": "series", "series": "reading:none"}}
         )
         assert empty.status_code == 201 and empty.json()["evidence"] is None
+
+
+def test_naming_a_direction_earns_at_most_a_factor_of_two():
+    """A direction is one claim, not one per part of the day. With no effect at
+    all, naming one must never multiply the evidence by more than two, however
+    many parts of the day happen to lean the claimed way."""
+    rng = np.random.default_rng(42)
+    gains = []
+    for _ in range(80):
+        n = 400
+        condition = rng.random(n) < 0.3
+        y = rng.normal(20.0, 0.5, n)
+        _, claimed = run_compare(y, "value", [condition], {0: "increases"})
+        _, plain = run_compare(y, "value", [condition])
+        gains.append(claimed[2].log_evidence - plain[2].log_evidence)
+    assert max(gains) <= np.log(2) + 1e-9
+    # And with no effect, being right about a direction is a coin toss: on
+    # average it costs evidence rather than earning it.
+    assert np.mean(gains) < 0
