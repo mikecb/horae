@@ -136,13 +136,13 @@ class Worlds:
             [column({"kind": "state", "entity": lv["entity"], "state": lv["on"]}) for lv in spec["levers"]]
         )
         # Before a lever's first reported state, its state is not known.
+        start = datetime.fromtimestamp(k_lo * spec["step_seconds"], UTC)
         for i, lv in enumerate(spec["levers"]):
-            start = datetime.fromtimestamp(k_lo * spec["step_seconds"], UTC)
-            seen = self.ctx.events.state_changes(lv["entity"], start, start + timedelta(days=3660))
-            if not seen:
+            first = self.ctx.events.first_state_time(lv["entity"])
+            if first is None:
                 levers[:, i] = np.nan
-            elif seen[0][0] > start:
-                levers[: int(seen[0][0].timestamp()) // spec["step_seconds"] - k_lo + 1, i] = np.nan
+            elif first > start:
+                levers[: int(first.timestamp()) // spec["step_seconds"] - k_lo + 1, i] = np.nan
         return Data(spec["step_seconds"], k_lo, targets, drivers, levers)
 
     def history(self, spec: dict[str, Any], now: datetime) -> Data:

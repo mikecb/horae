@@ -116,9 +116,12 @@ terms:
   baseline's plan is used. A learned model is at its worst on schedules unlike any in
   its history, and a search finds exactly those.
 - **The baseline stands in** if the model server cannot be reached.
-- **The server keeps nothing.** Training returns the weights, which are stored in the
-  site's own store and sent with each request, so nothing learned at one site can reach
-  another.
+- **The server keeps nothing it was not sent.** Training returns the weights, which
+  are stored in the site's own store and sent with each request, so nothing learned at
+  one site can reach another. To save rebuilding the model for every request while a
+  plan is searched, it keeps the last few models built in memory, found by the weights
+  themselves: only a caller that sends the same weights uses one, and a restart
+  forgets them.
 
 On synthetic houses, which is all it has been tried on: where the house really is
 linear, the JEPA never beat the baseline. On a house with a heat pump that weakens in

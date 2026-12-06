@@ -57,6 +57,8 @@ class Settings:
     # Learned decision model, asked beside the rules: "off", "shadow" (asked and
     # logged), "advise" (shown beside the rules' choice) or "rank" (orders options
     # of the same urgency, once its record has earned it).
+    # The largest request body accepted, in bytes.
+    max_body_bytes: int = 32 * 1024 * 1024
     decider: str = "off"
     decider_url: str = ""  # a System One endpoint: Clef on Workers AI, Jev, or one of your own
     decider_key: str = ""
@@ -104,6 +106,7 @@ class Settings:
             llm_model=env.get("HORAE_LLM_MODEL", ""),
             llm_max_per_hour=_int(env, "HORAE_LLM_MAX_PER_HOUR", 6),
             ollama_url=env.get("HORAE_OLLAMA_URL", "http://127.0.0.1:11434"),
+            max_body_bytes=_int(env, "HORAE_MAX_BODY_BYTES", 32 * 1024 * 1024),
             decider=env.get("HORAE_DECIDER", "off"),
             decider_url=env.get("HORAE_DECIDER_URL", ""),
             decider_key=env.get("HORAE_DECIDER_KEY", ""),

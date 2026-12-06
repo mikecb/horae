@@ -203,9 +203,10 @@ def _joint(y, family, members: list[Rival], stratum: np.ndarray, rng) -> tuple[f
         for j, r in enumerate(members):
             if j != k:
                 rest = rest * 2 + r.condition
-        agree: list[float] = []
+        direction_p: float | None = None
         contrasts = 0
         gap_sum = weight_sum = 0.0
+        pooled = np.zeros(DIRECTION_SAMPLES)
         for g in np.unique(rest):
             on, off = y[(rest == g) & held], y[(rest == g) & ~held]
             if not (len(on) and len(off)):
@@ -217,15 +218,23 @@ def _joint(y, family, members: list[Rival], stratum: np.ndarray, rng) -> tuple[f
             if rival.direction:
                 a = family.sample(on, rng, DIRECTION_SAMPLES)
                 b = family.sample(off, rng, DIRECTION_SAMPLES)
-                gap = a - b if rival.direction == "increases" else b - a
-                # Probability the effect moves the claimed way, from a normal
-                # approximation so that it stays meaningful when it is tiny.
-                log_p = _log_normal_cdf(float(gap.mean()) / max(float(gap.std()), 1e-12))
-                # Claiming a direction halves what the model allows, so being
-                # right earns up to a factor of two and being wrong costs all
-                # the evidence that the two regimes differ.
-                total += log(2) + log_p
-                agree.append(float(np.exp(log_p)))
+                pooled += weight * (a - b)
+        if rival.direction and weight_sum:
+            # A direction is one claim about the cause, not one per part of the
+            # day: if it raises the effect, it does so morning and evening
+            # alike. So it is judged once, on the like-for-like difference
+            # averaged over the parts of the day, as ``difference`` is below.
+            gap = pooled / weight_sum
+            if rival.direction == "decreases":
+                gap = -gap
+            # Probability the effect moves the claimed way, from a normal
+            # approximation so that it stays meaningful when it is tiny.
+            log_p = _log_normal_cdf(float(gap.mean()) / max(float(gap.std()), 1e-12))
+            # Claiming a direction halves what the model allows, so being right
+            # earns up to a factor of two and being wrong costs all the
+            # evidence that the two regimes differ.
+            total += log(2) + log_p
+            direction_p = float(np.exp(log_p))
         if len(members) > 1:
             continue
         on, off = y[held], y[~held]
@@ -242,8 +251,8 @@ def _joint(y, family, members: list[Rival], stratum: np.ndarray, rng) -> tuple[f
             detail["difference"] = gap_sum / weight_sum
         if family.name != "normal":
             detail["effect_events_when_held"] = float(on.sum())
-        if agree:
-            detail["direction_probability"] = round(float(np.mean(agree)), 3)
+        if direction_p is not None:
+            detail["direction_probability"] = round(direction_p, 3)
         if not len(on) or not len(off):
             # With the condition never (or always) holding, the data cannot
             # speak to this cause, and it keeps its prior.

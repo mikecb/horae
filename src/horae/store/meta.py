@@ -5,7 +5,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -237,10 +238,21 @@ def _now() -> str:
 
 
 class MetaStore:
+    """SQLite, in write-ahead mode. Writes share one connection, one at a
+    time. Reads use a connection of their own per thread, so they never wait
+    for a write to finish: each sees the store as it was last committed."""
+
     def __init__(self, path: Path | str):
-        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._path = str(path)
+        self._conn = sqlite3.connect(self._path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.Lock()
+        # An in-memory store exists only in its one connection, so it is read
+        # through that connection, under the lock, like a write.
+        self._shared = self._path in (":memory:", "") or self._path.startswith("file::memory:")
+        self._local = threading.local()
+        self._readers: list[sqlite3.Connection] = []
+        self._readers_lock = threading.Lock()
         # Told about each change a client may want to hear of, as (event, data).
         self.listener: Callable[[str, dict[str, Any]], None] | None = None
         with self._lock, self._conn:
@@ -257,7 +269,28 @@ class MetaStore:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def close(self) -> None:
+        with self._readers_lock:
+            for conn in self._readers:
+                conn.close()
+            self._readers.clear()
         self._conn.close()
+
+    @contextmanager
+    def _reading(self) -> Iterator[sqlite3.Connection]:
+        """A connection to read through."""
+        if self._shared:
+            with self._reading() as conn:
+                yield self._conn
+            return
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self._path, check_same_thread=False, timeout=30)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA query_only = ON")
+            self._local.conn = conn
+            with self._readers_lock:
+                self._readers.append(conn)
+        yield conn
 
     def emit(self, event: str, **data: Any) -> None:
         if self.listener:
@@ -292,8 +325,8 @@ class MetaStore:
             self._conn.executemany("INSERT OR IGNORE INTO entities (id, source) VALUES (?, ?)", list(seen))
 
     def entity_ids(self) -> set[str]:
-        with self._lock:
-            return {r[0] for r in self._conn.execute("SELECT id FROM entities")}
+        with self._reading() as conn:
+            return {r[0] for r in conn.execute("SELECT id FROM entities")}
 
     @staticmethod
     def _entity(row: sqlite3.Row) -> dict[str, Any]:
@@ -302,8 +335,8 @@ class MetaStore:
         return d
 
     def get_entity(self, entity_id: str) -> dict[str, Any] | None:
-        with self._lock:
-            row = self._conn.execute("SELECT * FROM entities WHERE id = ?", [entity_id]).fetchone()
+        with self._reading() as conn:
+            row = conn.execute("SELECT * FROM entities WHERE id = ?", [entity_id]).fetchone()
         return self._entity(row) if row else None
 
     def list_entities(
@@ -317,8 +350,8 @@ class MetaStore:
             where.append("source = ?")
             params.append(source)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._reading() as conn:
+            rows = conn.execute(
                 f"SELECT * FROM entities {clause} ORDER BY id LIMIT ? OFFSET ?",
                 params + [limit, offset],
             ).fetchall()
@@ -337,8 +370,8 @@ class MetaStore:
 
     def distances(self, entity_id: str, hops: int = 3) -> dict[str, int]:
         """Entities within ``hops`` relations of one entity, with how far each is."""
-        with self._lock:
-            edges = self._conn.execute("SELECT subject, object FROM relations").fetchall()
+        with self._reading() as conn:
+            edges = conn.execute("SELECT subject, object FROM relations").fetchall()
         near: dict[str, set[str]] = {}
         for a, b in edges:
             near.setdefault(a, set()).add(b)
@@ -394,8 +427,8 @@ class MetaStore:
             where.append("(subject = ? OR object = ?)")
             params += [entity, entity]
         clause = f"WHERE {' AND '.join(where)}" if where else ""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._reading() as conn:
+            rows = conn.execute(
                 f"SELECT * FROM relations {clause} ORDER BY subject, predicate, object LIMIT ? OFFSET ?",
                 params + [limit, offset],
             ).fetchall()
@@ -427,8 +460,8 @@ class MetaStore:
             )
 
     def list_templates(self) -> list[dict[str, Any]]:
-        with self._lock:
-            rows = self._conn.execute("SELECT * FROM templates ORDER BY id").fetchall()
+        with self._reading() as conn:
+            rows = conn.execute("SELECT * FROM templates ORDER BY id").fetchall()
         return [dict(r) for r in rows]
 
     # Opaque state, used for the template miner's snapshot.
@@ -442,8 +475,8 @@ class MetaStore:
             )
 
     def load_blob(self, name: str) -> bytes | None:
-        with self._lock:
-            row = self._conn.execute("SELECT data FROM blobs WHERE name = ?", [name]).fetchone()
+        with self._reading() as conn:
+            row = conn.execute("SELECT data FROM blobs WHERE name = ?", [name]).fetchone()
         return row[0] if row else None
 
     # Anomalies. Times are ISO 8601 strings in UTC, so they sort as text.
@@ -489,8 +522,8 @@ class MetaStore:
             self.emit("anomaly.closed", anomaly_id=anomaly_id)
 
     def get_anomaly(self, anomaly_id: int) -> dict[str, Any] | None:
-        with self._lock:
-            row = self._conn.execute("SELECT * FROM anomalies WHERE id = ?", [anomaly_id]).fetchone()
+        with self._reading() as conn:
+            row = conn.execute("SELECT * FROM anomalies WHERE id = ?", [anomaly_id]).fetchone()
         return dict(row) if row else None
 
     def list_anomalies(
@@ -522,8 +555,8 @@ class MetaStore:
             where.append("start_time < ?")
             params.append(until)
         clause = f"WHERE {' AND '.join(where)}" if where else ""
-        with self._lock:
-            rows = self._conn.execute(
+        with self._reading() as conn:
+            rows = conn.execute(
                 f"SELECT * FROM anomalies {clause} ORDER BY start_time DESC, id DESC LIMIT ?",
                 params + [limit],
             ).fetchall()
@@ -587,13 +620,18 @@ class MetaStore:
             )
 
     def _select(
-        self, table: str, where: dict[str, Any], order: str, limit: int = 10_000
+        self,
+        table: str,
+        where: dict[str, Any],
+        order: str,
+        limit: int = 10_000,
+        columns: str = "*",
     ) -> list[dict[str, Any]]:
         where = {k: v for k, v in where.items() if v is not None}
         clause = f"WHERE {' AND '.join(f'{k} = ?' for k in where)}" if where else ""
-        with self._lock:
-            rows = self._conn.execute(
-                f"SELECT * FROM {table} {clause} ORDER BY {order} LIMIT ?",
+        with self._reading() as conn:
+            rows = conn.execute(
+                f"SELECT {columns} FROM {table} {clause} ORDER BY {order} LIMIT ?",
                 list(where.values()) + [limit],
             ).fetchall()
         out = []
@@ -815,11 +853,46 @@ class MetaStore:
     def update_decision(self, decision_id: int, changes: dict[str, Any]) -> None:
         self._update("decisions", decision_id, changes)
 
+    # Every column of the decision log but the question's full context, which is
+    # large and needed only to show or export a decision.
+    _DECISION_BRIEF = (
+        "id, rival_set_id, kind, fingerprint, choices, rules_choice, model, probabilities, "
+        "model_choice, error, mode, state, label, labelled_at, created"
+    )
+
     def list_decisions(
-        self, state: str | None = None, rival_set_id: int | None = None, limit: int = 10_000
+        self,
+        state: str | None = None,
+        rival_set_id: int | None = None,
+        limit: int = 10_000,
+        brief: bool = False,
     ) -> list[dict[str, Any]]:
-        """Newest first."""
-        return self._select("decisions", {"state": state, "rival_set_id": rival_set_id}, "id DESC", limit)
+        """Newest first. ``brief`` leaves out each question's context."""
+        where = {"state": state, "rival_set_id": rival_set_id}
+        columns = self._DECISION_BRIEF if brief else "*"
+        return self._select("decisions", where, "id DESC", limit, columns)
+
+    def latest_decisions(self, rival_set_ids: Iterable[int]) -> dict[int, dict[str, Any]]:
+        """For each of these questions, the newest answer the decision model gave."""
+        ids = sorted(set(rival_set_ids))
+        if not ids:
+            return {}
+        marks = ", ".join("?" * len(ids))
+        with self._reading() as conn:
+            rows = conn.execute(
+                f"""SELECT {self._DECISION_BRIEF} FROM decisions WHERE id IN (
+                        SELECT MAX(id) FROM decisions
+                        WHERE probabilities IS NOT NULL AND rival_set_id IN ({marks})
+                        GROUP BY rival_set_id)""",
+                ids,
+            ).fetchall()
+        out = {}
+        for r in rows:
+            d = dict(r)
+            for k in self._JSON & d.keys():
+                d[k] = json.loads(d[k]) if d[k] is not None else None
+            out[d["rival_set_id"]] = d
+        return out
 
     # World models: what a site has declared can be predicted and planned over.
 
@@ -883,8 +956,8 @@ class MetaStore:
     # Small named values, such as how far detection has run.
 
     def get_value(self, key: str) -> str | None:
-        with self._lock:
-            row = self._conn.execute("SELECT value FROM kv WHERE key = ?", [key]).fetchone()
+        with self._reading() as conn:
+            row = conn.execute("SELECT value FROM kv WHERE key = ?", [key]).fetchone()
         return row[0] if row else None
 
     def set_value(self, key: str, value: str) -> None:
@@ -898,8 +971,8 @@ class MetaStore:
             self.emit("actions.halted" if value == "1" else "actions.resumed")
 
     def counts(self) -> dict[str, int]:
-        with self._lock:
+        with self._reading() as conn:
             return {
-                table: self._conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+                table: conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
                 for table in ("entities", "relations", "templates", "hypotheses")
             }

@@ -13,6 +13,9 @@ from horae.models import EventIn
 
 log = logging.getLogger(__name__)
 
+# The longest TCP frame or line accepted, in bytes. It is asyncio's own limit on
+# a line, so octet-counted and newline-framed messages are held to the same.
+MAX_FRAME = 64 * 1024
 SEVERITIES = ("emergency", "alert", "critical", "error", "warning", "notice", "info", "debug")
 
 _RFC5424 = re.compile(r"^<(\d{1,3})>1 (\S+) (\S+) (\S+) (\S+) (\S+) (-|(?:\[.*?\])+) ?(.*)$", re.DOTALL)
@@ -128,6 +131,7 @@ class SyslogServer:
         self._flusher: asyncio.Task | None = None
         self.received = 0
         self.dropped = 0
+        self.oversized = 0  # TCP connections closed for a frame over MAX_FRAME
         self.udp_port: int | None = None
         self.tcp_port: int | None = None
 
@@ -145,7 +149,9 @@ class SyslogServer:
             except OSError:
                 pass
         if self._tcp_port:
-            self._tcp = await asyncio.start_server(self._handle_tcp, self._host, self._tcp_port)
+            self._tcp = await asyncio.start_server(
+                self._handle_tcp, self._host, self._tcp_port, limit=MAX_FRAME
+            )
             self.tcp_port = self._tcp.sockets[0].getsockname()[1]
         self._flusher = asyncio.create_task(self._flush_loop())
 
@@ -178,9 +184,16 @@ class SyslogServer:
                 if not head:
                     break
                 if head.isdigit():
-                    # Octet-counted framing: "<length> <message>".
+                    # Octet-counted framing: "<length> <message>". The length is
+                    # the sender's word, so it is checked before anything is
+                    # read: a claimed gigabyte would otherwise be buffered for
+                    # as long as the sender kept sending.
                     digits = head + (await reader.readuntil(b" "))[:-1]
-                    frame = await reader.readexactly(int(digits))
+                    length = int(digits)
+                    if not 0 < length <= MAX_FRAME:
+                        self.oversized += 1
+                        break
+                    frame = await reader.readexactly(length)
                 else:
                     frame = head + await reader.readline()
                 self.submit(frame, peer)

@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from conftest import AUTH, make_settings
@@ -249,3 +250,116 @@ def test_health(client):
 def test_openapi_is_served(client):
     paths = client.get("/v1/openapi.json").json()["paths"]
     assert {"/v1/events", "/v1/backfill", "/v1/entities", "/v1/relations", "/v1/health"} <= set(paths)
+
+
+def test_a_body_too_large_is_refused_as_it_arrives(tmp_path):
+    settings = make_settings(tmp_path, max_body_bytes=4096)
+    with TestClient(create_app(settings), headers=AUTH) as c:
+        small = {"events": [{"time": "2026-11-29T14:00:00Z", "source": "t", "entity": "e", "value": 1.0}]}
+        assert c.post("/v1/events", json=small).status_code == 200
+        big = {"events": small["events"] * 200}
+        refused = c.post("/v1/events", json=big)
+        assert refused.status_code == 413 and "4096 bytes" in refused.json()["detail"]
+
+        # A body that says nothing of its length, or understates it, is still counted.
+        def chunks():
+            for _ in range(10):
+                yield b"x" * 1000
+
+        assert (
+            c.post("/v1/events", content=chunks(), headers={"content-type": "application/json"}).status_code
+            == 413
+        )
+        assert c.get("/v1/health").status_code == 200  # everything else carries on
+
+
+def test_reads_do_not_wait_for_a_write(tmp_path):
+    """A long write must not stall reads: they use their own connections, and
+    read routes run off the event loop."""
+    import threading
+    import time
+
+    from horae.store import MetaStore
+
+    meta = MetaStore(tmp_path / "m.sqlite")
+    meta.insert_rival_set(
+        {
+            "title": "q",
+            "effect": {"kind": "series", "series": "reading:x"},
+            "since": "2026-12-01T00:00:00+00:00",
+            "stratify": "time_of_day",
+            "window_seconds": 3600,
+        }
+    )
+    with meta._lock:  # a write in progress on another thread holds this
+        done = []
+        reader = threading.Thread(target=lambda: done.append(meta.list_rival_sets()))
+        reader.start()
+        reader.join(timeout=2)
+        assert done and done[0][0]["title"] == "q"
+    meta.close()
+
+    with TestClient(create_app(make_settings(tmp_path / "api")), headers=AUTH) as c:
+        rt = c.app.state.runtime
+        with rt.meta._lock:
+            started = time.monotonic()
+            for route in (
+                "/v1/recommendations",
+                "/v1/anomalies",
+                "/v1/objectives",
+                "/v1/health",
+                "/v1/decider",
+            ):
+                assert c.get(route).status_code == 200, route
+            assert time.monotonic() - started < 5
+
+
+def test_only_the_newest_answer_is_read_for_each_question(tmp_path):
+    from horae.store import MetaStore
+
+    meta = MetaStore(tmp_path / "m.sqlite")
+    base = {
+        "kind": "next_step",
+        "fingerprint": "f",
+        "context": {"large": "x" * 1000},
+        "choices": {"r1": "", "wait": ""},
+        "mode": "advise",
+        "state": "open",
+        "created": "2026-12-01T00:00:00+00:00",
+    }
+    meta.insert_decision({**base, "rival_set_id": 1, "probabilities": {"r1": 0.2, "wait": 0.8}})
+    newest = meta.insert_decision({**base, "rival_set_id": 1, "probabilities": {"r1": 0.9, "wait": 0.1}})
+    meta.insert_decision({**base, "rival_set_id": 1, "probabilities": None, "error": "failed"})  # no answer
+    meta.insert_decision({**base, "rival_set_id": 2, "probabilities": {"r5": 1.0, "wait": 0.0}})
+    found = meta.latest_decisions([1, 2, 3])
+    assert set(found) == {1, 2} and found[1]["id"] == newest and found[1]["probabilities"]["r1"] == 0.9
+    assert "context" not in found[1] and meta.latest_decisions([]) == {}
+    assert "context" not in meta.list_decisions(brief=True)[0] and "context" in meta.list_decisions()[0]
+    meta.close()
+
+
+def test_the_duckdb_memory_limit_is_checked(tmp_path):
+    from horae.store import EventStore
+
+    for good in ("512MB", "2GB", "1.5GiB", " 256mb "):
+        EventStore(tmp_path / f"{good.strip()}.duckdb", memory_limit=good).close()
+    for bad in ("lots", "512", "1GB'; DROP TABLE events; --", ""):
+        with pytest.raises(ValueError, match="memory limit"):
+            EventStore(tmp_path / "bad.duckdb", memory_limit=bad)
+
+
+def test_when_an_entity_first_reported_a_state(tmp_path):
+    from datetime import UTC, datetime
+
+    from horae.store import EventStore
+    from test_belief import ev
+
+    events = EventStore(tmp_path / "e.duckdb")
+    assert events.first_state_time("switch.heater") is None
+    at = lambda h: datetime(2026, 12, 1, h, tzinfo=UTC)  # noqa: E731
+    rows = [ev(at(h), "switch.heater", state=s) for h, s in ((9, "on"), (5, "off"), (12, "off"))]
+    rows.append(ev(at(1), "sensor.x", value=1.0))
+    events.insert(rows, dedupe=False)
+    assert events.first_state_time("switch.heater") == at(5)
+    assert events.first_state_time("sensor.x") is None  # readings are not states
+    events.close()

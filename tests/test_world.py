@@ -498,7 +498,7 @@ def test_a_learned_model_is_used_only_for_what_it_predicts_better(tmp_path, monk
         assert set(wm["report"]["used"].values()) == {"linear"} and "error" in wm["report"]["jepa"]
 
 
-def test_the_jepa_learns_a_house():
+def test_the_jepa_learns_a_house(monkeypatch):
     """Needs PyTorch, which only the GPU machine's image carries."""
     pytest.importorskip("torch")
     from horae.worker.jepa import Jepa, TooLittle
@@ -519,5 +519,36 @@ def test_the_jepa_learns_a_house():
     assert mean[0, -1, 0] > mean[1, -1, 0] + 1.0 and mean[0, :, 1].mean() > mean[1, :, 1].mean() + 400
     # Weights are plain arrays, and a later request with them gives the same answer.
     assert np.allclose(Jepa().predict(params, recent, ahead, both)[0], mean, atol=1e-4)
+
+    # Asked again with the same weights, as planning does many times, the model
+    # is not unpacked and built again; other weights get their own.
+    import horae.worker.jepa as module
+
+    unpacked = []
+    real = module._unpack
+    monkeypatch.setattr(module, "_unpack", lambda text: unpacked.append(1) or real(text))
+    fresh = Jepa()
+    for _ in range(5):
+        again, _ = fresh.predict(params, recent, ahead, both)
+    assert len(unpacked) == 1 and np.allclose(again, mean, atol=1e-4)
+    other = {**params, "weights": params["weights"][:-4] + params["weights"][-4:]}  # same text, same entry
+    fresh.predict(other, recent, ahead, both)
+    assert len(unpacked) == 1
+    for i in range(module.CACHED_MODELS + 2):  # a bounded number are kept
+        changed, _ = Jepa(epochs=1, seed=i).fit(
+            data.targets[:400], data.drivers[:400], data.levers[:400], context=8, horizon=16
+        )
+        fresh.predict(changed, recent, ahead, both)
+    assert len(fresh._cache) == module.CACHED_MODELS
+
+    # The held-out check rolls every stretch out at once, and gets what one at a time would.
+    one_at_a_time = np.stack(
+        [
+            fresh._roll(params, recent[-8:], ahead, both[:1])[0],
+            fresh._roll(params, recent[-8:], ahead, both[1:])[0],
+        ]
+    )
+    together = fresh._roll_many(params, np.stack([recent[-8:]] * 2), np.stack([ahead] * 2), both)
+    assert np.allclose(one_at_a_time, together, atol=1e-5)
     with pytest.raises(TooLittle):
         jepa.fit(data.targets[:60], data.drivers[:60], data.levers[:60], context=8, horizon=16)

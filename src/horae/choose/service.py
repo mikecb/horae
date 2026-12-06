@@ -54,7 +54,7 @@ class Decider:
         """Questions whose options have changed since the model was last asked."""
         objectives = [_objective(o) for o in self.objectives.list() if o.get("enabled", True)]
         asked = {}
-        for d in self.meta.list_decisions(state="open"):
+        for d in self.meta.list_decisions(state="open", brief=True):
             asked.setdefault(d["rival_set_id"], d["fingerprint"])  # newest first
         out = []
         for rs in self.meta.list_rival_sets(status="open"):
@@ -77,7 +77,7 @@ class Decider:
     ) -> int:
         chosen = max(probabilities, key=probabilities.get) if probabilities else None
         # A newer question about the same thing replaces an older one nobody answered.
-        for d in self.meta.list_decisions(state="open", rival_set_id=question["rival_set_id"]):
+        for d in self.meta.list_decisions(state="open", rival_set_id=question["rival_set_id"], brief=True):
             if not self._answered(d):
                 self.meta.update_decision(d["id"], {"state": "superseded"})
         return self.meta.insert_decision(
@@ -120,7 +120,7 @@ class Decider:
 
     def label(self, now: datetime) -> int:
         labelled = 0
-        for d in self.meta.list_decisions(state="open"):
+        for d in self.meta.list_decisions(state="open", brief=True):
             choice = self._answered(d)
             if choice is not None:
                 self.meta.update_decision(
@@ -138,7 +138,7 @@ class Decider:
     def report(self) -> dict[str, Any]:
         if self._report is None:
             pairs, briers = [], []
-            for d in self.meta.list_decisions(state="labelled"):
+            for d in self.meta.list_decisions(state="labelled", brief=True):
                 if not d["probabilities"]:
                     continue
                 pairs.append((d["rules_choice"] == d["label"], d["model_choice"] == d["label"]))
@@ -168,10 +168,7 @@ class Decider:
         earned, reorder recommendations of the same question and urgency by it."""
         if self.mode not in ("advise", "rank"):
             return recs
-        latest: dict[int, dict[str, Any]] = {}
-        for d in self.meta.list_decisions():
-            if d["probabilities"] and d["rival_set_id"] not in latest:
-                latest[d["rival_set_id"]] = d  # newest first
+        latest = self.meta.latest_decisions(r["rival_set_id"] for r in recs)
         ranking = self.ranking()
         for rec in recs:
             d = latest.get(rec["rival_set_id"])

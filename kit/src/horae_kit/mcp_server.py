@@ -10,10 +10,12 @@ explanations and carry out what a person approved, and a person decides.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import functools
 import hashlib
 import os
 import sys
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -90,7 +92,8 @@ class Gateway:
         self.base_url = base_url
         self.transport = transport
         self.fixed = HoraeClient(base_url, token, transport=transport) if token else None
-        self._clients: dict[bytes, HoraeClient] = {}
+        self._clients: OrderedDict[bytes, HoraeClient] = OrderedDict()
+        self._closing: set[asyncio.Task] = set()
 
     def client(self, ctx: Context) -> HoraeClient:
         if self.fixed is not None:
@@ -101,10 +104,17 @@ class Gateway:
         if scheme.lower() != "bearer" or not token.strip():
             raise HoraeError("send your Horae token as a bearer token in the Authorization header", 401)
         key = hashlib.sha256(token.encode()).digest()
-        if key not in self._clients:
-            if len(self._clients) >= MAX_CLIENTS:
-                self._clients.pop(next(iter(self._clients)))
-            self._clients[key] = HoraeClient(self.base_url, token.strip(), transport=self.transport)
+        found = self._clients.get(key)
+        if found is not None:
+            self._clients.move_to_end(key)  # the least recently used is the one let go
+            return found
+        while len(self._clients) >= MAX_CLIENTS:
+            _, old = self._clients.popitem(last=False)
+            # Its connections are closed, not left for the garbage collector.
+            task = asyncio.get_running_loop().create_task(old.close())
+            self._closing.add(task)
+            task.add_done_callback(self._closing.discard)
+        self._clients[key] = HoraeClient(self.base_url, token.strip(), transport=self.transport)
         return self._clients[key]
 
 

@@ -15,6 +15,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from horae import __version__
 from horae.access import DEFAULT_SITE, Access, Grant, role_for
 from horae.act import ActionError
+from horae.api.limits import BodyLimit
 from horae.belief.models import (
     Action,
     ActionResult,
@@ -148,6 +149,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.state.access = access
+    app.add_middleware(BodyLimit, max_bytes=settings.max_body_bytes)
 
     @app.get("/healthz", include_in_schema=False)
     async def healthz() -> dict[str, str]:
@@ -199,7 +201,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_templates(rt: Rt) -> list[Template]:
         """List the log templates mined so far, with how many stored events match each."""
         counts = await asyncio.to_thread(rt.events.template_counts)
-        return [Template(**t, count=counts.get(t["id"], 0)) for t in rt.meta.list_templates()]
+        templates = await asyncio.to_thread(rt.meta.list_templates)
+        return [Template(**t, count=counts.get(t["id"], 0)) for t in templates]
 
     # Entities and topology
 
@@ -210,7 +213,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Count(count=n)
 
     @v1.get("/entities", response_model=list[Entity], tags=["topology"])
-    async def get_entities(
+    def get_entities(
         rt: Rt,
         kind: str | None = None,
         source: str | None = None,
@@ -220,7 +223,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return rt.meta.list_entities(kind=kind, source=source, limit=limit, offset=offset)
 
     @v1.get("/entities/{entity_id:path}", response_model=Entity, tags=["topology"])
-    async def get_entity(entity_id: str, rt: Rt) -> dict[str, Any]:
+    def get_entity(entity_id: str, rt: Rt) -> dict[str, Any]:
         entity = rt.meta.get_entity(entity_id)
         if entity is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such entity")
@@ -245,7 +248,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Count(count=n)
 
     @v1.get("/relations", response_model=list[Relation], tags=["topology"])
-    async def get_relations(
+    def get_relations(
         rt: Rt,
         subject: str | None = None,
         predicate: str | None = None,
@@ -321,7 +324,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @v1.get("/anomalies", response_model=list[Anomaly], tags=["detect"])
-    async def get_anomalies(
+    def get_anomalies(
         rt: Rt,
         status_: Annotated[str | None, Query(alias="status", pattern="^(open|closed)$")] = None,
         series: str | None = None,
@@ -346,7 +349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return [_triaged(rt, r) for r in rows]
 
     @v1.get("/anomalies/{anomaly_id}", response_model=Anomaly, tags=["detect"])
-    async def get_anomaly(anomaly_id: int, rt: Rt) -> Anomaly:
+    def get_anomaly(anomaly_id: int, rt: Rt) -> Anomaly:
         row = rt.meta.get_anomaly(anomaly_id)
         if row is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly")
@@ -380,13 +383,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return rt.beliefs.describe(set_id)
 
     @v1.get("/rival-sets", response_model=list[RivalSet], tags=["hypotheses"])
-    async def get_rival_sets(
+    def get_rival_sets(
         rt: Rt, status_: Annotated[str | None, Query(alias="status", pattern="^(open|closed)$")] = None
     ) -> list[dict[str, Any]]:
         return [rt.beliefs.describe(rs["id"]) for rs in rt.meta.list_rival_sets(status=status_)]
 
     @v1.get("/rival-sets/{set_id}", response_model=RivalSet, tags=["hypotheses"])
-    async def get_rival_set(set_id: int, rt: Rt) -> dict[str, Any]:
+    def get_rival_set(set_id: int, rt: Rt) -> dict[str, Any]:
         found = rt.beliefs.describe(set_id)
         if found is None:
             raise _problem(KeyError(set_id))
@@ -424,7 +427,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise _problem(exc) from exc
 
     @v1.get("/rival-sets/{set_id}/evidence", tags=["hypotheses"])
-    async def get_evidence(
+    def get_evidence(
         set_id: int, rt: Rt, limit: Annotated[int, Query(ge=1, le=1000)] = 100
     ) -> list[dict[str, Any]]:
         """Every test run on the set, newest first: how belief has moved."""
@@ -433,7 +436,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return rt.meta.list_evidence(set_id, limit=limit)
 
     @v1.get("/hypotheses", response_model=list[Hypothesis], tags=["hypotheses"])
-    async def get_hypotheses(
+    def get_hypotheses(
         rt: Rt,
         rival_set_id: int | None = None,
         status_: Annotated[
@@ -443,7 +446,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return rt.meta.list_hypotheses(rival_set_id=rival_set_id, status=status_)
 
     @v1.get("/hypotheses/{hypothesis_id}", response_model=Hypothesis, tags=["hypotheses"])
-    async def get_hypothesis(hypothesis_id: int, rt: Rt) -> dict[str, Any]:
+    def get_hypothesis(hypothesis_id: int, rt: Rt) -> dict[str, Any]:
         found = rt.meta.get_hypothesis(hypothesis_id)
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such hypothesis")
@@ -495,7 +498,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await rt.write(register)
 
     @v1.get("/connectors", tags=["connectors"])
-    async def get_connectors(rt: Rt) -> list[dict[str, Any]]:
+    def get_connectors(rt: Rt) -> list[dict[str, Any]]:
         """The connectors that have announced themselves, and whether each is in touch."""
         return rt.connectors.list(datetime.now(UTC))
 
@@ -527,12 +530,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await rt.write(rt.objectives.create, body.model_dump(mode="json"))
 
     @v1.get("/objectives", response_model=list[Objective], tags=["objectives"])
-    async def get_objectives(rt: Rt) -> list[dict[str, Any]]:
+    def get_objectives(rt: Rt) -> list[dict[str, Any]]:
         """Every objective with how it stands now, highest-ranked first."""
         return rt.objectives.list()
 
     @v1.get("/objectives/{objective_id}", response_model=Objective, tags=["objectives"])
-    async def get_objective(objective_id: int, rt: Rt) -> dict[str, Any]:
+    def get_objective(objective_id: int, rt: Rt) -> dict[str, Any]:
         found = rt.objectives.get(objective_id)
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such objective")
@@ -553,7 +556,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such objective")
 
     @v1.get("/outcomes", tags=["objectives"])
-    async def get_outcomes(rt: Rt, limit: Annotated[int, Query(ge=1, le=5000)] = 200) -> list[dict[str, Any]]:
+    def get_outcomes(rt: Rt, limit: Annotated[int, Query(ge=1, le=5000)] = 200) -> list[dict[str, Any]]:
         """What each remedy that was carried out was predicted to change, and what
         was then seen: the level of the effect in the six windows after against the
         six before. It is a before-and-after comparison, not a controlled one."""
@@ -588,11 +591,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return _shown(wm)
 
     @v1.get("/world-models", tags=["plan"])
-    async def get_world_models(rt: Rt) -> list[dict[str, Any]]:
+    def get_world_models(rt: Rt) -> list[dict[str, Any]]:
         return [_shown(wm) for wm in rt.meta.list_world_models()]
 
     @v1.get("/world-models/{model_id}", tags=["plan"])
-    async def get_world_model(model_id: int, rt: Rt) -> dict[str, Any]:
+    def get_world_model(model_id: int, rt: Rt) -> dict[str, Any]:
         """A world model with its report: what was learned, and how well each
         kind of model predicted history it was not fitted on."""
         return _shown(_world(rt, model_id))
@@ -636,7 +639,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Recommendations
 
     @v1.get("/recommendations", response_model=list[Recommendation], tags=["decide"])
-    async def get_recommendations(
+    def get_recommendations(
         rt: Rt,
         rival_set_id: int | None = None,
         status_: Annotated[
@@ -647,20 +650,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return rt.decider.annotate(rt.meta.list_recommendations(rival_set_id=rival_set_id, status=status_))
 
     @v1.get("/recommendations/{rec_id}", response_model=Recommendation, tags=["decide"])
-    async def get_recommendation(rec_id: int, rt: Rt) -> dict[str, Any]:
+    def get_recommendation(rec_id: int, rt: Rt) -> dict[str, Any]:
         found = rt.meta.get_recommendation(rec_id)
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such recommendation")
         return rt.decider.annotate([found])[0]
 
     @v1.get("/decider", tags=["decide"])
-    async def get_decider(rt: Rt) -> dict[str, Any]:
+    def get_decider(rt: Rt) -> dict[str, Any]:
         """The learned decision model: how it is used, and its record against the
         rules on the choices people actually made."""
         return {**rt.decider.status(), "error": rt.decider_error}
 
     @v1.get("/decisions", tags=["decide"])
-    async def get_decisions(
+    def get_decisions(
         rt: Rt,
         state: Annotated[str | None, Query(pattern="^(open|labelled|superseded|expired|failed)$")] = None,
         limit: Annotated[int, Query(ge=1, le=10000)] = 200,
@@ -724,7 +727,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return row
 
     @v1.get("/interventions", response_model=list[Intervention], tags=["decide"])
-    async def get_interventions(
+    def get_interventions(
         rt: Rt, hypothesis_id: int | None = None, rival_set_id: int | None = None
     ) -> list[dict[str, Any]]:
         return rt.meta.list_interventions(hypothesis_id=hypothesis_id, rival_set_id=rival_set_id)
@@ -770,7 +773,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await _acting(rt, rt.actions.cancel, rec_id, actor, datetime.now(UTC), note)
 
     @v1.get("/actions", response_model=list[Action], tags=["act"])
-    async def get_actions(
+    def get_actions(
         rt: Rt,
         recommendation_id: int | None = None,
         status_: Annotated[str | None, Query(alias="status")] = None,
@@ -797,7 +800,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"halted": False}
 
     @v1.get("/actions/{action_id}", response_model=Action, tags=["act"])
-    async def get_action(action_id: int, rt: Rt) -> dict[str, Any]:
+    def get_action(action_id: int, rt: Rt) -> dict[str, Any]:
         found = rt.meta.get_action(action_id)
         if found is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such action")
@@ -829,7 +832,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await _acting(rt, rt.actions.rollback, action_id, actor, datetime.now(UTC))
 
     @v1.get("/audit", tags=["act"])
-    async def get_audit(
+    def get_audit(
         rt: Rt, recommendation_id: int | None = None, limit: Annotated[int, Query(ge=1, le=5000)] = 200
     ) -> list[dict[str, Any]]:
         """Who decided and did what, newest first. Entries are never changed."""
@@ -887,30 +890,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Health
 
-    @v1.get("/health", tags=["health"])
-    async def health(rt: Rt) -> dict[str, Any]:
-        """Status of the stores and of ingest."""
-        stats = await asyncio.to_thread(rt.events.stats)
-        last = stats["last_received"]
-        lag = (datetime.now(UTC) - last).total_seconds() if last else None
-        syslog = rt.syslog
+    def _stored_status(rt: Runtime) -> dict[str, Any]:
+        """The parts of the health report read from the metadata store."""
         return {
-            "status": "ok",
-            "version": __version__,
-            "site": rt.site,
-            "events": {
-                "count": stats["count"],
-                "last_received": last,
-                "seconds_since_last": lag,
-            },
-            **rt.meta.counts(),
-            "detection": {
-                "enabled": rt.settings.detect_enabled,
-                **rt.detector.status,
-                "forecast_server": await _forecast_server_status(rt),
-            },
+            "counts": rt.meta.counts(),
             "actions": {
-                "mode": rt.actions.mode,
                 "halted": rt.actions.halted(),
                 "in_progress": len(
                     [a for a in rt.meta.list_actions() if a["status"] in ("approved", "dispatched")]
@@ -924,6 +908,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 c["name"]: "online" if c["online"] else "offline"
                 for c in rt.connectors.list(datetime.now(UTC))
             },
+        }
+
+    @v1.get("/health", tags=["health"])
+    async def health(rt: Rt) -> dict[str, Any]:
+        """Status of the stores and of ingest."""
+        stats = await asyncio.to_thread(rt.events.stats)
+        stored = await asyncio.to_thread(_stored_status, rt)
+        last = stats["last_received"]
+        lag = (datetime.now(UTC) - last).total_seconds() if last else None
+        syslog = rt.syslog
+        return {
+            "status": "ok",
+            "version": __version__,
+            "site": rt.site,
+            "events": {
+                "count": stats["count"],
+                "last_received": last,
+                "seconds_since_last": lag,
+            },
+            **stored["counts"],
+            "detection": {
+                "enabled": rt.settings.detect_enabled,
+                **rt.detector.status,
+                "forecast_server": await _forecast_server_status(rt),
+            },
+            "actions": {"mode": rt.actions.mode, **stored["actions"]},
+            "world_models": stored["world_models"],
+            "connectors": stored["connectors"],
             "objectives": {
                 state: sum(1 for st in rt.objectives.statuses.values() if st.get("status") == state)
                 for state in ("ok", "at_risk", "breached", "unknown")
@@ -941,6 +953,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "tcp_port": syslog.tcp_port if syslog else None,
                 "received": syslog.received if syslog else 0,
                 "dropped": syslog.dropped if syslog else 0,
+                "oversized": syslog.oversized if syslog else 0,
             },
         }
 
