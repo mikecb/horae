@@ -23,6 +23,7 @@ from horae.connectors import Connectors
 from horae.decide import Planner
 from horae.detect import DetectConfig, Detector
 from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
+from horae.history import History
 from horae.ingest.syslog import SyslogServer
 from horae.models import EventIn, IngestResult
 from horae.normalize import Templater
@@ -84,6 +85,7 @@ class Runtime:
             self.forecaster = FallbackForecaster(self.remote, self.baseline)
         self.detector = Detector(self.events, self.meta, self.forecaster, self.detect_config)
         self._detect: asyncio.Task | None = None
+        self.history = History(self.events, self.zone, settings.keep_hourly_days, settings.keep_daily_days)
         self.beliefs = Beliefs(
             self.events,
             self.meta,
@@ -160,8 +162,7 @@ class Runtime:
                 partial(self.ingest, dedupe=False), s.syslog_host, s.syslog_udp_port, s.syslog_tcp_port
             )
             await self.syslog.start()
-        if s.retention_days > 0:
-            self._retention = asyncio.create_task(self._retention_loop())
+        self._retention = asyncio.create_task(self._history_loop())
         self._objectives = asyncio.create_task(self._objectives_loop())
         self._world = asyncio.create_task(self._world_loop())
         if self.decider.enabled:
@@ -441,13 +442,27 @@ class Runtime:
         self._replay_task = asyncio.create_task(run())
         return job
 
-    async def _retention_loop(self) -> None:
-        while True:
+    async def keep_history(self) -> dict[str, Any]:
+        """Roll raw events up into the hourly and daily summaries, then apply
+        retention: summaries past their keep, and raw events already rolled up."""
+        rolled = {"hours": 0, "days": 0}
+        while True:  # a chunk per write, so ingest is never held up for long
+            step = await self.write(self.history.roll_up)
+            rolled = {k: rolled[k] + step[k] for k in rolled}
+            if not step["hours"] or not step["behind"]:
+                break
+        out: dict[str, Any] = {"rolled_up": rolled, "dropped": await self.write(self.history.purge_tiers)}
+        if self.settings.retention_days > 0:
             cutoff = datetime.now(UTC) - timedelta(days=self.settings.retention_days)
+            out["dropped"]["raw"] = await self.write(self.history.purge_raw, cutoff)
+        return out
+
+    async def _history_loop(self) -> None:
+        while True:
             try:
-                removed = await self.write(self.events.purge_before, cutoff)
-                if removed:
-                    log.info("retention removed %d events older than %s", removed, cutoff.date())
+                done = await self.keep_history()
+                if done["rolled_up"]["hours"] or any(done["dropped"].values()):
+                    log.info("history: %s", done)
             except Exception:
-                log.exception("retention pass failed")
-            await asyncio.sleep(3600)
+                log.exception("keeping history failed")
+            await asyncio.sleep(900)

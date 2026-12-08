@@ -2,8 +2,8 @@
 
 Status: milestones 1 to 11 are built: stage 2 (approved actions) for switchable
 devices, with recommendations chosen against declared objectives, sites and roles,
-connectors, agents, and planning; see the README. Milestones 12 and 13 (long history
-and context) are proposals.
+connectors, agents, and planning; see the README. Milestone 12 (long history) is
+partly built; milestone 13 (context) is a proposal.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -265,7 +265,9 @@ listen on one port. Reference feeds are not built.
 
 ### 4.8 Long history
 
-Status: proposal. Not built.
+Status: the tiers, safe retention, the site's time zone and the back-fill of hourly
+summaries are built (as built, at the end of this section). Aliases, and rival sets
+reading a tier, are not.
 
 Many causes have yearly cycles. Testing them needs years of history, and so does
 learning a yearly shape for detection. Today Horae keeps none: every series is
@@ -332,6 +334,35 @@ sums for meters, indefinitely by default. A route for hourly summaries would let
 connector fill the hourly tier directly, so a site can start with years of history
 instead of waiting for them. This is part of the connector contract, open to any
 connector with summarized history, not specific to Home Assistant.
+
+**As built.** `history.py` keeps the `hourly` and `daily` tables in the event store,
+next to the raw events, with one row per series, state and bucket: count, sum, sum
+of squares, minimum, maximum, seconds in the state, and whether the row came from
+raw events or a sent summary. Where it differs from the proposal above:
+
+- The roll-up runs every 15 minutes, not nightly, in chunks of two weeks of hours,
+  each one call to `Runtime.write`. A cursor and a watermark of the latest
+  `received` time rolled up are kept in a `marks` table. Events received after the
+  watermark move the cursor back to the earliest hour they touch; only complete
+  hours are rolled up.
+- Raw retention deletes only events behind both the cursor and the watermark, and
+  keeps each entity's latest state before the cut. The cut becomes the raw floor:
+  hours before it are final, and an event that arrives for one is deleted
+  unrolled. Retention is no longer a plain delete by age.
+- A reading's seconds covered are not kept; the mean is per reading, not weighted
+  by time. States keep seconds per state and the number of changes into it.
+- A local day takes each UTC hour by its middle, so a zone whose offset is not a
+  whole number of hours puts the hour where most of it falls. `HORAE_TIMEZONE`
+  (or a site's `timezone`) also sets day boundaries for objectives' periods,
+  calendar conditions and the planner's wording. Syslog without a zone in the
+  timestamp is still read in the host's zone.
+- `POST /v1/summaries` (role `ingest`) takes hourly mean, minimum, maximum and count
+  for readings only. A summary counts as `count` readings at the mean, so it adds
+  nothing to the spread. Raw events win over it, now or when rolled up later.
+  Hours not complete, or older than the hourly tier is kept, are skipped, because a
+  day is always rebuilt from its hours.
+- `GET /v1/series/{id}?resolution=hourly|daily` reads a tier; `health.history` says
+  how far the roll-up has got.
 
 ### 4.9 The outside world as context
 
@@ -1298,7 +1329,7 @@ Authentication is a bearer token per client.
 11. **Plan** (done, on synthetic data): the world-model interface with a fitted thermal baseline, planning over
     it, and the JEPA experiment against that baseline, per site from the start
     (section 6.5, step 3).
-12. **Long history** (proposal): hourly and daily tiers kept after raw events go, a time
+12. **Long history** (in progress: tiers, retention, zone and summaries built): hourly and daily tiers kept after raw events go, a time
     zone per site, safe retention, aliases for renamed series, and a route for a
     connector to back-fill hourly summaries (section 4.8). Then the 16-switch hold is
     measured again on daily windows over years.

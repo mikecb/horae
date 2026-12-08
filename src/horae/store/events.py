@@ -31,6 +31,12 @@ COLUMNS: dict[str, str] = {
     "resolution": "VARCHAR",
 }
 
+TIERS = ("hourly", "daily")
+TIER_COLUMNS = (
+    "series VARCHAR, state VARCHAR, b BIGINT, n BIGINT, total DOUBLE, total_sq DOUBLE, "
+    "lo DOUBLE, hi DOUBLE, seconds DOUBLE, origin VARCHAR"
+)
+
 # Two events that agree on all of these are the same event.
 DEDUPE_KEY = ("time", "source", "entity", "kind", "value", "state", "message")
 
@@ -81,6 +87,16 @@ class EventStore:
         self._conn.execute(f"SET threads = {int(threads)}")
         cols = ", ".join(f"{name} {type_}" for name, type_ in COLUMNS.items())
         self._conn.execute(f"CREATE TABLE IF NOT EXISTS events ({cols})")
+        # Summaries that outlive the raw events (design 4.8): one row per series,
+        # state and hour (UTC) or local day. See horae.history.
+        for tier in TIERS:
+            self._conn.execute(f"CREATE TABLE IF NOT EXISTS {tier} ({TIER_COLUMNS})")
+        self._conn.execute("CREATE TABLE IF NOT EXISTS marks (name VARCHAR PRIMARY KEY, value BIGINT)")
+
+    @property
+    def conn(self) -> duckdb.DuckDBPyConnection:
+        """A cursor of its own, for one call on one thread."""
+        return self._conn.cursor()
 
     def close(self) -> None:
         self._conn.close()
@@ -331,7 +347,3 @@ class EventStore:
             "SELECT count(*), max(received) FILTER (WHERE NOT backfill) FROM events"
         ).fetchone()
         return {"count": count, "last_received": _aware(last)}
-
-    def purge_before(self, cutoff: datetime) -> int:
-        cur = self._conn.cursor()
-        return cur.execute("DELETE FROM events WHERE time < ?", [_naive(cutoff)]).fetchone()[0]

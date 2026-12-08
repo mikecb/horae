@@ -60,6 +60,13 @@ states where the recorder has them (`"resolution": "state"`), long-term statisti
 before that (`"resolution": "statistics"`). It must be resumable and must not block
 the event loop.
 
+Long-term statistics older than that, for years if the recorder has them, go to
+`POST /v1/summaries`: each hourly row of a measurement entity (`mean`, `min`, `max`)
+as a summary of `reading:<entity>`, with `start` the hour's start in UTC. Meters,
+which keep a running `sum` rather than a mean, are not sent this way. Horae keeps
+these hours for `HORAE_KEEP_HOURLY_DAYS` and their days for longer, so send no
+further back than that. It is safe to resend, so the service can resume.
+
 ## What to show
 
 - A binary sensor for whether Horae is reachable; a sensor counting open anomalies.

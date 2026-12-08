@@ -45,8 +45,12 @@ class Settings:
     # The host is small and shared, so the columnar store is capped.
     duckdb_memory_limit: str = "512MB"
     duckdb_threads: int = 2
-    # Raw events older than this are deleted. 0 keeps everything.
+    # Raw events older than this are deleted, once rolled up into the hourly and
+    # daily summaries. 0 keeps everything.
     retention_days: int = 0
+    # How long the summaries are kept, in days. 0 keeps them forever.
+    keep_hourly_days: int = 1825
+    keep_daily_days: int = 0
     # Series are events aggregated into buckets of this many seconds.
     bucket_seconds: int = 300
     # Anomaly detection.
@@ -114,6 +118,8 @@ class Settings:
             duckdb_memory_limit=env.get("HORAE_DUCKDB_MEMORY_LIMIT", "512MB"),
             duckdb_threads=_int(env, "HORAE_DUCKDB_THREADS", 2),
             retention_days=_int(env, "HORAE_RETENTION_DAYS", 0),
+            keep_hourly_days=_int(env, "HORAE_KEEP_HOURLY_DAYS", 1825),
+            keep_daily_days=_int(env, "HORAE_KEEP_DAILY_DAYS", 0),
             bucket_seconds=_int(env, "HORAE_BUCKET_SECONDS", 300),
             detect_enabled=env.get("HORAE_DETECT_ENABLED", "1") not in ("0", "false", "no"),
             detect_threshold=float(env.get("HORAE_DETECT_THRESHOLD") or 4.0),

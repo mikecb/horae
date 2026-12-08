@@ -164,7 +164,43 @@ class SeriesInfo(BaseModel):
 
 class SeriesPoint(BaseModel):
     time: datetime
-    value: float | None
+    value: float | None = Field(description="The mean reading, or the count of log lines.")
+    # From the hourly and daily tiers only.
+    count: int | None = Field(default=None, description="Readings or log lines summarized.")
+    min: float | None = None
+    max: float | None = None
+    std: float | None = None
+    states: dict[str, float] | None = Field(
+        default=None, description="For a state series, the seconds spent in each state."
+    )
+    origin: Literal["events", "summary"] | None = Field(
+        default=None, description="Rolled up from raw events, or sent as a summary."
+    )
+
+
+class SummaryIn(BaseModel):
+    """One hour of a reading, summarized elsewhere (a connector's long-term statistics)."""
+
+    series: str = Field(pattern=r"^reading:.+", description="reading:<entity>.")
+    start: datetime = Field(description="The start of the hour, in UTC.")
+    mean: float = Field(allow_inf_nan=False)
+    min: float | None = Field(default=None, allow_inf_nan=False)
+    max: float | None = Field(default=None, allow_inf_nan=False)
+    count: int | None = Field(default=None, ge=1, description="Readings summarized, if known.")
+
+    @model_validator(mode="after")
+    def _check(self) -> SummaryIn:
+        self.start = to_utc(self.start)
+        if self.start.minute or self.start.second or self.start.microsecond:
+            raise ValueError("start must be the start of an hour")
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError("min is above max")
+        return self
+
+
+class SummaryBatch(BaseModel):
+    resolution: Literal["hour"] = "hour"
+    summaries: list[SummaryIn] = Field(max_length=MAX_BATCH)
 
 
 class SeriesData(BaseModel):

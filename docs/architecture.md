@@ -35,7 +35,7 @@ the choices. A person sets the goals and approves anything that changes the syst
 
 | Stage | Guide |
 |---|---|
-| Ingest, detect | [Detection](detection.md) |
+| Ingest, detect | [Detection](detection.md), [Long history](history.md) |
 | Propose, believe | [Hypotheses](hypotheses.md) |
 | Decide, act | [Deciding and acting](deciding.md) |
 

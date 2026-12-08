@@ -91,6 +91,11 @@ History goes to `POST /v1/backfill`: the same payload plus `resolution` (`state`
 full detail, `statistics` for summaries), oldest first, in chunks. Back-filled events
 raise no live alerts. Repeats are skipped, so a back-fill can resume with an overlap.
 
+Years of history go to `POST /v1/summaries` instead, if the system keeps hourly
+summaries of its readings: one row per series and UTC hour, with `mean` and, where
+known, `min`, `max` and `count`. They fill Horae's hourly tier where it has no raw
+events, and sending an hour again replaces it. See [Long history](../history.md).
+
 ## Declaring entities
 
 `POST /v1/entities` and `POST /v1/relations`, at start and when they change. Posting
