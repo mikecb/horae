@@ -8,16 +8,19 @@ claimed to cause it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Annotated, Any, Literal
+from datetime import UTC, datetime, tzinfo
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
 from horae import solar
 from horae.models import Kind, to_utc
-from horae.series import bucket_time, load_frame, local_times
+from horae.series import bucket_time, current_id, load_frame, local_times
 from horae.store import EventStore, MetaStore
+
+if TYPE_CHECKING:
+    from horae.history import History
 
 
 class SeriesSignal(BaseModel):
@@ -178,6 +181,21 @@ class Context:
     # The site's location, for day length and the sun. None where it is not set.
     latitude: float | None = None
     longitude: float | None = None
+    # The site's time zone. None uses the host's.
+    zone: tzinfo | None = None
+
+
+def current(spec: dict[str, Any], aliases: dict[str, str]) -> dict[str, Any]:
+    """A signal with any renamed entity given its current id, so a hypothesis
+    written before a rename still reads the whole history."""
+    if not aliases:
+        return spec
+    out = dict(spec)
+    if out.get("entity") in aliases:
+        out["entity"] = aliases[out["entity"]]
+    if isinstance(out.get("series"), str):
+        out["series"] = current_id(out["series"], aliases)
+    return out
 
 
 def evaluate(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> tuple[np.ndarray, str]:
@@ -186,6 +204,7 @@ def evaluate(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> tuple[np.n
     Returns the values and their type: ``value`` (may hold NaN where unknown),
     ``count`` or ``bool``.
     """
+    spec = current(spec, ctx.meta.aliases() if ctx.meta else {})
     n = hi - lo
     kind = spec["kind"]
     start, end = bucket_time(lo, ctx.bucket), bucket_time(hi, ctx.bucket)
@@ -259,7 +278,7 @@ def _calendar(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> np.ndarra
     check_location(spec, ctx)
     half = ctx.bucket // 2
     utc = np.arange(lo, hi, dtype=np.int64) * ctx.bucket + half
-    local = local_times(lo, hi, ctx.bucket) + half
+    local = local_times(lo, hi, ctx.bucket, ctx.zone) + half
     out = np.ones(hi - lo, dtype=bool)
     if spec.get("months") is not None or spec.get("weekdays") is not None:
         days = local.astype("datetime64[s]").astype("datetime64[D]")
@@ -283,3 +302,127 @@ def _calendar(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> np.ndarra
         up = solar.sun_up(utc, ctx.latitude, ctx.longitude)
         out &= up if spec["sun"] == "up" else ~up
     return out
+
+
+# Reading signals from the daily summaries (design 4.8)
+
+
+class TooFine(ValueError):
+    """A signal that daily summaries cannot answer."""
+
+
+def daily_refusal(spec: dict[str, Any], as_effect: bool) -> str | None:
+    """Why a signal cannot be read from daily summaries, or None if it can.
+
+    A condition is read as held at some point in the day, as it is on finer
+    buckets. An effect that is on or off is read as having begun that day."""
+    kind = spec["kind"]
+    series = spec.get("series") or ""
+    if kind in ("series", "exceeds") and not series.startswith(("reading:", "template:")):
+        return f"{series} has no daily summary"
+    if kind == "exceeds":
+        if series.startswith("template:"):
+            return "a limit on a log template's count needs its count per bucket, not per day"
+        if as_effect:
+            return (
+                "when a reading begins to cross a limit is not kept by the day; test the series "
+                "itself as the effect, or use windows shorter than a day"
+            )
+    if kind == "event":
+        others = ("source", "entity", "event_kind", "contains")
+        if spec.get("template_id") is None or any(spec.get(k) is not None for k in others):
+            return "daily summaries count log lines by template only: give template_id alone"
+    if kind == "calendar":
+        if spec.get("hour_from") is not None:
+            return "hours of the day are finer than a day; use windows shorter than a day"
+        if spec.get("sun") is not None:
+            return "the sun is up on every day; use day length, or windows shorter than a day"
+    return None
+
+
+def evaluate_daily(
+    spec: dict[str, Any], ctx: Context, history: History, lo: int, hi: int, as_effect: bool = False
+) -> tuple[np.ndarray, str]:
+    """Evaluate a signal over local days [lo, hi) from the daily summaries, as
+    :func:`evaluate` does over buckets. A day with no summary is unknown for a
+    reading, zero for a count, and not held for a condition."""
+    spec = current(spec, ctx.meta.aliases())
+    why = daily_refusal(spec, as_effect)
+    if why:
+        raise TooFine(why)
+    n = hi - lo
+    kind = spec["kind"]
+
+    if kind in ("series", "exceeds", "event"):
+        series = f"template:{spec['template_id']}" if kind == "event" else spec["series"]
+        rows = history.day_rows(series, lo, hi)
+        if series.startswith("template:"):
+            counts = np.zeros(n)
+            for day, _, count, *_ in rows:
+                counts[day - lo] = count
+            return counts, "count"
+        if kind == "series":
+            means = np.full(n, np.nan)
+            for day, _, count, total, *_ in rows:
+                means[day - lo] = total / count
+            return means, "value"
+        out = np.zeros(n, dtype=bool)
+        for day, _, _, _, low, high, _ in rows:
+            if spec.get("above") is not None and high > spec["above"]:
+                out[day - lo] = True
+            if spec.get("below") is not None and low < spec["below"]:
+                out[day - lo] = True
+        return out, "bool"
+
+    if kind == "state":
+        wanted = {spec["state"]} if isinstance(spec["state"], str) else set(spec["state"])
+        out = np.zeros(n, dtype=bool)
+        for day, state, entered, _, _, _, seconds in history.day_rows(f"state:{spec['entity']}", lo, hi):
+            if state in wanted and ((entered or 0) > 0 if as_effect else (seconds or 0) > 0):
+                out[day - lo] = True
+        return out, "bool"
+
+    edges = history.day_starts(lo, hi)  # n + 1 values: each day's start, then the end
+
+    if kind == "anomaly":
+        out = np.zeros(n, dtype=bool)
+        rows = ctx.meta.list_anomalies(
+            series=spec.get("series"),
+            entity=spec.get("entity"),
+            since=datetime.fromtimestamp(int(edges[0]), tz=UTC).isoformat(),
+            until=datetime.fromtimestamp(int(edges[-1]), tz=UTC).isoformat(),
+            limit=100_000,
+        )
+        for a in rows:
+            began = datetime.fromisoformat(a["start_time"]).timestamp()
+            ended = datetime.fromisoformat(a["end_time"]).timestamp()
+            first = int(np.searchsorted(edges, began, side="right")) - 1
+            last = int(np.searchsorted(edges, ended, side="left")) - 1
+            if as_effect:
+                if 0 <= first < n:
+                    out[first] = True
+            else:
+                out[max(first, 0) : max(last + 1, 0)] = True
+        return out, "bool"
+
+    if kind == "after":
+        at = to_utc(datetime.fromisoformat(spec["time"]) if isinstance(spec["time"], str) else spec["time"])
+        return edges[1:] > at.timestamp(), "bool"
+
+    if kind == "calendar":
+        check_location(spec, ctx)
+        out = np.ones(n, dtype=bool)
+        days = np.arange(lo, hi).astype("datetime64[D]")
+        if spec.get("months") is not None:
+            out &= np.isin(days.astype("datetime64[M]").astype(np.int64) % 12 + 1, spec["months"])
+        if spec.get("weekdays") is not None:
+            out &= np.isin((np.arange(lo, hi) + 3) % 7, spec["weekdays"])
+        if spec.get("daylight_above") is not None or spec.get("daylight_below") is not None:
+            hours = solar.day_length((edges[:-1] + edges[1:]) // 2, ctx.latitude)
+            if spec.get("daylight_above") is not None:
+                out &= hours > spec["daylight_above"]
+            if spec.get("daylight_below") is not None:
+                out &= hours < spec["daylight_below"]
+        return out, "bool"
+
+    raise ValueError(f"unknown signal kind {kind!r}")

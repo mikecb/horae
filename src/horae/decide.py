@@ -12,7 +12,7 @@ Horae only recommends. A person decides, acts, and reports back.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from math import exp
 from typing import Any
 
@@ -106,6 +106,7 @@ class Planner:
         # Set by the runtime. Without it, recommendations are ranked as before.
         self.objectives: goals.Objectives | None = None
         self.connectors: Connectors | None = None
+        self.zone: tzinfo | None = None  # the site's time zone, for wording
 
     def lever_for(self, condition: dict[str, Any]) -> Lever | None:
         entity = condition.get("entity")
@@ -226,7 +227,7 @@ class Planner:
         elif kind == "state":
             short = f"{short} being {effect.get('state')}"
         if anomaly:
-            began = datetime.fromisoformat(anomaly["start_time"]).astimezone()
+            began = datetime.fromisoformat(anomaly["start_time"]).astimezone(self.zone)
             moved = {"high": "rise", "low": "drop"}.get(anomaly.get("direction") or "", "change")
             what = self._series_name(anomaly["series"])
             return {

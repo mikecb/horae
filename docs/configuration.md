@@ -15,7 +15,10 @@ Set through environment variables.
 | `HORAE_DUCKDB_MEMORY_LIMIT` | `512MB` | Memory cap for the event store, a size such as `512MB` or `2GB`. Anything else stops Horae at start. |
 | `HORAE_MAX_BODY_BYTES` | `33554432` (32 MiB) | The largest request body accepted. A larger one gets 413 as soon as it passes the limit. |
 | `HORAE_DUCKDB_THREADS` | `2` | Threads the event store may use. |
-| `HORAE_RETENTION_DAYS` | `0` | Delete events older than this. `0` keeps everything. |
+| `HORAE_RETENTION_DAYS` | `0` | Delete raw events older than this, once they are rolled up into the hourly and daily summaries. `0` keeps them all. See [Long history](history.md). |
+| `HORAE_KEEP_HOURLY_DAYS` | `1825` | How long hourly summaries are kept. `0` keeps them forever. |
+| `HORAE_KEEP_DAILY_DAYS` | `0` | How long daily summaries are kept. `0` keeps them forever. |
+| `HORAE_TIMEZONE` | host's zone | The site's time zone, an IANA name such as `Europe/London`. It sets where a day begins: for daily summaries, budgets and calendar conditions. A site in the access file can set its own `timezone`. An unknown name stops Horae at start. |
 | `HORAE_BUCKET_SECONDS` | `300` | Width of the buckets series are aggregated into. |
 | `HORAE_DETECT_ENABLED` | `1` | Set to `0` to turn live detection off. |
 | `HORAE_DETECT_THRESHOLD` | `4.0` | Deviation that counts as outside the forecast, in standard deviations. |

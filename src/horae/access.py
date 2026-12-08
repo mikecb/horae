@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from horae.config import Settings
+from horae.series import zone
 
 ROLES = ("read", "ingest", "propose", "execute", "approve")
 DEFAULT_SITE = "default"
@@ -31,6 +32,8 @@ ROUTE_ROLES: dict[tuple[str, str], str | tuple[str, ...]] = {
     # Connectors send what they see.
     ("POST", "/v1/events"): "ingest",
     ("POST", "/v1/backfill"): "ingest",
+    ("POST", "/v1/summaries"): "ingest",
+    ("POST", "/v1/aliases"): "ingest",
     ("POST", "/v1/entities"): "ingest",
     ("DELETE", "/v1/entities/{entity_id:path}"): "ingest",
     ("POST", "/v1/relations"): "ingest",
@@ -144,6 +147,11 @@ class Access:
                     isinstance(value, bool) or not isinstance(value, int | float) or abs(value) > bound
                 ):
                     raise AccessError(f"site {name!r}: {key} must be a number from -{bound} to {bound}")
+            if (overrides or {}).get("timezone") is not None:
+                try:
+                    zone(str(overrides["timezone"]))
+                except ValueError as exc:
+                    raise AccessError(f"site {name!r}: {exc}") from exc
             self.site_settings[name] = replace(base, **(overrides or {}))
         for entry in data.get("tokens") or []:
             name, site = entry.get("name") or "", entry.get("site", DEFAULT_SITE)

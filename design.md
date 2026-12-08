@@ -2,8 +2,8 @@
 
 Status: milestones 1 to 11 are built: stage 2 (approved actions) for switchable
 devices, with recommendations chosen against declared objectives, sites and roles,
-connectors, agents, and planning; see the README. Milestones 12 and 13 (long history
-and context) are proposals.
+connectors, agents, and planning; see the README. Milestone 12 (long history) is
+built; milestone 13 (context) is a proposal.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -265,7 +265,7 @@ listen on one port. Reference feeds are not built.
 
 ### 4.8 Long history
 
-Status: proposal. Not built.
+Status: built (as built, at the end of this section).
 
 Many causes have yearly cycles. Testing them needs years of history, and so does
 learning a yearly shape for detection. Today Horae keeps none: every series is
@@ -332,6 +332,64 @@ sums for meters, indefinitely by default. A route for hourly summaries would let
 connector fill the hourly tier directly, so a site can start with years of history
 instead of waiting for them. This is part of the connector contract, open to any
 connector with summarized history, not specific to Home Assistant.
+
+**As built.** `history.py` keeps the `hourly` and `daily` tables in the event store,
+next to the raw events, with one row per series, state and bucket: count, sum, sum
+of squares, minimum, maximum, seconds in the state, and whether the row came from
+raw events or a sent summary. Where it differs from the proposal above:
+
+- The roll-up runs every 15 minutes, not nightly, in chunks of two weeks of hours,
+  each one call to `Runtime.write`. A cursor and a watermark of the latest
+  `received` time rolled up are kept in a `marks` table. Events received after the
+  watermark move the cursor back to the earliest hour they touch; only complete
+  hours are rolled up.
+- Raw retention deletes only events behind both the cursor and the watermark, and
+  keeps each entity's latest state before the cut. The cut becomes the raw floor:
+  hours before it are final, and an event that arrives for one is deleted
+  unrolled. Retention is no longer a plain delete by age.
+- A reading's seconds covered are not kept; the mean is per reading, not weighted
+  by time. States keep seconds per state and the number of changes into it.
+- A local day takes each UTC hour by its middle, so a zone whose offset is not a
+  whole number of hours puts the hour where most of it falls. `HORAE_TIMEZONE`
+  (or a site's `timezone`) also sets day boundaries for objectives' periods,
+  calendar conditions and the planner's wording. Syslog without a zone in the
+  timestamp is still read in the host's zone.
+- `POST /v1/summaries` (role `ingest`) takes hourly mean, minimum, maximum and count
+  for readings only. A summary counts as `count` readings at the mean, so it adds
+  nothing to the spread. Raw events win over it, now or when rolled up later.
+  Hours not complete, or older than the hourly tier is kept, are skipped, because a
+  day is always rebuilt from its hours.
+- `GET /v1/series/{id}?resolution=hourly|daily` reads a tier; `health.history` says
+  how far the roll-up has got.
+- Only the bucket grid and the daily tier are read by rival sets: a set whose window
+  is a whole number of days reads the daily tier, always, and every other set reads
+  raw events. The hourly tier is read by people and connectors, not yet by a test.
+  Before a daily test, the roll-up is brought up to date in the same write.
+- On days, a condition is held if it held at some point in the day, as on buckets:
+  a state for any seconds, a reading over a limit by its maximum (or under, by its
+  minimum), an anomaly on any part of the day. A state is entered when it changes
+  from another, not when the same state is reported again. A state as the effect begins on a day it is entered. Hours of
+  the day, the sun, event filters other than a template, and a reading crossing a
+  limit as the effect are refused when the hypothesis is added, not smeared. Lags
+  are counted in whole days, rounded outward.
+- Daily windows are compared within the same month of the year, as shorter windows
+  are within a part of the day (5.4). Measured on five years of drifting null data
+  with an unrelated yearly cycle, without months a condition on the season was
+  called supported in 40% to 100% of runs, and more years made it worse, not
+  better. Within months, a condition with no effect is supported in at most 5% of
+  runs at small or large drift, switching every week to every half year
+  (`tests/test_history.py`). Between them, at a drift of 0.01 a day, a condition
+  switching every 30 days is supported in about 16% of runs for counts and 10% for
+  readings: the drift is too slow for the unlisted cause and too fast for
+  coincidence. A cause modelled on top of weekly levels did not remove it and lost
+  most of its power; this is left for the smooth yearly rival (4.9). The 16-switch
+  hold is kept: on daily windows it is not what keeps false positives down, and
+  lowering it would gain little, since a condition that slow has little power.
+  A condition on the season alone is untestable on daily windows, by design.
+- Aliases are for entities. `POST /v1/aliases` moves the raw events and both tiers to
+  the new id at once and is written in the audit log; it cannot be undone. Old ids
+  are mapped on ingest and wherever a signal or series is read. Log templates are not
+  aliased yet; when the miner splits or merges one, its history stays where it was.
 
 ### 4.9 The outside world as context
 
@@ -1298,7 +1356,7 @@ Authentication is a bearer token per client.
 11. **Plan** (done, on synthetic data): the world-model interface with a fitted thermal baseline, planning over
     it, and the JEPA experiment against that baseline, per site from the start
     (section 6.5, step 3).
-12. **Long history** (proposal): hourly and daily tiers kept after raw events go, a time
+12. **Long history** (done): hourly and daily tiers kept after raw events go, a time
     zone per site, safe retention, aliases for renamed series, and a route for a
     connector to back-fill hourly summaries (section 4.8). Then the 16-switch hold is
     measured again on daily windows over years.
@@ -1324,7 +1382,8 @@ Authentication is a bearer token per client.
 | Serving a stated objective harms an unstated one | Objectives rank but never permit: levers, caps, approval and rollback apply regardless. |
 | A budget is protected at the cost of something that matters more | Objectives are ranked, limits first, and a limit overrides every budget. |
 | An action causes harm | Declared actions only, rollback required, per-action autonomy, kill switch. |
-| A season is taken for a cause, or a cause for a season | Slow conditions are held back until they repeat (5.4); context can be held steady as a control; a cause outside the system is never more than associated (4.9). |
+| A season is taken for a cause, or a cause for a season | Slow conditions are held back until they repeat (5.4); daily windows are compared within the same month, so a season alone is untestable by watching (4.8); context can be held steady as a control; a cause outside the system is never more than associated (4.9). |
+| Moderate drift over years passes for a monthly cause | Measured at about 16% for counts (4.8); the smooth yearly rival and context as a control (4.9) are the remedy to try. |
 | Long history outgrows the NAS | Raw events age out; summaries are small and measured before defaults are fixed; the hourly tier's length is a setting (4.8). |
 | Summaries silently lose detail a test needs | A read names its tier; a condition finer than the tier is refused, not smeared (4.8). |
 
@@ -1350,8 +1409,9 @@ For long history and context (sections 4.8 and 4.9):
 
 7. Are hourly and daily tiers enough, or do some series need a weekly or monthly tier
    to stay cheap over decades?
-8. How many switches does a slow condition need with daily windows over years, and
-   does a smooth yearly rival let that number come down?
+8. Measured for daily windows (4.8): the switch count is not what matters there; the
+   yearly cycle is, and comparing within months handles it. Open: does a smooth
+   yearly rival let a season be tested at all, and remove the 16% at moderate drift?
 9. Is taking the context part out before forecasting enough for detection, or does
    TimesFM do better given context directly, where its version supports that?
 

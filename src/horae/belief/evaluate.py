@@ -100,11 +100,13 @@ def compare(
     cells: np.ndarray,
     phase: np.ndarray | None = None,
     seed: int = 0,
+    clock: str = "time of day",
 ) -> tuple[dict[int, Result], dict[str, Any]]:
     """Score every rival on the effect ``y`` ([N] windows, all valid).
 
     ``kind`` is bool, count or value. ``strata`` labels each window's block of
-    the day; ``cells`` labels the stretch of time the unlisted-cause model lets
+    the day (or, for windows of whole days, its month of the year: ``clock``
+    names which); ``cells`` labels the stretch of time the unlisted-cause model lets
     vary. Returns a result per rival id, and facts about the comparison.
 
     More than one cause can be real at once, so the models compared are
@@ -125,7 +127,7 @@ def compare(
     for rival in rivals:
         weight = max(rival.prior, 0.0)
         if rival.kind == "null":
-            evidence, _ = _joint(y, family, [], stratum, rng)
+            evidence, _ = _joint(y, family, [], stratum, rng, clock)
             results[rival.id] = Result(evidence)
             models.append(((), evidence, weight))
         elif rival.kind == "catch_all":
@@ -133,7 +135,7 @@ def compare(
             results[rival.id] = Result(evidence, detail={"stretches": int(len(np.unique(cells)))})
             other.append((rival.id, evidence, weight))
         else:
-            evidence, detail = _joint(y, family, [rival], stratum, rng)
+            evidence, detail = _joint(y, family, [rival], stratum, rng, clock)
             results[rival.id] = Result(evidence, detail=detail)
             models.append(((rival.id,), evidence, weight))
     if not any(ids == () for ids, _, _ in models):
@@ -190,7 +192,9 @@ def compare(
     }
 
 
-def _joint(y, family, members: list[Rival], stratum: np.ndarray, rng) -> tuple[float, dict[str, Any]]:
+def _joint(
+    y, family, members: list[Rival], stratum: np.ndarray, rng, clock: str = "time of day"
+) -> tuple[float, dict[str, Any]]:
     """Evidence for the model in which the effect depends on exactly these
     causes' conditions (none of them: coincidence), within each part of the day.
 
@@ -267,8 +271,8 @@ def _joint(y, family, members: list[Rival], stratum: np.ndarray, rng) -> tuple[f
             detail["untestable"] = "condition never held" if not len(on) else "condition always held"
         elif not contrasts:
             # The condition follows the clock exactly, so its effect cannot be
-            # told apart from the time of day.
-            detail["untestable"] = "condition only varies with the time of day"
+            # told apart from the time of day (or of year).
+            detail["untestable"] = f"condition only varies with the {clock}"
         else:
             switches = int(np.count_nonzero(held[1:] != held[:-1]))
             if switches < rival.min_switches:

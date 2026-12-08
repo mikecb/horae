@@ -18,6 +18,8 @@ class Pipeline:
         self._meta = meta
         self._templater = templater
         self._known_entities = meta.entity_ids()
+        # Former entity ids and the ids they go by now.
+        self.aliases = meta.aliases()
 
     def ingest(
         self,
@@ -31,6 +33,8 @@ class Pipeline:
         rows: list[EventRow] = []
         unseen: dict[str, str] = {}
         for e in batch:
+            if e.entity in self.aliases:
+                e = e.model_copy(update={"entity": self.aliases[e.entity]})
             template_id = None
             if e.kind == "log" and e.message:
                 template_id = self._templater.assign(e.message)

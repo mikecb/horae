@@ -222,6 +222,11 @@ CREATE TABLE IF NOT EXISTS connectors (
     registered_at TEXT NOT NULL,
     last_seen TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS aliases (
+    old TEXT PRIMARY KEY,
+    new TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -323,6 +328,33 @@ class MetaStore:
         """Record (id, source) pairs for entities not yet declared, as placeholders."""
         with self._lock, self._conn:
             self._conn.executemany("INSERT OR IGNORE INTO entities (id, source) VALUES (?, ?)", list(seen))
+
+    # Aliases: an entity renamed keeps its history under the new name.
+
+    def aliases(self) -> dict[str, str]:
+        """Every old entity id and the id it now goes by."""
+        with self._reading() as conn:
+            return {r[0]: r[1] for r in conn.execute("SELECT old, new FROM aliases")}
+
+    def list_aliases(self) -> list[dict[str, Any]]:
+        with self._reading() as conn:
+            rows = conn.execute("SELECT old, new, created_at FROM aliases ORDER BY created_at, old")
+            return [dict(r) for r in rows]
+
+    def add_alias(self, old: str, new: str) -> str:
+        """Record that ``old`` is now ``new``, following ``new`` to the name it
+        goes by now. Aliases that pointed at ``old`` move on to it too. Returns
+        the name ``old`` now goes by."""
+        with self._lock, self._conn:
+            known = {r[0]: r[1] for r in self._conn.execute("SELECT old, new FROM aliases")}
+            final = known.get(new, new)
+            if final == old:
+                raise ValueError(f"{new!r} is already a former name of {old!r}")
+            if old in known:
+                raise ValueError(f"{old!r} was already renamed to {known[old]!r}")
+            self._conn.execute("INSERT INTO aliases VALUES (?, ?, ?)", [old, final, _now()])
+            self._conn.execute("UPDATE aliases SET new = ? WHERE new = ?", [final, old])
+        return final
 
     def entity_ids(self) -> set[str]:
         with self._reading() as conn:

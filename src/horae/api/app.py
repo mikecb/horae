@@ -37,6 +37,7 @@ from horae.config import Settings
 from horae.connectors import PARTS, ConnectorIn
 from horae.forecast import FallbackForecaster
 from horae.models import (
+    AliasIn,
     Anomaly,
     BackfillBatch,
     Count,
@@ -54,13 +55,14 @@ from horae.models import (
     SeriesData,
     SeriesInfo,
     SeriesPoint,
+    SummaryBatch,
     Template,
     to_utc,
 )
 from horae.objectives import Objective, ObjectiveIn
 from horae.operations import OPERATIONS
 from horae.runtime import Runtime
-from horae.series import bucket_time, load_frame
+from horae.series import bucket_time, current_id, load_frame
 from horae.stream import MAX_SUBSCRIBERS
 from horae.world import NotFitted
 from horae.world.service import ScheduleIn, WorldModelIn
@@ -175,6 +177,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Load history in bulk. Stored events are marked as back-fill so they
         never raise live alerts. Safe to resume: repeats are skipped."""
         return await rt.ingest(batch.events, dedupe=True, backfill=True, resolution=batch.resolution)
+
+    @v1.post("/summaries", tags=["ingest"])
+    async def post_summaries(batch: SummaryBatch, rt: Rt) -> dict[str, int]:
+        """Load hourly summaries of readings, such as a connector's long-term
+        statistics, into the hourly tier. They fill hours that have no raw
+        events; where raw events exist, those win. Safe to repeat."""
+        rows = [
+            {**s.model_dump(), "series": current_id(s.series, rt.pipeline.aliases)} for s in batch.summaries
+        ]
+        return await rt.write(rt.history.add_summaries, rows)
+
+    @v1.post("/aliases", tags=["ingest"])
+    async def post_alias(body: AliasIn, rt: Rt, actor: Actor) -> dict[str, Any]:
+        """Record that an entity has been renamed. Its history, raw and summarized,
+        moves to the new id, and events still sent under the old id are stored
+        under the new. It cannot be undone, so it is written in the audit log."""
+        try:
+            return await rt.rename_entity(body.old, body.new, actor)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+
+    @v1.get("/aliases", tags=["ingest"])
+    def get_aliases(rt: Rt) -> list[dict[str, Any]]:
+        """Every former entity id and the id it goes by now."""
+        return rt.meta.list_aliases()
 
     @v1.get("/events", response_model=EventPage, tags=["events"])
     async def get_events(
@@ -308,10 +335,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rt: Rt,
         since: Annotated[datetime | None, Query(description="Defaults to 24 hours before `until`.")] = None,
         until: Annotated[datetime | None, Query(description="Defaults to now.")] = None,
+        resolution: Annotated[
+            str,
+            Query(
+                pattern="^(bucket|hourly|daily)$",
+                description="bucket: from raw events, as detection sees it. hourly or daily: "
+                "from the summaries kept after raw events go; state:<entity> series too.",
+            ),
+        ] = "bucket",
     ) -> SeriesData:
-        """One series on its bucket grid, as detection sees it."""
-        bucket = rt.settings.bucket_seconds
+        """One series on its bucket grid, or from the hourly or daily summaries.
+        A renamed entity's old id reads its history under the new one."""
+        series_id = current_id(series_id, rt.pipeline.aliases)
         end = to_utc(until) if until else datetime.now(UTC)
+        if resolution != "bucket":
+            step = 3600 if resolution == "hourly" else 86400
+            start = to_utc(since) if since else end - timedelta(days=1 if step == 3600 else 30)
+            if end <= start or (end - start).total_seconds() / step > 20_000:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT, "the range must cover 1 to 20000 steps"
+                )
+            rows = await asyncio.to_thread(rt.history.read, series_id, resolution, start, end)
+            if not rows:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "no summaries for that series in range")
+            return SeriesData(
+                id=series_id,
+                bucket_seconds=step,
+                points=[
+                    SeriesPoint(
+                        time=r["time"],
+                        value=r.get("mean", None if "states" in r else r.get("count")),
+                        count=r.get("count", r.get("changes")),
+                        min=r.get("min"),
+                        max=r.get("max"),
+                        std=r.get("std"),
+                        states=r.get("states"),
+                        origin=r["origin"],
+                    )
+                    for r in rows
+                ],
+            )
+        bucket = rt.settings.bucket_seconds
         start = to_utc(since) if since else end - timedelta(days=1)
         lo, hi = int(start.timestamp()) // bucket, math.ceil(end.timestamp() / bucket)
         if not 0 < hi - lo <= 20_000:
@@ -961,6 +1025,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
             "stream": {"clients": rt.stream.subscribers, "events_published": rt.stream.published},
             "llm": rt.llm.status() if rt.llm else {"backend": None, "error": rt.llm_error},
+            "history": await asyncio.to_thread(rt.history.status),
             # Which calendar conditions the site's location allows. The location
             # itself is not shown.
             "calendar": {

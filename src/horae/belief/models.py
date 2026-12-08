@@ -61,10 +61,12 @@ class RivalSetIn(BaseModel):
     since: datetime | None = Field(default=None, description="Defaults to the detection history window.")
     until: datetime | None = Field(default=None, description="Leave unset to keep testing as data arrives.")
     window_seconds: int = Field(default=3600, ge=60)
-    stratify: Literal["time_of_day", "none"] = Field(
+    stratify: Literal["time_of_day", "time_of_year", "none"] = Field(
         default="time_of_day",
         description=(
-            "Compare windows only within the same part of the day, so a daily rhythm cannot pass for a cause."
+            "Compare windows only within the same part of the day, so a daily rhythm cannot pass for a "
+            "cause; windows of whole days are compared within the same month of the year instead. "
+            "time_of_day and time_of_year both mean this; none turns it off."
         ),
     )
     anomaly_id: int | None = Field(default=None, description="The anomaly that prompted the question.")

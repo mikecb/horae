@@ -78,6 +78,7 @@ first; [the connector guide](docs/connectors/README.md) says how to build anothe
 |---|---|
 | [How the parts fit together](docs/architecture.md) | The diagram above, the five kinds of model and what each may not do |
 | [Detection](docs/detection.md) | Series, anomalies, replaying history to tune detection, the optional forecast server |
+| [Long history](docs/history.md) | Hourly and daily summaries kept for years, local days, and sending years of history at once |
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
 | [Planning ahead](docs/planning.md) | World models, schedules chosen against objectives, and the JEPA experiment |

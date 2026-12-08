@@ -17,6 +17,13 @@ def _float(env: dict[str, str], name: str, low: float, high: float) -> float | N
     return value
 
 
+def _zone(name: str) -> str:
+    from horae.series import zone
+
+    zone(name.strip())  # refuse an unknown zone at start, not at first use
+    return name.strip()
+
+
 def _int(env: dict[str, str], name: str, default: int) -> int:
     raw = env.get(name)
     return int(raw) if raw not in (None, "") else default
@@ -38,8 +45,12 @@ class Settings:
     # The host is small and shared, so the columnar store is capped.
     duckdb_memory_limit: str = "512MB"
     duckdb_threads: int = 2
-    # Raw events older than this are deleted. 0 keeps everything.
+    # Raw events older than this are deleted, once rolled up into the hourly and
+    # daily summaries. 0 keeps everything.
     retention_days: int = 0
+    # How long the summaries are kept, in days. 0 keeps them forever.
+    keep_hourly_days: int = 1825
+    keep_daily_days: int = 0
     # Series are events aggregated into buckets of this many seconds.
     bucket_seconds: int = 300
     # Anomaly detection.
@@ -79,6 +90,9 @@ class Settings:
     # day length and the sun. Unset, those conditions are refused.
     latitude: float | None = None
     longitude: float | None = None
+    # The site's time zone, an IANA name. Empty uses the host's. Days, weeks, months
+    # and hours of the day are all reckoned in it.
+    timezone: str = ""
     # Directory of extra domain packs (JSON). Empty uses the built-in ones only.
     packs_dir: str = ""
     # Whether Horae may ask a client to act: "off", or "approve" (each plan needs a
@@ -104,6 +118,8 @@ class Settings:
             duckdb_memory_limit=env.get("HORAE_DUCKDB_MEMORY_LIMIT", "512MB"),
             duckdb_threads=_int(env, "HORAE_DUCKDB_THREADS", 2),
             retention_days=_int(env, "HORAE_RETENTION_DAYS", 0),
+            keep_hourly_days=_int(env, "HORAE_KEEP_HOURLY_DAYS", 1825),
+            keep_daily_days=_int(env, "HORAE_KEEP_DAILY_DAYS", 0),
             bucket_seconds=_int(env, "HORAE_BUCKET_SECONDS", 300),
             detect_enabled=env.get("HORAE_DETECT_ENABLED", "1") not in ("0", "false", "no"),
             detect_threshold=float(env.get("HORAE_DETECT_THRESHOLD") or 4.0),
@@ -130,6 +146,7 @@ class Settings:
             decider_max_per_hour=_int(env, "HORAE_DECIDER_MAX_PER_HOUR", 30),
             latitude=_float(env, "HORAE_LATITUDE", -90, 90),
             longitude=_float(env, "HORAE_LONGITUDE", -180, 180),
+            timezone=_zone(env.get("HORAE_TIMEZONE", "")),
             packs_dir=env.get("HORAE_PACKS_DIR", ""),
             actions=env.get("HORAE_ACTIONS", "off"),
             access_file=env.get("HORAE_ACCESS_FILE", ""),
