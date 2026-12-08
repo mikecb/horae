@@ -183,7 +183,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Load hourly summaries of readings, such as a connector's long-term
         statistics, into the hourly tier. They fill hours that have no raw
         events; where raw events exist, those win. Safe to repeat."""
-        rows = [s.model_dump() for s in batch.summaries]
+        rows = [
+            {**s.model_dump(), "series": current_id(s.series, rt.pipeline.aliases)} for s in batch.summaries
+        ]
         return await rt.write(rt.history.add_summaries, rows)
 
     @v1.post("/aliases", tags=["ingest"])

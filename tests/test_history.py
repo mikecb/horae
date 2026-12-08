@@ -344,6 +344,14 @@ def test_renaming_through_the_api(tmp_path):
         assert r.json()["id"] == "reading:sensor.new"
         assert {p["value"] for p in r.json()["points"] if p["value"] is not None} == {1.0}
         assert c.get("/v1/audit").json()[0]["event"] == "renamed"
+        # A summary sent under the old id is kept under the new.
+        hour = (now - timedelta(hours=10)).isoformat()
+        c.post(
+            "/v1/summaries",
+            json={"summaries": [{"series": "reading:sensor.old", "start": hour, "mean": 4.0}]},
+        )
+        r = c.get("/v1/series/reading:sensor.new", params={"resolution": "hourly", "since": hour})
+        assert r.json()["points"][0]["value"] == 4.0
 
 
 # Testing hypotheses on the daily summaries
