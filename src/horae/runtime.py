@@ -28,7 +28,7 @@ from horae.models import EventIn, IngestResult
 from horae.normalize import Templater
 from horae.objectives import Objectives
 from horae.pipeline import Pipeline
-from horae.propose import PROPOSAL_SCHEMA, SYSTEM_PROMPT, Proposer
+from horae.propose import PROPOSAL_SCHEMA, SUGGEST_PROMPT, SYSTEM_PROMPT, Proposer
 from horae.replay import Injection, run_replay
 from horae.store import EventStore, MetaStore
 from horae.stream import Broker
@@ -81,7 +81,14 @@ class Runtime:
             self.forecaster = FallbackForecaster(self.remote, self.baseline)
         self.detector = Detector(self.events, self.meta, self.forecaster, self.detect_config)
         self._detect: asyncio.Task | None = None
-        self.beliefs = Beliefs(self.events, self.meta, settings.bucket_seconds, settings.history_days)
+        self.beliefs = Beliefs(
+            self.events,
+            self.meta,
+            settings.bucket_seconds,
+            settings.history_days,
+            settings.latitude,
+            settings.longitude,
+        )
         self._believe: asyncio.Task | None = None
         packs_dir = Path(settings.packs_dir) if settings.packs_dir else None
         self.levers = packs.load(packs_dir)
@@ -337,6 +344,29 @@ class Runtime:
             log.warning("LLM could not be consulted for rival set %d: %s", set_id, exc)
         except Exception:
             log.exception("handling LLM proposals for rival set %d failed", set_id)
+
+    async def suggest(self, set_id: int, text: str) -> dict[str, Any]:
+        """Keep a person's idea with a rival set and, if an LLM is configured,
+        have it written down as hypotheses in the background."""
+        note = await self.write(self.proposer.note_suggestion, set_id, text)
+        result: dict[str, Any] = {"rival_set_id": set_id, "note": note, "llm": "not_configured"}
+        if self.llm is not None:
+            task = asyncio.create_task(self._formalize(set_id, text))
+            self._llm_tasks.add(task)
+            task.add_done_callback(self._llm_tasks.discard)
+            result["llm"] = "pending"
+        return result
+
+    async def _formalize(self, set_id: int, text: str) -> None:
+        try:
+            prompt = await asyncio.to_thread(self.proposer.suggestion_context, set_id, text)
+            output = await asyncio.to_thread(self.llm.complete, SUGGEST_PROMPT, prompt, PROPOSAL_SCHEMA)
+            outcome = await self.write(self.proposer.admit_suggestion, set_id, text, output)
+            log.info("a suggestion for rival set %d became: %s", set_id, outcome)
+        except llm.LLMError as exc:
+            log.warning("LLM could not be consulted on a suggestion for rival set %d: %s", set_id, exc)
+        except Exception:
+            log.exception("handling a suggestion for rival set %d failed", set_id)
 
     async def _believe_loop(self) -> None:
         """Re-test open rival sets as new data arrives."""

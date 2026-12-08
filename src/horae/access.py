@@ -39,6 +39,7 @@ ROUTE_ROLES: dict[tuple[str, str], str | tuple[str, ...]] = {
     ("POST", "/v1/rival-sets"): "propose",
     ("PATCH", "/v1/rival-sets/{set_id}"): "propose",
     ("POST", "/v1/rival-sets/{set_id}/hypotheses"): "propose",
+    ("POST", "/v1/rival-sets/{set_id}/suggestions"): "propose",
     ("POST", "/v1/rival-sets/{set_id}/evaluate"): "propose",
     ("PATCH", "/v1/hypotheses/{hypothesis_id}"): "propose",
     ("POST", "/v1/anomalies/{anomaly_id}/investigate"): "propose",
@@ -137,6 +138,12 @@ class Access:
                 base = replace(
                     base, data_dir=base.data_dir / "sites" / name, syslog_udp_port=0, syslog_tcp_port=0
                 )
+            for key, bound in (("latitude", 90), ("longitude", 180)):
+                value = (overrides or {}).get(key)
+                if value is not None and (
+                    isinstance(value, bool) or not isinstance(value, int | float) or abs(value) > bound
+                ):
+                    raise AccessError(f"site {name!r}: {key} must be a number from -{bound} to {bound}")
             self.site_settings[name] = replace(base, **(overrides or {}))
         for entry in data.get("tokens") or []:
             name, site = entry.get("name") or "", entry.get("site", DEFAULT_SITE)

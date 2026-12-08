@@ -434,3 +434,125 @@ def test_unavailable_backend_does_not_stop_startup(tmp_path):
     with TestClient(create_app(settings), headers=AUTH) as c:
         health = c.get("/v1/health").json()
         assert health["status"] == "ok" and "HORAE_LLM_MODEL" in health["llm"]["error"]
+
+
+# A person's suggestion, in their own words
+
+
+def test_a_suggestion_is_written_down_as_the_persons_hypotheses(scene):
+    events, meta, beliefs, proposer, anomaly = scene
+    set_id = proposer.propose_statistical(anomaly, NOW)["rival_set_id"]
+    idea = "It gets cold at weekends, when the heating runs a different schedule."
+    note = proposer.note_suggestion(set_id, idea)
+    assert note == {"source": "user", "text": idea}
+
+    prompt = proposer.suggestion_context(set_id, idea, NOW)
+    assert "<anomaly>" in prompt and f"<person_suggestion>\n{idea}\n</person_suggestion>" in prompt
+    assert "location: not given" in prompt
+
+    output = {
+        "hypotheses": [
+            proposal(title="Weekends", condition_kind="calendar", weekdays=[5, 6], direction="decreases"),
+            proposal(title="Short days", condition_kind="calendar", daylight_below=9),
+            proposal(title="Weekend mornings", condition_kind="calendar", weekdays=[5, 6], hour_from=6),
+            proposal(title="A fourth reading", condition_kind="calendar", months=[1]),
+        ],
+        "notes": ["A heating schedule entity would make this sharper."],
+    }
+    outcome = proposer.admit_suggestion(set_id, idea, output, NOW)
+    assert outcome == {"rival_set_id": set_id, "proposed": 3, "added": 1, "notes": 3}
+
+    weekends = by_title(beliefs, set_id)["Weekends"]
+    assert weekends["source"] == "user" and np.isclose(weekends["prior"], 1 / 3)
+    assert weekends["condition"] == {"kind": "calendar", "weekdays": [5, 6]}
+    assert weekends["rationale"].startswith(f"Suggested by a person: “{idea}”. r")
+    assert weekends["discovered_from"] is not None  # prompted by the anomaly, like its other candidates
+
+    notes = {n["text"]: n for n in beliefs.describe(set_id)["notes"]}
+    assert notes[idea]["source"] == "user"
+    assert "HORAE_LATITUDE" in notes["Short days"]["not_testable_because"]
+    assert "hour_from and hour_to" in notes["Weekend mornings"]["not_testable_because"]
+    assert "A fourth reading" not in notes  # at most three readings of one idea
+
+
+def test_a_suggestion_for_a_set_with_no_anomaly(scene):
+    events, meta, beliefs, proposer, anomaly = scene
+    set_id = beliefs.create_set(
+        {
+            "title": "Why is the hall cold?",
+            "effect": {"kind": "series", "series": "reading:sensor.hall"},
+            "since": T0,
+            "window_seconds": 3600,
+            "stratify": "time_of_day",
+        },
+        NOW,
+    )
+    beliefs.ctx.latitude, beliefs.ctx.longitude = 51.5, -0.13
+    prompt = proposer.suggestion_context(set_id, "the sun on the window", NOW)
+    assert "<effect>" in prompt and "series: reading:sensor.hall" in prompt
+    assert "binary_sensor.back_door | unknown" in prompt  # in the same area as the effect
+    assert "reading:sensor.hall" in prompt.split("<series>")[1]
+    assert "location: latitude 51.5, longitude -0.13" in prompt
+    output = {"hypotheses": [proposal(title="Sun up", condition_kind="calendar", sun="up")], "notes": []}
+    proposer.admit_suggestion(set_id, "the sun on the window", output, NOW)
+    sun = by_title(beliefs, set_id)["Sun up"]
+    assert sun["condition"] == {"kind": "calendar", "sun": "up"} and sun["discovered_from"] is None
+
+
+def test_suggestion_endpoint(tmp_path):
+    scripted = Scripted(
+        {
+            "hypotheses": [proposal(title="Spring", condition_kind="calendar", months=[3, 4, 5])],
+            "notes": [],
+        }
+    )
+    with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
+        rt = c.app.state.runtime
+        rs = c.post(
+            "/v1/rival-sets",
+            json={
+                "title": "Birdsong",
+                "effect": {"kind": "series", "series": "template:1"},
+                "window_seconds": 3600,
+            },
+        ).json()
+        url = f"/v1/rival-sets/{rs['id']}/suggestions"
+        assert c.get("/v1/health").json()["calendar"] == {"day_length": False, "sun": False}
+        first = c.post(url, json={"text": "more birds in spring"})
+        assert first.status_code == 202
+        assert first.json() == {
+            "rival_set_id": rs["id"],
+            "note": {"source": "user", "text": "more birds in spring"},
+            "llm": "not_configured",
+        }
+        assert c.get(f"/v1/rival-sets/{rs['id']}").json()["notes"] == [
+            {"source": "user", "text": "more birds in spring"}
+        ]
+
+        rt.llm = llm.Limited(scripted, 6)
+        assert c.post(url, json={"text": "the birds sing in spring"}).json()["llm"] == "pending"
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            found = c.get(f"/v1/rival-sets/{rs['id']}").json()["hypotheses"]
+            if any(h["title"] == "Spring" for h in found):
+                break
+            time.sleep(0.05)
+        spring = next(h for h in found if h["title"] == "Spring")
+        assert spring["source"] == "user" and spring["condition"]["months"] == [3, 4, 5]
+        assert "<person_suggestion>\nthe birds sing in spring\n" in scripted.prompts[0]
+
+        assert c.post("/v1/rival-sets/999/suggestions", json={"text": "hello"}).status_code == 404
+        assert c.post(url, json={"text": ""}).status_code == 422
+        assert c.post(url, json={"text": "x" * 1001}).status_code == 422
+
+
+def test_llm_calendar_proposals_compile():
+    since, now = T0, NOW
+    fields = Proposer._compile(
+        proposal(condition_kind="calendar", months=[4, 5], weekdays=None, sun="up", series="ignored"),
+        set(),
+        set(),
+        since,
+        now,
+    )
+    assert fields["condition"] == {"kind": "calendar", "months": [4, 5], "sun": "up"}

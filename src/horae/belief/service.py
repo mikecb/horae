@@ -13,6 +13,7 @@ import numpy as np
 from horae import signals
 from horae.belief.evaluate import (
     MIN_SUPPORT,
+    MIN_SWITCHES,
     MIN_WINDOWS,
     Rival,
     autocorrelation_discount,
@@ -38,11 +39,19 @@ def _ts(iso: str) -> float:
 
 
 class Beliefs:
-    def __init__(self, events: EventStore, meta: MetaStore, bucket: int, history_days: int):
+    def __init__(
+        self,
+        events: EventStore,
+        meta: MetaStore,
+        bucket: int,
+        history_days: int,
+        latitude: float | None = None,
+        longitude: float | None = None,
+    ):
         self.meta = meta
         self.bucket = bucket
         self.history_days = history_days
-        self.ctx = signals.Context(events, meta, bucket)
+        self.ctx = signals.Context(events, meta, bucket, latitude, longitude)
         # Called after each test with the set id and the data the test used.
         self.on_evaluated: Callable[[int, dict[str, Any]], None] | None = None
 
@@ -92,6 +101,7 @@ class Beliefs:
             or (condition["kind"] == "anomaly" and condition.get("entity") == own.partition(":")[2])
         ):
             raise ValueError("a condition cannot be a reading of the effect itself")
+        signals.check_location(condition, self.ctx)
         found = _span(spec["discovered_from"]) if spec.get("discovered_from") else None
         if found and found not in rs["exclude"]:
             # Data that suggested a hypothesis must not also be used to confirm it.
@@ -176,6 +186,9 @@ class Beliefs:
         rivals: list[Rival] = []
         for h in rivals_rows:
             rival = Rival(h["id"], h["kind"], h["prior"], direction=h["direction"])
+            if h["kind"] == "cause" and h["condition"]["kind"] != "after":
+                # A change point switches once by definition: it is judged as one.
+                rival.min_switches = MIN_SWITCHES
             if h["kind"] == "cause":
                 held, _ = signals.evaluate(h["condition"], self.ctx, lo - reach, hi)
                 total = np.concatenate([[0], np.cumsum(held > 0)])
@@ -198,7 +211,14 @@ class Beliefs:
 
         def run(mask: np.ndarray):
             subset = [
-                Rival(r.id, r.kind, r.prior, None if r.condition is None else r.condition[mask], r.direction)
+                Rival(
+                    r.id,
+                    r.kind,
+                    r.prior,
+                    None if r.condition is None else r.condition[mask],
+                    r.direction,
+                    r.min_switches,
+                )
                 for r in rivals
             ]
             phase = None if day_phase is None else day_phase[mask]
@@ -249,7 +269,7 @@ class Beliefs:
         for h in rivals_rows:
             r = results[h["id"]]
             status = "testing"
-            if "untestable" in r.detail:
+            if "untestable" in r.detail or "too_slow" in r.detail:
                 status = "testing"  # the data cannot speak to it either way
             elif r.detail.get("overshadowed"):
                 status = "testing"  # redundant beside another hypothesis, not false

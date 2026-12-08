@@ -252,5 +252,11 @@ class RivalSetPatch(BaseModel):
     status: Literal["open", "closed"]
 
 
+class SuggestionIn(BaseModel):
+    """A person's idea about what moves the effect, in their own words."""
+
+    text: str = Field(min_length=3, max_length=1000)
+
+
 class HypothesisPatch(BaseModel):
     status: Literal["stale"] = Field(description="Retire a hypothesis. It is left out of later tests.")
