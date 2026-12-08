@@ -1,8 +1,9 @@
 # Horae: design
 
-Status: milestones 1 to 7 are built: stage 2 (approved actions) for switchable
-devices, with recommendations chosen against declared objectives; see the README.
-Milestone 8 (sites and roles) is built. Milestones 9 to 11 are proposals.
+Status: milestones 1 to 11 are built: stage 2 (approved actions) for switchable
+devices, with recommendations chosen against declared objectives, sites and roles,
+connectors, agents, and planning; see the README. Milestones 12 and 13 (long history
+and context) are proposals.
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -122,6 +123,7 @@ Embedded and single-node:
 - **Relational store** (SQLite) for entities, topology, hypotheses, evidence and the
   audit log.
 - Raw events age out on a retention policy. Hypotheses and their evidence are kept.
+  Hourly and daily summaries that outlive the raw events are proposed in 4.8.
 
 The stores sit behind an interface so a later version can swap in ClickHouse and
 Postgres without touching the pipeline.
@@ -260,6 +262,162 @@ As built: sites are named in an access file. The default site keeps the data
 directory as it was; each other site gets a directory beneath it. A site may override
 settings such as its syslog ports, which are off unless set, since two sites cannot
 listen on one port. Reference feeds are not built.
+
+### 4.8 Long history
+
+Status: proposal. Not built.
+
+Many causes have yearly cycles. Testing them needs years of history, and so does
+learning a yearly shape for detection. Today Horae keeps none: every series is
+computed on demand from raw events, and `HORAE_RETENTION_DAYS` deletes raw events
+outright. With retention on, a year of history is lost; with it off, raw logs grow
+without limit. Long history therefore needs summaries that outlive the raw events.
+
+**Tiers.** Every series is kept at three resolutions:
+
+| Tier | Resolution | Kept for (default) | Used for |
+|---|---|---|---|
+| Raw events | as received | `HORAE_RETENTION_DAYS` | detection, lagged and event-level hypotheses, log text |
+| Hourly | one hour (UTC) | 5 years (`HORAE_KEEP_HOURLY_DAYS`) | daily and weekly shape, hypotheses with windows of an hour or more, world models |
+| Daily | one local day | forever (`HORAE_KEEP_DAILY_DAYS`, 0) | yearly cycles, trends over years, hypotheses with windows of a day or more |
+
+Every series is rolled up, not a chosen few: what costs storage is raw data, not
+summaries. At about 600 series (readings, states and log templates), the hourly tier
+is about 5 million rows a year and the daily tier about 2 million rows over ten
+years. These are tens to a hundred MB a year at DuckDB's usual compression, to be
+measured on real data before the defaults are fixed. If they prove larger, a
+per-series setting can keep the hourly tier longer for some series and shorter for
+the rest.
+
+**What a bucket keeps.** Enough to build every coarser tier exactly, and to give the
+likelihoods in section 5 what they need without going back to raw events:
+
+- *Readings:* count, sum, sum of squares, minimum, maximum and the seconds covered.
+  These are the sufficient statistics of the normal model, and a mean weighted by
+  time follows from them. A quantile sketch is optional.
+- *States:* the seconds spent in each state, and the number of changes.
+- *Log templates:* the count per template. The text goes when the raw event goes.
+- *Context series* (4.9) are computed, so nothing is kept.
+
+Anomalies, hypotheses, evidence, decisions and the audit log are already kept
+indefinitely in the relational store and are not rolled up.
+
+**Reading across tiers.** A read picks the finest tier that covers the range and says
+which it used. A range is never stitched silently from two tiers. A rival set takes
+its tier from its window: one-day windows over five years read the daily tier.
+
+A condition that is finer than the tier cannot be evaluated there, such as "within
+ten minutes of a log line" on daily data. It is refused with that reason, not
+smeared. At daily resolution a state condition is read as the share of the day spent
+in the state, compared with a threshold, not as "held at some point".
+
+**Rules.**
+
+- Raw events are deleted only after they have been rolled up. Events that arrive
+  late, or by back-fill, cause the buckets they touch to be rebuilt while raw data
+  for them remains. After that, a bucket is final.
+- Rollup runs once a night through `Runtime.write`, off the ingest path, sized for the
+  NAS.
+- A local day needs the site's time zone. Today "local" means the host's zone, which
+  is wrong for a second site in another zone. Each site gets `HORAE_TIMEZONE`, next
+  to its latitude and longitude.
+- Over ten years, identities change. Home Assistant entities are renamed, and log
+  templates split or merge as the miner learns. An alias table maps an old series id
+  to the new one, so that a renamed sensor keeps its history.
+- Each site's tiers live in its own store (4.7).
+
+**Back-fill of summaries.** Many systems already keep long summaries. Home
+Assistant's recorder, for one, keeps hourly mean, minimum and maximum, and running
+sums for meters, indefinitely by default. A route for hourly summaries would let a
+connector fill the hourly tier directly, so a site can start with years of history
+instead of waiting for them. This is part of the connector contract, open to any
+connector with summarized history, not specific to Home Assistant.
+
+### 4.9 The outside world as context
+
+Status: the `calendar` condition is built (as built, below). The rest is a proposal.
+
+Much of what moves a system comes from outside it: the time of year, daylight, the
+day of the week, holidays, school terms, the weather, tariffs. None of these can be
+set, so they are never levers. Many are known in advance, and most repeat. Horae
+treats them as one layer, *context series*, that every stage reads in the same way.
+
+| Family | Examples | Source | Future known? |
+|---|---|---|---|
+| Astronomical | day length, solar elevation, minutes since sunrise | computed from time and the site's location | exactly |
+| Civil calendar | day of year, weekday, public holidays, clock changes | computed from time and the site's zone and locale | exactly |
+| Declared schedules | school terms, energy tariffs, collection days, absences | a connector | as far ahead as it is sent |
+| Weather and environment | outdoor temperature, rain, pollen | a connector, as readings | as a forecast |
+| Other systems | grid carbon intensity, prices | a connector | partly |
+
+Each context series is an ordinary series with a reserved prefix
+(`context:day_length`, `context:sun_elevation`, ...), so everything that takes a
+series takes one: `exceeds` conditions, world-model drivers, objectives. Each also
+carries:
+
+- whether its future is *known*, *forecast* or *unknown*;
+- its natural period: day, week or year.
+
+Computed families need no storage and are recomputed for any range. What is specific
+to a vendor or a source, such as a calendar service or a weather provider, stays in a
+connector, by the rule in 8.4. Context shared by many sites, such as weather, is the
+read-only reference feed of 4.7.
+
+**Use in each stage.**
+
+- *Hypotheses: as a cause.* A condition on a context series, such as day length
+  above 13 hours. The `calendar` condition becomes shorthand for these.
+- *Hypotheses: as a control.* A rival set can name the context it is to be held
+  steady under, generalizing the comparison within parts of the day (5.4). One that
+  says "the same part of the day and the same band of outdoor temperature" judges
+  "the heating causes the bill" like for like, instead of letting it ride on winter.
+- *Detection.* The part of a series that context explains is taken out, the rest is
+  forecast by whichever forecaster is in use, and the context part is added back.
+  This works for the baseline and TimesFM alike and needs nothing from the model
+  server. It is fitted from the daily tier (4.8) once a year or more exists. It is
+  judged by fewer anomalies raised by the season, with no loss of the faults
+  injected in replay.
+- *World models.* Context series whose future is known are drivers whose future
+  needs no forecast. Forecast ones need the connector to send the forecast. This is
+  how sun through windows enters a heating plan, for the fitted baseline and the
+  JEPA model alike (6.3).
+- *Objectives.* `when` already takes conditions, so an objective can hold only in term
+  time or only while the sun is down.
+- *Proposals.* The LLM is shown which context series exist. The statistical proposer
+  adds context candidates only if a measurement shows they do not raise false
+  discoveries.
+
+**Telling a yearly cause from a trend.** One year holds one spring, and one spring
+looks like any slow drift through the same weeks. No method removes that limit. The
+ways to work within it:
+
+1. *Prefer fast forms of slow causes.* "Minutes since sunrise" varies within every
+   day, so a dawn-chorus hypothesis is testable in weeks; "day length above 13 hours"
+   needs years. Outdoor temperature varies from day to day, so a mechanism stated
+   through it is testable long before one stated through the season. The proposer
+   and the LLM prompt should prefer these forms.
+2. *Use the shape, not just on and off.* Day length rises and then falls within a
+   year. An effect that follows it both ways is evidence against a monotone trend.
+   This needs conditions that are an amount (a dose), not only on or off.
+3. *Give the unlisted cause a smooth yearly form.* It then competes as a gentle trend,
+   not as a level for every six-hour stretch. A crude weekly version was tried and
+   lost too much power (5.4); a smooth form has far fewer parameters.
+4. *Carry prior knowledge in packs.* A pack may say that heating load usually depends
+   on outdoor temperature and day length. Packs are shared, versioned code, so this
+   respects 4.7, where learning across sites would not.
+
+A cause outside the system can never become interventional: nobody can hold the
+season fixed. It stays "associated with" for good.
+
+**As built.**
+
+- `calendar` conditions: months, weekdays, local hours, day length and sun up or
+  down. Day length and the sun come from NOAA's low-precision formulas, using
+  `HORAE_LATITUDE` and `HORAE_LONGITUDE`, which a site may set for itself.
+- A suggestion in words, which the LLM writes down as hypotheses (4.5).
+- The hold on slow conditions (5.4). Its threshold of 16 switches was measured with
+  hourly windows over 240 days. It must be measured again for daily windows over
+  years when the daily tier exists.
 
 ## 5. Bayesian core
 
@@ -1140,6 +1298,15 @@ Authentication is a bearer token per client.
 11. **Plan** (done, on synthetic data): the world-model interface with a fitted thermal baseline, planning over
     it, and the JEPA experiment against that baseline, per site from the start
     (section 6.5, step 3).
+12. **Long history** (proposal): hourly and daily tiers kept after raw events go, a time
+    zone per site, safe retention, aliases for renamed series, and a route for a
+    connector to back-fill hourly summaries (section 4.8). Then the 16-switch hold is
+    measured again on daily windows over years.
+13. **Context** (proposal, after 12): context series computed from time and location,
+    used first as world-model drivers; declared schedules sent by connectors; context
+    as a control and a smooth yearly rival in hypothesis tests; detection with the
+    context part taken out. Each statistical step needs its known-answer test and
+    measured false-positive rate (section 4.9).
 
 ## 12. Risks
 
@@ -1157,6 +1324,9 @@ Authentication is a bearer token per client.
 | Serving a stated objective harms an unstated one | Objectives rank but never permit: levers, caps, approval and rollback apply regardless. |
 | A budget is protected at the cost of something that matters more | Objectives are ranked, limits first, and a limit overrides every budget. |
 | An action causes harm | Declared actions only, rollback required, per-action autonomy, kill switch. |
+| A season is taken for a cause, or a cause for a season | Slow conditions are held back until they repeat (5.4); context can be held steady as a control; a cause outside the system is never more than associated (4.9). |
+| Long history outgrows the NAS | Raw events age out; summaries are small and measured before defaults are fixed; the hourly tier's length is a setting (4.8). |
+| Summaries silently lose detail a test needs | A read names its tier; a condition finer than the tier is refused, not smeared (4.8). |
 
 ## 13. Open questions
 
@@ -1175,6 +1345,15 @@ data:
    person would choose, or do sites end up setting an explicit order anyway?
 6. Should the order be allowed to change with circumstances, such as nobody being
    home?
+
+For long history and context (sections 4.8 and 4.9):
+
+7. Are hourly and daily tiers enough, or do some series need a weekly or monthly tier
+   to stay cheap over decades?
+8. How many switches does a slow condition need with daily windows over years, and
+   does a smooth yearly rival let that number come down?
+9. Is taking the context part out before forecasting enough for detection, or does
+   TimesFM do better given context directly, where its version supports that?
 
 ## 14. Prior work consulted
 
