@@ -244,8 +244,11 @@ def _now() -> str:
 
 class MetaStore:
     """SQLite, in write-ahead mode. Writes share one connection, one at a
-    time. Reads use a connection of their own per thread, so they never wait
-    for a write to finish: each sees the store as it was last committed."""
+    time. Reads borrow a connection of their own from a pool, so they never
+    wait for a write to finish: each sees the store as it was last committed.
+    The pool holds as many connections as reads have run at once, not one per
+    thread: the API's worker threads come and go, and a connection kept for
+    each would hold its files open until the process ran out of them."""
 
     def __init__(self, path: Path | str):
         self._path = str(path)
@@ -255,8 +258,8 @@ class MetaStore:
         # An in-memory store exists only in its one connection, so it is read
         # through that connection, under the lock, like a write.
         self._shared = self._path in (":memory:", "") or self._path.startswith("file::memory:")
-        self._local = threading.local()
         self._readers: list[sqlite3.Connection] = []
+        self._idle: list[sqlite3.Connection] = []
         self._readers_lock = threading.Lock()
         # Told about each change a client may want to hear of, as (event, data).
         self.listener: Callable[[str, dict[str, Any]], None] | None = None
@@ -278,6 +281,7 @@ class MetaStore:
             for conn in self._readers:
                 conn.close()
             self._readers.clear()
+            self._idle.clear()
         self._conn.close()
 
     @contextmanager
@@ -287,15 +291,19 @@ class MetaStore:
             with self._reading() as conn:
                 yield self._conn
             return
-        conn = getattr(self._local, "conn", None)
+        with self._readers_lock:
+            conn = self._idle.pop() if self._idle else None
         if conn is None:
             conn = sqlite3.connect(self._path, check_same_thread=False, timeout=30)
             conn.row_factory = sqlite3.Row
             conn.execute("PRAGMA query_only = ON")
-            self._local.conn = conn
             with self._readers_lock:
                 self._readers.append(conn)
-        yield conn
+        try:
+            yield conn
+        finally:
+            with self._readers_lock:
+                self._idle.append(conn)
 
     def emit(self, event: str, **data: Any) -> None:
         if self.listener:
