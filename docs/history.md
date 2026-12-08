@@ -54,6 +54,31 @@ rolled up from raw events, `summary` if it was sent as one. A reading also has
 in each, and `count`, the number of changes. Without `resolution`, the series is
 read from raw events on the bucket grid, as detection sees it.
 
+Rival sets whose windows are whole days are tested on the daily summaries, so
+hypotheses can be tested over years. See [Hypotheses](hypotheses.md#over-years).
+
+## Renamed entities
+
+Over years, entities are renamed. When one is, a connector (or a person, with the
+`ingest` role) tells Horae:
+
+```json
+POST /v1/aliases
+{"old": "sensor.boiler_temperature", "new": "sensor.heater_temperature"}
+```
+
+- Its history moves to the new id: raw events, hourly and daily summaries. Hours that
+  still have raw events are summarized again from them. Older summaries are added
+  together, so an hour in which both ids reported counts both.
+- Events still sent under the old id are stored under the new one.
+- Hypotheses, objectives and series reads that name the old id read the new one.
+- Renaming in turn is followed: if `a` became `b` and `b` becomes `c`, `a` is now `c`.
+  Renaming an id back to one of its former names is refused (409).
+- It cannot be undone, so it is written in the audit log. `GET /v1/aliases` lists
+  every former id and the id it goes by now.
+- The old entity's own record and relations stay until they are deleted
+  (`DELETE /v1/entities/{id}`). Log templates are not aliased.
+
 ## Sending years of history
 
 Many systems already keep long summaries. A connector can send them to

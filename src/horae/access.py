@@ -33,6 +33,7 @@ ROUTE_ROLES: dict[tuple[str, str], str | tuple[str, ...]] = {
     ("POST", "/v1/events"): "ingest",
     ("POST", "/v1/backfill"): "ingest",
     ("POST", "/v1/summaries"): "ingest",
+    ("POST", "/v1/aliases"): "ingest",
     ("POST", "/v1/entities"): "ingest",
     ("DELETE", "/v1/entities/{entity_id:path}"): "ingest",
     ("POST", "/v1/relations"): "ingest",

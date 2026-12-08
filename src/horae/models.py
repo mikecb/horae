@@ -198,6 +198,17 @@ class SummaryIn(BaseModel):
         return self
 
 
+class AliasIn(BaseModel):
+    old: str = Field(min_length=1, max_length=255, description="The entity id it went by.")
+    new: str = Field(min_length=1, max_length=255, description="The entity id it goes by now.")
+
+    @model_validator(mode="after")
+    def _check(self) -> AliasIn:
+        if self.old == self.new:
+            raise ValueError("old and new must differ")
+        return self
+
+
 class SummaryBatch(BaseModel):
     resolution: Literal["hour"] = "hour"
     summaries: list[SummaryIn] = Field(max_length=MAX_BATCH)

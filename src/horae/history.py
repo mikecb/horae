@@ -82,9 +82,34 @@ class History:
         """When bucket ``b`` of a tier begins, in UTC."""
         if tier == "hourly":
             return datetime.fromtimestamp(b * HOUR, UTC)
-        # The first hour whose middle falls in local day b.
-        guess = np.arange(b * 24 - 30, b * 24 + 30)
-        return datetime.fromtimestamp(int(guess[np.argmax(self.day_of(guess) >= b)]) * HOUR, UTC)
+        return datetime.fromtimestamp(int(self.day_starts(b, b)[0]), UTC)
+
+    def day_starts(self, lo: int, hi: int) -> np.ndarray:
+        """When each local day lo..hi (both included) begins, in UTC seconds: the
+        first hour whose middle falls in it."""
+        hours = np.arange(lo * 24 - 30, (hi + 1) * 24 + 30, dtype=np.int64)
+        return hours[np.searchsorted(self.day_of(hours), np.arange(lo, hi + 1))] * HOUR
+
+    def first_day_from(self, at: float) -> int:
+        """The first local day that begins at or after ``at`` (UTC seconds)."""
+        day = int(self.day_of(np.array([int(at) // HOUR]))[0])
+        return day if self.day_starts(day, day)[0] >= at else day + 1
+
+    def days_done_by(self, at: float) -> int:
+        """The first local day not wholly rolled up by ``at``: every day before
+        it is complete in the daily tier."""
+        cursor = self._mark("cursor")
+        if cursor is None:
+            return -(2**40)
+        return int(self.day_of(np.array([min(int(at) // HOUR, cursor)]))[0])
+
+    def day_rows(self, series: str, lo: int, hi: int) -> list[tuple]:
+        """The daily rows of a series for days [lo, hi): (day, state, n, total,
+        lo, hi, seconds)."""
+        return self.events.conn.execute(
+            "SELECT b, state, n, total, lo, hi, seconds FROM daily WHERE series = ? AND b >= ? AND b < ?",
+            [series, lo, hi],
+        ).fetchall()
 
     # Rolling up
 
@@ -157,7 +182,11 @@ class History:
                       AND time >= ? AND time < ?
                 ),
                 stretches AS (
-                    SELECT entity, state, inside, greatest(t, {lo * HOUR}) AS a,
+                    SELECT entity, state,
+                           -- Entered only when the state differs from the one before.
+                           inside AND state IS DISTINCT FROM lag(state) OVER (PARTITION BY entity ORDER BY t)
+                               AS inside,
+                           greatest(t, {lo * HOUR}) AS a,
                            least(coalesce(lead(t) OVER (PARTITION BY entity ORDER BY t), {hi * HOUR}),
                                  {hi * HOUR}) AS z
                     FROM changes
@@ -253,6 +282,39 @@ class History:
         ).fetchone()[0]
         self._rebuild_days(np.unique(self.day_of(np.asarray(b, dtype=np.int64))))
         return {"stored": int(stored), "skipped": sent - int(stored)}
+
+    # Renamed entities
+
+    def rename(self, old: str, new: str) -> dict[str, int]:
+        """Merge an entity's history under a new id: its raw events, and its
+        hourly and daily rows. Hours that still have raw events are rebuilt
+        from them; older rows are added together, so an hour in which both
+        names reported counts both."""
+        cur = self.events.conn
+        first = cur.execute("SELECT min(epoch(time)) FROM events WHERE entity = ?", [old]).fetchone()[0]
+        moved = cur.execute("UPDATE events SET entity = ? WHERE entity = ?", [new, old]).fetchone()[0]
+        merged = 0
+        for tier in STEPS:
+            for prefix in ("reading:", "state:"):
+                a, b = prefix + old, prefix + new
+                if not cur.execute(f"SELECT count(*) FROM {tier} WHERE series = ?", [a]).fetchone()[0]:
+                    continue
+                cur.execute(
+                    f"""CREATE OR REPLACE TEMP TABLE merging AS
+                        SELECT ? AS series, state, b, sum(n) AS n, sum(total) AS total,
+                               sum(total_sq) AS total_sq, min(lo) AS lo, max(hi) AS hi,
+                               sum(seconds) AS seconds, max(origin) AS origin
+                        FROM {tier} WHERE series IN (?, ?) GROUP BY state, b""",
+                    [b, a, b],
+                )
+                merged += cur.execute(f"DELETE FROM {tier} WHERE series = ?", [a]).fetchone()[0]
+                cur.execute(f"DELETE FROM {tier} WHERE series = ?", [b])
+                cur.execute(f"INSERT INTO {tier} SELECT * FROM merging")
+                cur.execute("DROP TABLE merging")
+        cursor = self._mark("cursor")
+        if first is not None and cursor is not None:
+            self._set("cursor", min(cursor, int(first) // HOUR))
+        return {"events": int(moved), "summaries": merged}
 
     # Keeping within bounds
 

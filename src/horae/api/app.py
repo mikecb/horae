@@ -37,6 +37,7 @@ from horae.config import Settings
 from horae.connectors import PARTS, ConnectorIn
 from horae.forecast import FallbackForecaster
 from horae.models import (
+    AliasIn,
     Anomaly,
     BackfillBatch,
     Count,
@@ -61,7 +62,7 @@ from horae.models import (
 from horae.objectives import Objective, ObjectiveIn
 from horae.operations import OPERATIONS
 from horae.runtime import Runtime
-from horae.series import bucket_time, load_frame
+from horae.series import bucket_time, current_id, load_frame
 from horae.stream import MAX_SUBSCRIBERS
 from horae.world import NotFitted
 from horae.world.service import ScheduleIn, WorldModelIn
@@ -184,6 +185,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         events; where raw events exist, those win. Safe to repeat."""
         rows = [s.model_dump() for s in batch.summaries]
         return await rt.write(rt.history.add_summaries, rows)
+
+    @v1.post("/aliases", tags=["ingest"])
+    async def post_alias(body: AliasIn, rt: Rt, actor: Actor) -> dict[str, Any]:
+        """Record that an entity has been renamed. Its history, raw and summarized,
+        moves to the new id, and events still sent under the old id are stored
+        under the new. It cannot be undone, so it is written in the audit log."""
+        try:
+            return await rt.rename_entity(body.old, body.new, actor)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
+
+    @v1.get("/aliases", tags=["ingest"])
+    def get_aliases(rt: Rt) -> list[dict[str, Any]]:
+        """Every former entity id and the id it goes by now."""
+        return rt.meta.list_aliases()
 
     @v1.get("/events", response_model=EventPage, tags=["events"])
     async def get_events(
@@ -326,7 +342,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ),
         ] = "bucket",
     ) -> SeriesData:
-        """One series on its bucket grid, or from the hourly or daily summaries."""
+        """One series on its bucket grid, or from the hourly or daily summaries.
+        A renamed entity's old id reads its history under the new one."""
+        series_id = current_id(series_id, rt.pipeline.aliases)
         end = to_utc(until) if until else datetime.now(UTC)
         if resolution != "bucket":
             step = 3600 if resolution == "hourly" else 86400

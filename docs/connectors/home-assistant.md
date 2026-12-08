@@ -67,6 +67,10 @@ which keep a running `sum` rather than a mean, are not sent this way. Horae keep
 these hours for `HORAE_KEEP_HOURLY_DAYS` and their days for longer, so send no
 further back than that. It is safe to resend, so the service can resume.
 
+When an entity is renamed in the entity registry (`entity_registry_updated` with
+`action: update` and an `old_entity_id`), send `POST /v1/aliases` with the old and new
+ids, so the entity keeps its history in Horae.
+
 ## What to show
 
 - A binary sensor for whether Horae is reachable; a sensor counting open anomalies.

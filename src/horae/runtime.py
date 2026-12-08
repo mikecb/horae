@@ -94,6 +94,7 @@ class Runtime:
             settings.latitude,
             settings.longitude,
             self.zone,
+            self.history,
         )
         self._believe: asyncio.Task | None = None
         packs_dir = Path(settings.packs_dir) if settings.packs_dir else None
@@ -153,6 +154,19 @@ class Runtime:
 
     async def ingest(self, batch: list[EventIn], **kwargs: Any) -> IngestResult:
         return await self.write(self.pipeline.ingest, batch, **kwargs)
+
+    async def rename_entity(self, old: str, new: str, actor: str = "system") -> dict[str, Any]:
+        """Record that an entity now goes by another id, and move its history
+        there. Events that still arrive under the old id are stored under the new."""
+
+        def rename() -> dict[str, Any]:
+            final = self.meta.add_alias(old, new)
+            self.pipeline.aliases = self.meta.aliases()
+            moved = self.history.rename(old, final)
+            self.meta.audit(actor, "renamed", detail={"old": old, "new": final, **moved})
+            return {"old": old, "new": final, **moved}
+
+        return await self.write(rename)
 
     async def start(self) -> None:
         s = self.settings

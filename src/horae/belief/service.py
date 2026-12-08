@@ -21,6 +21,7 @@ from horae.belief.evaluate import (
     enough_support,
 )
 from horae.belief.likelihood import FAMILIES
+from horae.history import DAY, History
 from horae.series import bucket_time, local_times
 from horae.store import EventStore, MetaStore
 
@@ -48,8 +49,12 @@ class Beliefs:
         latitude: float | None = None,
         longitude: float | None = None,
         zone: tzinfo | None = None,
+        history: History | None = None,
     ):
         self.meta = meta
+        # With long history, a set whose window is whole days is tested on the
+        # daily summaries, so it can reach back years.
+        self.history = history
         self.bucket = bucket
         self.history_days = history_days
         self.ctx = signals.Context(events, meta, bucket, latitude, longitude, zone)
@@ -66,6 +71,10 @@ class Beliefs:
         until = spec.get("until")
         if until and until <= since:
             raise ValueError("until must be after since")
+        if self._daily(spec["window_seconds"]):
+            why = signals.daily_refusal(spec["effect"], as_effect=True)
+            if why:
+                raise ValueError(f"windows of whole days are tested on daily summaries: {why}")
         set_id = self.meta.insert_rival_set(
             {
                 "title": spec["title"],
@@ -103,6 +112,10 @@ class Beliefs:
         ):
             raise ValueError("a condition cannot be a reading of the effect itself")
         signals.check_location(condition, self.ctx)
+        if self._daily(rs["window_seconds"]):
+            why = signals.daily_refusal(condition, as_effect=False)
+            if why:
+                raise ValueError(f"windows of whole days are tested on daily summaries: {why}")
         found = _span(spec["discovered_from"]) if spec.get("discovered_from") else None
         if found and found not in rs["exclude"]:
             # Data that suggested a hypothesis must not also be used to confirm it.
@@ -130,6 +143,9 @@ class Beliefs:
                 self.meta.update_hypothesis(h["id"], {"prior": 1.0 / len(offered)})
         return new_id
 
+    def _daily(self, window_seconds: int) -> bool:
+        return self.history is not None and window_seconds % DAY == 0
+
     def describe(self, set_id: int) -> dict[str, Any] | None:
         rs = self.meta.get_rival_set(set_id)
         if rs is None:
@@ -148,33 +164,63 @@ class Beliefs:
         if rs is None:
             raise KeyError(set_id)
         rivals_rows = [h for h in self.meta.list_hypotheses(rival_set_id=set_id) if h["status"] != "stale"]
-        bucket, width = self.bucket, rs["window_seconds"] // self.bucket
-
-        # Whole windows inside [since, until), aligned to the clock.
         end = _ts(rs["until"]) if rs["until"] else now.timestamp() - 60
-        lo = math.ceil(_ts(rs["since"]) / bucket / width) * width
-        hi = int(end // bucket) // width * width
+        daily = self._daily(rs["window_seconds"])
+        if daily:
+            # The grid is the site's local days, read from the daily summaries.
+            history = self.history
+            assert history is not None
+            while True:  # bring the summaries up to date first
+                done = history.roll_up(now)
+                if not done["hours"] or not done["behind"]:
+                    break
+            bucket, width = DAY, rs["window_seconds"] // DAY
+            lo = math.ceil(history.first_day_from(_ts(rs["since"])) / width) * width
+            hi = min(history.days_done_by(end), history.days_done_by(now.timestamp())) // width * width
+
+            def read(spec: dict[str, Any], a: int, b: int, effect: bool = False) -> tuple[np.ndarray, str]:
+                return signals.evaluate_daily(spec, self.ctx, history, a, b, as_effect=effect)
+        else:
+            # Whole windows inside [since, until), aligned to the clock.
+            bucket, width = self.bucket, rs["window_seconds"] // self.bucket
+            lo = math.ceil(_ts(rs["since"]) / bucket / width) * width
+            hi = int(end // bucket) // width * width
+
+            def read(spec: dict[str, Any], a: int, b: int, effect: bool = False) -> tuple[np.ndarray, str]:
+                return signals.evaluate(spec, self.ctx, a, b)
+
         if hi - lo < width:
             raise ValueError("the range holds no complete window yet")
         if hi - lo > MAX_BUCKETS:
             raise ValueError("the range is too long for this window size")
         count = (hi - lo) // width
-        starts = (lo + np.arange(count) * width) * bucket
+        if daily:
+            edges = history.day_starts(lo, hi)
+            starts = edges[: hi - lo : width].astype(float)
+            covered = (
+                datetime.fromtimestamp(int(edges[0]), UTC),
+                datetime.fromtimestamp(int(edges[-1]), UTC),
+            )
+        else:
+            starts = (lo + np.arange(count) * width) * bucket
+            covered = (bucket_time(lo, bucket), bucket_time(hi, bucket))
 
-        # The effect, one value per window. One extra bucket in front lets an
-        # on/off effect be counted when it begins, not for as long as it lasts.
-        raw, kind = signals.evaluate(rs["effect"], self.ctx, lo - 1, hi)
+        # The effect, one value per window. An on/off effect is counted when it
+        # begins, not for as long as it lasts: on buckets, one extra bucket in
+        # front shows where it began; the daily summaries say so themselves.
+        front = 0 if daily else 1
+        raw, kind = read(rs["effect"], lo - front, hi, effect=True)
         if kind == "bool":
-            began = raw[1:] & ~raw[:-1]
+            began = raw if daily else raw[1:] & ~raw[:-1]
             y = began.reshape(count, width).any(axis=1)
             valid = np.ones(count, dtype=bool)
         elif kind == "count":
-            y = raw[1:].reshape(count, width).sum(axis=1)
+            y = raw[front:].reshape(count, width).sum(axis=1)
             valid = np.ones(count, dtype=bool)
         else:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", RuntimeWarning)
-                y = np.nanmean(raw[1:].reshape(count, width), axis=1)
+                y = np.nanmean(raw[front:].reshape(count, width), axis=1)
             valid = np.isfinite(y)
         for span in rs["exclude"]:
             valid &= ~((starts < _ts(span["until"])) & (starts + rs["window_seconds"] > _ts(span["since"])))
@@ -191,7 +237,7 @@ class Beliefs:
                 # A change point switches once by definition: it is judged as one.
                 rival.min_switches = MIN_SWITCHES
             if h["kind"] == "cause":
-                held, _ = signals.evaluate(h["condition"], self.ctx, lo - reach, hi)
+                held, _ = read(h["condition"], lo - reach, hi)
                 total = np.concatenate([[0], np.cumsum(held > 0)])
                 near = h["lag_min_seconds"] // bucket
                 far = math.ceil(h["lag_max_seconds"] / bucket)
@@ -201,10 +247,21 @@ class Beliefs:
                 rival.condition = (total[np.maximum(a, b)] - total[a]) > 0
             rivals.append(rival)
 
-        local = local_times(lo, hi, bucket, self.ctx.zone)[::width]
-        stratified = rs["stratify"] == "time_of_day" and rs["window_seconds"] < BLOCK
-        strata = (local % 86400) // BLOCK if stratified else np.zeros(count, dtype=np.int64)
-        stretch = BLOCK if stratified else 86400
+        if daily:
+            local = (lo + np.arange(count, dtype=np.int64) * width) * DAY
+        else:
+            local = local_times(lo, hi, bucket, self.ctx.zone)[::width]
+        if daily:
+            # Over years, anything with a yearly cycle passes for a cause that
+            # follows the seasons: windows are compared within the same month.
+            stratified = "time_of_year" if rs["stratify"] != "none" else None
+            month = local.astype("datetime64[s]").astype("datetime64[M]").astype(np.int64) % 12
+            strata = month if stratified else np.zeros(count, dtype=np.int64)
+        else:
+            stratified = "time_of_day" if rs["stratify"] != "none" and rs["window_seconds"] < BLOCK else None
+            strata = (local % 86400) // BLOCK if stratified else np.zeros(count, dtype=np.int64)
+        clock = "time of year" if daily else "time of day"
+        stretch = BLOCK if stratified == "time_of_day" else 86400
         if rs["window_seconds"] >= stretch:
             stretch = 7 * rs["window_seconds"]
         cells = local // stretch
@@ -223,7 +280,7 @@ class Beliefs:
                 for r in rivals
             ]
             phase = None if day_phase is None else day_phase[mask]
-            return compare(y[mask].astype(float), kind, subset, strata[mask], cells[mask], phase)
+            return compare(y[mask].astype(float), kind, subset, strata[mask], cells[mask], phase, clock=clock)
 
         results, facts = run(valid)
 
@@ -248,10 +305,12 @@ class Beliefs:
             "test": "history",
             # Watching what happened shows association. Only an intervention shows cause.
             "mode": "observational",
-            "since": bucket_time(lo, bucket).isoformat(),
-            "until": bucket_time(hi, bucket).isoformat(),
+            "since": covered[0].isoformat(),
+            "until": covered[1].isoformat(),
+            # bucket: from raw events. daily: from the daily summaries (4.8).
+            "resolution": "daily" if daily else "bucket",
             "window_seconds": rs["window_seconds"],
-            "stratified_by": "time_of_day" if stratified else None,
+            "stratified_by": stratified,
             "excluded_windows": int(count - valid.sum()),
             **facts,
             "results": {

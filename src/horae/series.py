@@ -20,6 +20,15 @@ def bucket_time(b: int, bucket: int) -> datetime:
     return datetime.fromtimestamp(b * bucket, UTC)
 
 
+def current_id(series_id: str, aliases: dict[str, str]) -> str:
+    """A series id with a renamed entity given its current id: reading:<entity>
+    and state:<entity> follow the entity's aliases."""
+    kind, sep, entity = series_id.partition(":")
+    if sep and kind in ("reading", "state") and entity in aliases:
+        return f"{kind}:{aliases[entity]}"
+    return series_id
+
+
 def zone(name: str) -> tzinfo | None:
     """The time zone a site lives by: an IANA name, or "" for the host's own."""
     if not name:

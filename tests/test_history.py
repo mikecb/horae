@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+import numpy as np
 import pytest
 
 from conftest import AUTH, make_settings
@@ -276,3 +277,218 @@ def test_the_runtime_rolls_up_and_applies_retention(tmp_path):
             params={"resolution": "daily", "since": (old - timedelta(days=1)).isoformat()},
         )
         assert sum(p["count"] for p in r.json()["points"]) == 3
+
+
+def test_a_renamed_entity_keeps_its_history(store):
+    h = History(store, None)
+    # Old hours, rolled up and then purged of raw events; later hours under both names.
+    store.insert([ev(T0 + timedelta(hours=k), "sensor.old", value=1.0) for k in range(48)], dedupe=False)
+    roll_all(h, T0 + timedelta(hours=48))
+    h.purge_raw(T0 + timedelta(days=1))
+    later = [ev(T0 + timedelta(hours=48 + k), "sensor.old", value=1.0) for k in range(5)]
+    later += [ev(T0 + timedelta(hours=53 + k), "sensor.new", value=3.0) for k in range(5)]
+    store.insert(later, dedupe=False)
+    roll_all(h, T0 + timedelta(hours=60))
+
+    moved = h.rename("sensor.old", "sensor.new")
+    assert moved["events"] == 24 + 5  # the raw events left of the old name
+    roll_all(h, T0 + timedelta(hours=60))
+    hours = h.read("reading:sensor.new", "hourly", T0, T0 + timedelta(hours=58))
+    assert len(hours) == 58
+    assert h.read("reading:sensor.old", "hourly", T0, T0 + timedelta(hours=58)) == []
+    days = h.read("reading:sensor.new", "daily", T0, T0 + timedelta(days=3))
+    assert [d["count"] for d in days] == [24, 24, 10]
+
+
+def test_aliases_follow_through(tmp_path):
+    from horae.store import MetaStore
+
+    meta = MetaStore(tmp_path / "m.sqlite")
+    assert meta.add_alias("sensor.a", "sensor.b") == "sensor.b"
+    assert meta.add_alias("sensor.b", "sensor.c") == "sensor.c"
+    assert meta.aliases() == {"sensor.a": "sensor.c", "sensor.b": "sensor.c"}
+    assert meta.add_alias("sensor.x", "sensor.a") == "sensor.c"  # follows a to its current name
+    with pytest.raises(ValueError):
+        meta.add_alias("sensor.c", "sensor.a")  # a cycle
+    with pytest.raises(ValueError):
+        meta.add_alias("sensor.a", "sensor.d")  # already renamed
+    meta.close()
+
+
+def test_renaming_through_the_api(tmp_path):
+    from fastapi.testclient import TestClient
+
+    now = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+    old = [
+        {
+            "time": (now - timedelta(hours=5, minutes=m)).isoformat(),
+            "source": "t",
+            "entity": "sensor.old",
+            "value": 1.0,
+        }
+        for m in range(3)
+    ]
+    with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
+        c.post("/v1/events", json={"events": old})
+        r = c.post("/v1/aliases", json={"old": "sensor.old", "new": "sensor.new"})
+        assert r.status_code == 200 and r.json()["events"] == 3
+        assert c.post("/v1/aliases", json={"old": "sensor.new", "new": "sensor.old"}).status_code == 409
+        assert c.post("/v1/aliases", json={"old": "x", "new": "x"}).status_code == 422
+        # Still sent under the old id: stored under the new.
+        late = {**old[0], "time": (now - timedelta(hours=1)).isoformat()}
+        c.post("/v1/events", json={"events": [late]})
+        assert {e["entity"] for e in c.get("/v1/events").json()["events"]} == {"sensor.new"}
+        assert c.get("/v1/aliases").json()[0]["new"] == "sensor.new"
+        # The old series id reads the merged history.
+        r = c.get("/v1/series/reading:sensor.old", params={"since": (now - timedelta(hours=6)).isoformat()})
+        assert r.json()["id"] == "reading:sensor.new"
+        assert {p["value"] for p in r.json()["points"] if p["value"] is not None} == {1.0}
+        assert c.get("/v1/audit").json()[0]["event"] == "renamed"
+
+
+# Testing hypotheses on the daily summaries
+
+
+def _years_of_birdsong(store, years=4, seed=3):
+    """Hourly readings of birdsong for some years: louder on weekends, with a
+    yearly cycle and a slow drift of their own. A heater goes on and off in
+    stretches of days and has nothing to do with it."""
+    rng = np.random.default_rng(seed)
+    days = int(365.25 * years)
+    day = np.arange(days)
+    weekend = ((T0.timestamp() // 86400 + day + 3) % 7) >= 5
+    level = 10 + 2 * weekend + 3 * np.sin(2 * np.pi * day / 365.25) + np.cumsum(rng.normal(0, 0.02, days))
+    rows = [
+        ev(T0 + timedelta(days=int(d), hours=h), "sensor.birds", value=float(level[d] + rng.normal(0, 1)))
+        for d in day
+        for h in range(0, 24, 3)
+    ]
+    heater = np.repeat(rng.random(days // 5 + 1) < 0.5, 5)[:days]
+    changes = np.flatnonzero(np.diff(heater.astype(int), prepend=-1))
+    rows += [
+        ev(T0 + timedelta(days=int(d), hours=7), "switch.heater", state="on" if heater[d] else "off")
+        for d in changes
+    ]
+    store.insert(rows, dedupe=False)
+    return T0 + timedelta(days=days)
+
+
+def test_hypotheses_over_years_on_daily_summaries(store, tmp_path):
+    from horae.belief.service import Beliefs
+    from horae.store import MetaStore
+
+    end = _years_of_birdsong(store)
+    meta = MetaStore(tmp_path / "m.sqlite")
+    meta.add_alias("switch.boiler", "switch.heater")  # the heater's old name
+    history = History(store, None)
+    beliefs = Beliefs(store, meta, 300, 28, history=history)
+    no_lag = {"lag_min_seconds": 0, "lag_max_seconds": 0}
+    hypotheses = [
+        ("weekends", {"kind": "calendar", "weekdays": [5, 6]}),
+        ("spring", {"kind": "calendar", "months": [3, 4, 5]}),
+        ("Wednesdays", {"kind": "calendar", "weekdays": [2]}),
+        ("the heater", {"kind": "state", "entity": "switch.boiler", "state": "on"}),
+    ]
+    set_id = beliefs.create_set(
+        {
+            "title": "What makes the birds louder?",
+            "effect": {"kind": "series", "series": "reading:sensor.birds"},
+            "since": T0,
+            "until": end,
+            "window_seconds": 86400,
+            "stratify": "time_of_day",
+            "hypotheses": [{"title": t, "condition": c, **no_lag} for t, c in hypotheses],
+        }
+    )
+    evidence = beliefs.evaluate(set_id, now=end + timedelta(hours=2))
+    assert evidence["resolution"] == "daily" and evidence["stratified_by"] == "time_of_year"
+    assert evidence["windows"] >= 1400
+    found = {h["title"]: h for h in beliefs.describe(set_id)["hypotheses"]}
+    result = {t: evidence["results"][str(h["id"])] for t, h in found.items()}
+    assert found["weekends"]["status"] == "supported"
+    assert result["weekends"]["difference"] == pytest.approx(2, abs=0.3)
+    # The season cannot be told apart from anything else with a yearly cycle by watching.
+    assert result["spring"]["untestable"] == "condition only varies with the time of year"
+    assert found["spring"]["status"] == "testing"
+    assert found["Wednesdays"]["status"] != "supported"
+    # Read under its new name, and found to do nothing.
+    assert result["the heater"]["windows_condition_held"] > 300
+    assert found["the heater"]["status"] != "supported"
+
+    # What daily summaries cannot answer is refused when it is asked.
+    with pytest.raises(ValueError, match="finer than a day"):
+        beliefs.add_hypothesis(
+            set_id,
+            {"title": "mornings", "condition": {"kind": "calendar", "hour_from": 5, "hour_to": 9}, **no_lag},
+        )
+    with pytest.raises(ValueError, match="by template only"):
+        beliefs.add_hypothesis(
+            set_id, {"title": "errors", "condition": {"kind": "event", "contains": "error"}, **no_lag}
+        )
+    with pytest.raises(ValueError, match="begins to cross a limit"):
+        beliefs.create_set(
+            {
+                "title": "Too loud",
+                "effect": {"kind": "exceeds", "series": "reading:sensor.birds", "above": 14},
+                "window_seconds": 86400,
+                "stratify": "none",
+            }
+        )
+    meta.close()
+
+
+def test_a_state_counts_as_entered_only_when_it_changes(store):
+    rows = [
+        ev(T0 + timedelta(minutes=10), "switch.f", state="on"),
+        ev(T0 + timedelta(minutes=20), "switch.f", state="on"),  # the same state again
+        ev(T0 + timedelta(minutes=30), "switch.f", state="off"),
+        ev(T0 + timedelta(minutes=40), "switch.f", state="on"),
+    ]
+    store.insert(rows, dedupe=False)
+    h = History(store, None)
+    roll_all(h, T0 + timedelta(hours=2))
+    hour = h.read("state:switch.f", "hourly", T0, T0 + timedelta(hours=1))[0]
+    assert hour["states"] == {"on": 2400, "off": 600}
+    rows = h.day_rows("state:switch.f", 0, 10**6)
+    assert {state: entered for _, state, entered, *_ in rows} == {"on": 2, "off": 1}
+
+
+# How often a cause with no effect is called supported, on daily windows over years
+
+
+def _daily_false_positives(every: int, drift: float, yearly: float, runs: int, years: int = 5) -> float:
+    from horae.belief.evaluate import MIN_SWITCHES, Rival, compare, enough_support
+
+    days = int(365.25 * years)
+    day = np.arange(days)
+    month = (day % 365.25 / 30.44).astype(int)  # the strata the service uses
+    hits = 0
+    for seed in range(runs):
+        rng = np.random.default_rng(seed)
+        condition = ((day + rng.integers(0, every)) // every) % 2 == 1
+        level = np.cumsum(rng.normal(0, drift, days)) + yearly * np.sin(
+            2 * np.pi * (day / 365.25 + rng.uniform())
+        )
+        y = rng.poisson(20 * np.exp(level - level.mean())).astype(float)
+        rivals = [
+            Rival(0, "null"),
+            Rival(1, "catch_all"),
+            Rival(2, "cause", condition=condition, min_switches=MIN_SWITCHES),
+        ]
+        results, facts = compare(y, "count", rivals, month, day // 7, clock="time of year")
+        hits += results[2].posterior >= 0.9 and enough_support(results[2], facts["windows"])
+    return hits / runs
+
+
+@pytest.mark.parametrize("every", [182, 91, 30, 7])
+@pytest.mark.parametrize(("drift", "yearly"), [(0.003, 0.3), (0.03, 0.3)])
+def test_false_positive_rate_on_daily_windows(every, drift, yearly):
+    """Within the same month of the year, a condition with no effect is called
+    supported in at most 5% of runs, even when the effect has a yearly cycle of
+    its own. Without the months, a seasonal condition was called supported in
+    40% to 100% of such runs, however many years there were.
+
+    Measured but not asserted: at a drift of 0.01 a day, between these two, a
+    condition switching every 30 days is called supported in about 16% of runs
+    (10% for readings). See design 4.8."""
+    assert _daily_false_positives(every, drift, yearly, runs=100) <= 0.05

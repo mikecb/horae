@@ -55,7 +55,7 @@ condition names such a cause. Every field given must hold at once:
 {"title": "Long days", "condition": {"kind": "calendar", "daylight_above": 13}, "direction": "increases"}
 ```
 
-Local means the zone of the machine Horae runs on. A condition on day length or the
+Local means the site's time zone, `HORAE_TIMEZONE` (the machine's own zone if unset). A condition on day length or the
 sun is refused until the site's location is set ([configuration](configuration.md)).
 
 Two limits follow from what history can show:
@@ -67,9 +67,12 @@ Two limits follow from what history can show:
   slow drift that happened to run through the spring. A condition that changed fewer
   than 16 times in the tested range is never called supported or refuted: it stays at
   `testing`, its probability is still shown, and its evidence says `too_slow` with how
-  often it changed. A weekday changes often enough within weeks; months and day length
-  need years of history. This hold applies to every condition except `after`, which
-  claims a single change by definition.
+  often it changed. A weekday changes often enough within weeks. This hold applies to
+  every condition except `after`, which claims a single change by definition.
+- **A season alone cannot be told from any other yearly cycle.** Windows of whole days
+  are compared within the same month of the year (below), so a condition on months or
+  day length alone is reported there as untestable: watching cannot tell "in spring"
+  from anything else that rises and falls once a year. Its probability is still shown.
 
 Like every observational result, a calendar cause can only ever be called associated.
 Nobody can hold the season fixed to test it, so no test is recommended for one.
@@ -93,7 +96,8 @@ How to read the results:
 - **Time of day is controlled for.** Windows are compared only with others in the same
   part of the day, so a condition that merely follows the clock cannot take credit
   for a daily rhythm. One that only ever varies with the clock is reported as
-  untestable.
+  untestable. Windows of whole days are compared within the same month of the year
+  instead (`stratified_by` says which), for the same reason with yearly rhythms.
 - **Supported needs repetition.** A hypothesis is only marked supported at 90%
   probability and after its condition held in at least three windows with the effect.
   A single coincidence in time stays at `testing`, however well it fits.
@@ -114,6 +118,29 @@ effect with a daily rhythm, a false cause reached 90% in at most 1% of cases for
 readings and on/off effects, and in up to 3% for counts with strong hidden
 autocorrelation. A real cause of moderate size was found in 61% to 99% of cases,
 least often when the effect was itself strongly autocorrelated.
+
+### Over years
+
+A rival set whose `window_seconds` is a whole number of days is tested on the
+[daily summaries](history.md), so `since` can reach back as far as they go, years if
+the site has them. Its evidence says `"resolution": "daily"`. Days are the site's
+local days, and only days already summarized are used.
+
+On days, a condition is held if it held at some point that day, as it is on finer
+windows. What daily summaries do not keep is refused when the hypothesis is added,
+with the reason:
+
+- a calendar condition on hours of the day or on the sun;
+- an event condition other than a log template alone (`template_id`);
+- a limit (`exceeds`) on a log template's count, and, as the effect, a reading
+  crossing a limit: when it began is not kept. Test the reading itself (`series`)
+  instead.
+
+Lags are counted in whole days: a lag of up to a few hours reaches back to the day
+before.
+
+A hypothesis about an entity that has since been renamed reads its history under the
+new name ([aliases](history.md#renamed-entities)).
 
 ## Proposing hypotheses
 
