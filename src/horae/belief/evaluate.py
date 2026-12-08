@@ -29,6 +29,13 @@ DIRECTION_SAMPLES = 4000
 # before it can be called supported.
 MIN_SUPPORT = 3
 MIN_WINDOWS = 24
+# A condition that changes slowly, such as a season, cannot be told apart from
+# any slow drift in the effect: one spring looks like one trend. So it is not
+# called supported or refuted until it has switched on or off this many times.
+# Measured on drifting null data (tests/test_calendar.py): at 16 switches, a
+# condition with no effect is called supported in under 5% of runs; at 1 switch
+# (a single season), in about half of them.
+MIN_SWITCHES = 16
 
 
 @dataclass
@@ -38,6 +45,7 @@ class Rival:
     prior: float = 1.0
     condition: np.ndarray | None = None  # [N] bool, for causes
     direction: str | None = None  # increases | decreases
+    min_switches: int = 0  # how often the condition must change before it can be judged
 
 
 @dataclass
@@ -261,13 +269,21 @@ def _joint(y, family, members: list[Rival], stratum: np.ndarray, rng) -> tuple[f
             # The condition follows the clock exactly, so its effect cannot be
             # told apart from the time of day.
             detail["untestable"] = "condition only varies with the time of day"
+        else:
+            switches = int(np.count_nonzero(held[1:] != held[:-1]))
+            if switches < rival.min_switches:
+                detail["switches"] = switches
+                detail["too_slow"] = (
+                    f"the condition changed {switches} times in the range; it must change "
+                    f"{rival.min_switches} times before it can be told apart from a slow trend"
+                )
     return float(total), detail
 
 
 def enough_support(result: Result, windows: int) -> bool:
     """Whether a cause has been seen often enough to be called supported."""
     d = result.detail
-    if windows < MIN_WINDOWS or "untestable" in d:
+    if windows < MIN_WINDOWS or "untestable" in d or "too_slow" in d:
         return False
     if min(d.get("windows_condition_held", 0), d.get("windows_condition_not_held", 0)) < MIN_SUPPORT:
         return False

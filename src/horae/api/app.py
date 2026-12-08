@@ -31,6 +31,7 @@ from horae.belief.models import (
     RivalSet,
     RivalSetIn,
     RivalSetPatch,
+    SuggestionIn,
 )
 from horae.config import Settings
 from horae.connectors import PARTS, ConnectorIn
@@ -421,6 +422,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise _problem(exc) from exc
         await _test(rt, set_id)
         return rt.beliefs.describe(set_id)
+
+    @v1.post("/rival-sets/{set_id}/suggestions", status_code=status.HTTP_202_ACCEPTED, tags=["hypotheses"])
+    async def post_suggestion(set_id: int, body: SuggestionIn, rt: Rt) -> dict[str, Any]:
+        """Offer an idea in words, such as "the birds sing more in spring".
+
+        It is kept with the set's notes at once. If an LLM is configured, it
+        writes the idea down as up to three testable hypotheses in the
+        background, in your name and sharing one unit of prior; an idea it
+        cannot express with what is observed comes back as a note saying what
+        would have to be measured. The LLM never judges the idea: the test does."""
+        try:
+            return await rt.suggest(set_id, body.text)
+        except KeyError as exc:
+            raise _problem(exc) from exc
 
     @v1.post("/rival-sets/{set_id}/evaluate", tags=["hypotheses"])
     async def evaluate_rival_set(set_id: int, rt: Rt) -> dict[str, Any]:
@@ -946,6 +961,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
             "stream": {"clients": rt.stream.subscribers, "events_published": rt.stream.published},
             "llm": rt.llm.status() if rt.llm else {"backend": None, "error": rt.llm_error},
+            # Which calendar conditions the site's location allows. The location
+            # itself is not shown.
+            "calendar": {
+                "day_length": rt.settings.latitude is not None,
+                "sun": rt.settings.latitude is not None and rt.settings.longitude is not None,
+            },
             "decider": {
                 "mode": rt.decider.mode,
                 "model": getattr(rt.decider.model, "name", None),

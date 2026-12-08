@@ -7,6 +7,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 
+def _float(env: dict[str, str], name: str, low: float, high: float) -> float | None:
+    raw = env.get(name)
+    if raw in (None, ""):
+        return None
+    value = float(raw)
+    if not low <= value <= high:
+        raise ValueError(f"{name} must be between {low:g} and {high:g}")
+    return value
+
+
 def _int(env: dict[str, str], name: str, default: int) -> int:
     raw = env.get(name)
     return int(raw) if raw not in (None, "") else default
@@ -65,6 +75,10 @@ class Settings:
     decider_key: str = ""
     decider_model: str = ""
     decider_max_per_hour: int = 30
+    # Where the site is, in degrees (north and east positive), for conditions on
+    # day length and the sun. Unset, those conditions are refused.
+    latitude: float | None = None
+    longitude: float | None = None
     # Directory of extra domain packs (JSON). Empty uses the built-in ones only.
     packs_dir: str = ""
     # Whether Horae may ask a client to act: "off", or "approve" (each plan needs a
@@ -114,6 +128,8 @@ class Settings:
             decider_key=env.get("HORAE_DECIDER_KEY", ""),
             decider_model=env.get("HORAE_DECIDER_MODEL", ""),
             decider_max_per_hour=_int(env, "HORAE_DECIDER_MAX_PER_HOUR", 30),
+            latitude=_float(env, "HORAE_LATITUDE", -90, 90),
+            longitude=_float(env, "HORAE_LONGITUDE", -180, 180),
             packs_dir=env.get("HORAE_PACKS_DIR", ""),
             actions=env.get("HORAE_ACTIONS", "off"),
             access_file=env.get("HORAE_ACCESS_FILE", ""),

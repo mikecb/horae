@@ -14,8 +14,9 @@ from typing import Annotated, Any, Literal
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
+from horae import solar
 from horae.models import Kind, to_utc
-from horae.series import bucket_time, load_frame
+from horae.series import bucket_time, load_frame, local_times
 from horae.store import EventStore, MetaStore
 
 
@@ -94,12 +95,77 @@ class AfterSignal(BaseModel):
         return self
 
 
+class CalendarSignal(BaseModel):
+    """True while the calendar or the sun is as given: a cause outside the system,
+    such as the season, the day of the week or daylight.
+
+    Every field given must hold. Months, weekdays and hours are in the site's
+    local time; day length and the sun need the site's latitude (and, for the
+    sun, longitude)."""
+
+    kind: Literal["calendar"]
+    months: list[Annotated[int, Field(ge=1, le=12)]] | None = Field(
+        default=None, description="Months, 1 for January to 12 for December."
+    )
+    weekdays: list[Annotated[int, Field(ge=0, le=6)]] | None = Field(
+        default=None, description="Days of the week, 0 for Monday to 6 for Sunday."
+    )
+    hour_from: int | None = Field(default=None, ge=0, le=23, description="Local hour the span starts.")
+    hour_to: int | None = Field(
+        default=None, ge=1, le=24, description="Local hour it ends, exclusive. May wrap past midnight."
+    )
+    daylight_above: float | None = Field(default=None, ge=0, le=24, description="Hours of daylight.")
+    daylight_below: float | None = Field(default=None, ge=0, le=24, description="Hours of daylight.")
+    sun: Literal["up", "down"] | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> CalendarSignal:
+        if (self.hour_from is None) != (self.hour_to is None):
+            raise ValueError("give hour_from and hour_to together")
+        if self.hour_from is not None and self.hour_from == self.hour_to:
+            raise ValueError("hour_from and hour_to must differ")
+        if self.months == [] or self.weekdays == []:
+            raise ValueError("an empty list of months or weekdays never holds")
+        if (
+            self.daylight_above is not None
+            and self.daylight_below is not None
+            and self.daylight_above >= self.daylight_below
+        ):
+            raise ValueError("daylight_above must be less than daylight_below")
+        given = (self.months, self.weekdays, self.hour_from, self.sun)
+        given += (self.daylight_above, self.daylight_below)
+        if all(v is None for v in given):
+            raise ValueError("a calendar signal needs at least one of its fields")
+        return self
+
+
+def needs_location(spec: dict[str, Any]) -> str | None:
+    """What a signal needs to know of the site's location, if anything: "latitude"
+    for day length, "both" for the sun."""
+    if spec.get("kind") != "calendar":
+        return None
+    if spec.get("sun") is not None:
+        return "both"
+    if spec.get("daylight_above") is not None or spec.get("daylight_below") is not None:
+        return "latitude"
+    return None
+
+
+def check_location(spec: dict[str, Any], ctx: Context) -> None:
+    """Refuse a signal that needs a location the site has not been given."""
+    need = needs_location(spec)
+    if need and ctx.latitude is None:
+        raise ValueError("day length and the sun need the site's latitude: set HORAE_LATITUDE")
+    if need == "both" and ctx.longitude is None:
+        raise ValueError("whether the sun is up needs the site's longitude: set HORAE_LONGITUDE")
+
+
 Effect = Annotated[
     SeriesSignal | ExceedsSignal | AnomalySignal | StateSignal | EventSignal,
     Field(discriminator="kind"),
 ]
 Condition = Annotated[
-    ExceedsSignal | AnomalySignal | StateSignal | EventSignal | AfterSignal,
+    ExceedsSignal | AnomalySignal | StateSignal | EventSignal | AfterSignal | CalendarSignal,
     Field(discriminator="kind"),
 ]
 
@@ -109,6 +175,9 @@ class Context:
     events: EventStore
     meta: MetaStore
     bucket: int
+    # The site's location, for day length and the sun. None where it is not set.
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 def evaluate(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> tuple[np.ndarray, str]:
@@ -179,4 +248,38 @@ def evaluate(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> tuple[np.n
         )
         return (np.arange(lo, hi) * ctx.bucket) >= at, "bool"
 
+    if kind == "calendar":
+        return _calendar(spec, ctx, lo, hi), "bool"
+
     raise ValueError(f"unknown signal kind {kind!r}")
+
+
+def _calendar(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> np.ndarray:
+    """Whether the calendar condition holds in each bucket, judged at the bucket's middle."""
+    check_location(spec, ctx)
+    half = ctx.bucket // 2
+    utc = np.arange(lo, hi, dtype=np.int64) * ctx.bucket + half
+    local = local_times(lo, hi, ctx.bucket) + half
+    out = np.ones(hi - lo, dtype=bool)
+    if spec.get("months") is not None or spec.get("weekdays") is not None:
+        days = local.astype("datetime64[s]").astype("datetime64[D]")
+        if spec.get("months") is not None:
+            month = days.astype("datetime64[M]").astype(np.int64) % 12 + 1
+            out &= np.isin(month, spec["months"])
+        if spec.get("weekdays") is not None:
+            # 1970-01-01 was a Thursday, which is 3 counting Monday as 0.
+            out &= np.isin((days.astype(np.int64) + 3) % 7, spec["weekdays"])
+    if spec.get("hour_from") is not None:
+        hour = (local % 86400) // 3600
+        a, b = spec["hour_from"], spec["hour_to"]
+        out &= (hour >= a) & (hour < b) if a < b else (hour >= a) | (hour < b)
+    if spec.get("daylight_above") is not None or spec.get("daylight_below") is not None:
+        hours = solar.day_length(utc, ctx.latitude)
+        if spec.get("daylight_above") is not None:
+            out &= hours > spec["daylight_above"]
+        if spec.get("daylight_below") is not None:
+            out &= hours < spec["daylight_below"]
+    if spec.get("sun") is not None:
+        up = solar.sun_up(utc, ctx.latitude, ctx.longitude)
+        out &= up if spec["sun"] == "up" else ~up
+    return out

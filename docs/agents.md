@@ -73,7 +73,7 @@ adds TLS: the token travels in a header.
 | | `list_entities`, `list_relations`, `list_levers` | What exists, how it is connected, and what can be done to it. |
 | | `list_actions`, `read_audit` | Actions from approved plans, and who decided and did what. |
 | `propose` | `ask_question` | Pose an effect to explain. |
-| | `add_hypothesis` | Offer an explanation. Horae tests it at once. |
+| | `add_hypothesis` | Offer an explanation. Horae tests it at once. A condition may be on the calendar or the sun, for a cause outside the system. |
 | | `investigate_anomaly` | Have Horae propose and test causes for an anomaly. |
 | `execute` | `register_capabilities` | Say what the agent can carry out, as a connector does. |
 | | `claim_action`, `report_action` | Take a due action from an approved plan, and report what happened. |

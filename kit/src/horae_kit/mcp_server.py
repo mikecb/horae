@@ -319,8 +319,11 @@ async def add_hypothesis(
     {"kind": "state", "entity": "fan.attic", "state": "on"},
     {"kind": "exceeds", "series": "reading:sensor.outdoor_temp", "below": 0},
     {"kind": "event", "entity": "...", "event_kind": "change"},
-    {"kind": "anomaly", "entity": "..."} or
-    {"kind": "after", "time": "2026-11-20T12:00:00Z"} (since a change was made).
+    {"kind": "anomaly", "entity": "..."},
+    {"kind": "after", "time": "2026-11-20T12:00:00Z"} (since a change was made) or
+    {"kind": "calendar", "weekdays": [5, 6]} for a cause outside the system: any of
+    months (1-12), weekdays (0 Monday-6 Sunday), hour_from and hour_to (local),
+    daylight_above or daylight_below (hours of daylight) and sun ("up" or "down").
     direction is "increases" or "decreases" if you claim one. Horae tests it
     against history at once and returns the question with every probability. You
     cannot set a prior or a probability, and the hypothesis cannot be edited

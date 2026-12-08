@@ -77,6 +77,15 @@ the event loop.
 - A recommendation's `decider`, when present: the learned decision model's view. Show
   its probability beside the recommendation, and say it is the model's view, not
   Horae's choice, unless `decider.ranking` is true.
+- Where Horae asks for another hypothesis (a recommendation of kind `investigate`),
+  a way to propose one, shown only with the `propose` role: a condition on a Home
+  Assistant entity's state, on any Horae series above or below a level
+  (`GET /v1/series`), or on the calendar and the sun (`calendar`: months, weekdays,
+  day length, sun up or down), posted to `POST /v1/rival-sets/{id}/hypotheses`; or an
+  idea in words, posted to `POST /v1/rival-sets/{id}/suggestions`. Many causes are
+  outside the home, so the calendar and words must not depend on an entity. Offer
+  day length and the sun only when `calendar` in Horae's `GET /v1/health` allows them, and say that a seasonal cause is judged only after it has come round
+  enough times.
 - Services: `horae.investigate` (ask again about an anomaly) and
   `horae.report_intervention` (a stretch a person chose to hold as a test; never
   report stretches from ordinary state changes).

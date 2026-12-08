@@ -216,6 +216,13 @@ As built:
   restates the effect. Rejects are kept as notes with the reason.
 - Domain packs do not exist as code yet, so the model gets no hypothesis templates
   beyond a general description of the domains.
+- The model may propose `calendar` conditions, and is told whether the site's
+  location allows day length and the sun.
+- A person can offer an idea in words (`POST /v1/rival-sets/{id}/suggestions`). It is
+  kept as a note, and the LLM, if configured, writes it down as up to three
+  hypotheses in the person's name, sharing one unit of prior, or says what would
+  have to be measured to test it. It is told to stay faithful to the idea rather than
+  add causes of its own.
 
 ### 4.6 Infer, decide, report
 
@@ -333,6 +340,21 @@ Scanning thousands of signal pairs will always find something. Three defences:
   belief is visible. A second posterior is reported from data after registration only.
 - **Supported** requires 90% and at least three windows where the condition held with
   the effect, so a single coincidence is never labelled supported.
+- **Slow conditions are held back.** The catch-all lets the effect vary between
+  six-hour stretches, which is so flexible that a slow drift is cheaper to explain as
+  a single step. Measured on drifting null data, a condition that did nothing and
+  changed once in 240 days was called supported in 44% to 69% of runs. Giving the
+  catch-all a weekly scale as well cut that, but lost most of the power to find real
+  causes. Instead, a condition that changed fewer than 16 times in the range is
+  neither supported nor refuted (`too_slow`); at 16, the rate is at most 5%. `after`
+  is exempt, because a change point changes once by definition, and so still carries
+  the risk the hold removes elsewhere.
+- **Causes outside the system** are `calendar` conditions: months, weekdays and hours
+  in the host's local time, and day length and the sun from the site's latitude and
+  longitude (NOAA's low-precision formulas, to a minute or two). They pass through
+  the same comparison as any other condition. A season changes too few times in a
+  year to pass the hold, so it shows its probability long before it can be called
+  supported.
 - **Priors** are a relative weight per hypothesis, equal by default. Domain base
   rates and shrinking for the number of candidates scanned belong to milestone 4.
 - **Interventional evidence** comes from stretches reported as deliberately held on
@@ -1074,6 +1096,7 @@ relations and health exist today. No row below is provisional any longer.
 | Entities and topology | `/v1/entities`, `/v1/relations` | Declare and read entities and their relations. |
 | Anomalies | `GET /v1/anomalies`, `GET /v1/anomalies/{id}` | List and read detected anomalies. |
 | Investigate | `POST /v1/anomalies/{id}/investigate` | Propose hypotheses for an anomaly and test them. |
+| Suggest | `POST /v1/rival-sets/{id}/suggestions` | Offer a cause in words, to be written down as hypotheses. |
 | Hypotheses | `/v1/rival-sets`, `/v1/hypotheses` | Pose an effect and its candidate causes; read each hypothesis's posterior, rivals and evidence. |
 | Recommendations | `/v1/recommendations`, `/v1/levers` | List recommended tests and actions with reasons; accept, reject or mark them done. List the declared levers. |
 | Objectives | `/v1/objectives`, `/v1/outcomes` | Declare limits, service-level objectives and budgets and read their standing; read what each remedy was predicted to do and what was seen. |

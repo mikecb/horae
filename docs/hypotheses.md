@@ -32,9 +32,47 @@ Effects and conditions are built from the same signals:
 | `state` | An entity is in a given state. |
 | `event` | A matching event occurred, such as a change or a log template. |
 | `after` | Everything from a moment onward: a change point (conditions only). |
+| `calendar` | The calendar or the sun: months, weekdays, hours, day length or whether the sun is up (conditions only). |
 
 A hypothesis may also give a lag (the effect follows the condition by up to so many
 seconds) and a direction.
+
+### Causes outside the system
+
+Many causes are not anything a system records: the birds sing more in spring, the
+heating works harder on short days, the office is empty at weekends. A `calendar`
+condition names such a cause. Every field given must hold at once:
+
+| Field | Holds when |
+|---|---|
+| `months` | The local month is one of these, 1 for January to 12 for December. |
+| `weekdays` | The local day is one of these, 0 for Monday to 6 for Sunday. |
+| `hour_from`, `hour_to` | The local hour is in this span, the end not included. It may wrap past midnight: 22 to 6 is the night. |
+| `daylight_above`, `daylight_below` | The day, sunrise to sunset, is longer or shorter than this many hours. Needs `HORAE_LATITUDE`. |
+| `sun` | The sun is `up` or `down`. Needs `HORAE_LATITUDE` and `HORAE_LONGITUDE`. |
+
+```json
+{"title": "Long days", "condition": {"kind": "calendar", "daylight_above": 13}, "direction": "increases"}
+```
+
+Local means the zone of the machine Horae runs on. A condition on day length or the
+sun is refused until the site's location is set ([configuration](configuration.md)).
+
+Two limits follow from what history can show:
+
+- **Hours alone are the time of day.** Windows are compared within the same part of
+  the day, so a condition on the hour and nothing else is reported as untestable. Pair
+  it with something that varies within the part of the day, such as a weekday.
+- **A season is judged only once it has come back.** One spring looks exactly like any
+  slow drift that happened to run through the spring. A condition that changed fewer
+  than 16 times in the tested range is never called supported or refuted: it stays at
+  `testing`, its probability is still shown, and its evidence says `too_slow` with how
+  often it changed. A weekday changes often enough within weeks; months and day length
+  need years of history. This hold applies to every condition except `after`, which
+  claims a single change by definition.
+
+Like every observational result, a calendar cause can only ever be called associated.
+Nobody can hold the season fixed to test it, so no test is recommended for one.
 
 How to read the results:
 
@@ -64,6 +102,12 @@ How to read the results:
   hypothesis out of the test.
 - **`anomaly` signals only see recorded anomalies.** For history, run a replay with
   `--record` first.
+
+In simulation, an effect that drifted slowly for reasons of its own (a random walk in
+its daily level) made a condition that does nothing and changed once in 240 days look
+supported in 44% to 69% of cases. With the hold on slow conditions, no case of a
+condition that switched 15 to 33 times, nor any slower one, exceeded 5% (measured in
+`tests/test_calendar.py`).
 
 In simulation, with three unrelated but persistent conditions offered as causes of an
 effect with a daily rhythm, a false cause reached 90% in at most 1% of cases for
@@ -98,6 +142,25 @@ rules keep the search honest:
 - **An LLM proposal must compile.** It is admitted only if it names a testable
   condition on a series or entity that exists, and is not the effect restated.
   Anything else is kept as a note on the rival set, with the reason.
+
+### Suggesting a cause in words
+
+A person who has an idea but not a condition for it can say it in words:
+
+```sh
+curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json' \
+  -d '{"text": "the birds sing more once the days get long"}' \
+  http://localhost:8750/v1/rival-sets/7/suggestions
+```
+
+The words are kept with the set's `notes` at once, with `"source": "user"`. If an LLM
+backend is configured, it is asked in the background to write the idea down as up to
+three testable hypotheses: readings of what was said, not ideas of its own. They are
+registered in the person's name (`"source": "user"`), share one unit of prior as one
+idea, and carry the person's words in their rationale. An idea that cannot be
+expressed with what Horae observes comes back as a note saying what would have to be
+measured. The LLM only writes the idea down: the test decides, as for every other
+hypothesis. The route needs the `propose` role.
 
 Text from logs and devices is passed to the model as data. Since the model has no
 tools and its output is validated before use, the most a hostile log line can do is

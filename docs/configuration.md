@@ -28,6 +28,7 @@ Set through environment variables.
 | `HORAE_FORECAST_BATCH` | `128` | Series sent to the forecast server in one request. Each request that times out or meets a server error is tried once more. |
 | `HORAE_WORLD_URL` | none | Model server address for the learned world model. Unset uses the fitted baseline only. |
 | `HORAE_WORLD_TOKEN` | none | Bearer token for it. |
+| `HORAE_LATITUDE`, `HORAE_LONGITUDE` | none | Where the site is, in degrees, north and east positive. Needed for hypotheses about day length (latitude) or whether the sun is up (both). A site in the access file can set its own `latitude` and `longitude`. `GET /v1/health` says under `calendar` which of these conditions the site allows, without the location. |
 | `HORAE_PROPOSE_AUTO` | `1` | Propose hypotheses whenever a live anomaly opens. |
 | `HORAE_PROPOSE_LOOKBACK` | `7200` | Seconds before an anomaly searched for candidate causes. |
 | `HORAE_LLM_BACKEND` | none | `claude-code`, `anthropic` or `ollama`. Unset uses no LLM. |
