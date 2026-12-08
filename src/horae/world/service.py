@@ -206,7 +206,7 @@ class Worlds:
         k_now = data.k0 + data.n
         drivers = np.empty((horizon, len(spec["drivers"])))
         if spec["drivers"]:
-            times = local_times(data.k0, k_now + horizon, step)
+            times = local_times(data.k0, k_now + horizon, step, self.ctx.zone)
             ahead = self._drivers.forecast(data.drivers.T, times, horizon, step)
             drivers = ahead.median.T
             if not np.isfinite(drivers).all():

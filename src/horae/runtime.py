@@ -30,6 +30,7 @@ from horae.objectives import Objectives
 from horae.pipeline import Pipeline
 from horae.propose import PROPOSAL_SCHEMA, SUGGEST_PROMPT, SYSTEM_PROMPT, Proposer
 from horae.replay import Injection, run_replay
+from horae.series import zone
 from horae.store import EventStore, MetaStore
 from horae.stream import Broker
 from horae.world import NotFitted
@@ -61,7 +62,9 @@ class Runtime:
         self.syslog: SyslogServer | None = None
         self._retention: asyncio.Task | None = None
 
+        self.zone = zone(settings.timezone)
         self.detect_config = DetectConfig(
+            zone=self.zone,
             bucket=settings.bucket_seconds,
             horizon=settings.forecast_horizon,
             history_days=settings.history_days,
@@ -88,12 +91,14 @@ class Runtime:
             settings.history_days,
             settings.latitude,
             settings.longitude,
+            self.zone,
         )
         self._believe: asyncio.Task | None = None
         packs_dir = Path(settings.packs_dir) if settings.packs_dir else None
         self.levers = packs.load(packs_dir)
         self.entity_kinds = packs.kinds(packs_dir)
         self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
+        self.planner.zone = self.zone
         self.connectors = Connectors(self.meta)
         self.planner.connectors = self.connectors
         self.objectives = Objectives(self.meta, self.beliefs.ctx)
@@ -391,6 +396,7 @@ class Runtime:
         else:
             forecaster = self.forecaster
         cfg = DetectConfig(
+            zone=self.zone,
             bucket=self.detect_config.bucket,
             horizon=self.detect_config.horizon,
             history_days=self.detect_config.history_days,

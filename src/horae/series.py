@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import time as _time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import numpy as np
 
@@ -19,14 +20,33 @@ def bucket_time(b: int, bucket: int) -> datetime:
     return datetime.fromtimestamp(b * bucket, UTC)
 
 
-def local_times(b_lo: int, b_hi: int, bucket: int) -> np.ndarray:
-    """Bucket start times as seconds since the epoch in the host's local zone,
-    so that time-of-day patterns follow the clock people live by."""
+def zone(name: str) -> tzinfo | None:
+    """The time zone a site lives by: an IANA name, or "" for the host's own."""
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError(f"unknown time zone {name!r}: give an IANA name such as Europe/London") from exc
+
+
+def offsets(utc: np.ndarray, where: tzinfo | None) -> np.ndarray:
+    """The UTC offset, in seconds, at each time in a zone (None: the host's)."""
+    if where is None:
+        return np.array([_time.localtime(int(t)).tm_gmtoff for t in utc], dtype=np.int64)
+    return np.array(
+        [int(datetime.fromtimestamp(int(t), where).utcoffset().total_seconds()) for t in utc], dtype=np.int64
+    )
+
+
+def local_times(b_lo: int, b_hi: int, bucket: int, where: tzinfo | None = None) -> np.ndarray:
+    """Bucket start times as seconds since the epoch in the site's local zone
+    (the host's if none is set), so that time-of-day patterns follow the clock
+    people live by."""
     utc = np.arange(b_lo, b_hi, dtype=np.int64) * bucket
     # The UTC offset only changes at daylight-saving switches, so sample hourly.
     step = max(1, 3600 // bucket)
-    offsets = np.array([_time.localtime(int(t)).tm_gmtoff for t in utc[::step]], dtype=np.int64)
-    return utc + np.repeat(offsets, step)[: len(utc)]
+    return utc + np.repeat(offsets(utc[::step], where), step)[: len(utc)]
 
 
 @dataclass

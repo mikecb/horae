@@ -17,6 +17,13 @@ def _float(env: dict[str, str], name: str, low: float, high: float) -> float | N
     return value
 
 
+def _zone(name: str) -> str:
+    from horae.series import zone
+
+    zone(name.strip())  # refuse an unknown zone at start, not at first use
+    return name.strip()
+
+
 def _int(env: dict[str, str], name: str, default: int) -> int:
     raw = env.get(name)
     return int(raw) if raw not in (None, "") else default
@@ -79,6 +86,9 @@ class Settings:
     # day length and the sun. Unset, those conditions are refused.
     latitude: float | None = None
     longitude: float | None = None
+    # The site's time zone, an IANA name. Empty uses the host's. Days, weeks, months
+    # and hours of the day are all reckoned in it.
+    timezone: str = ""
     # Directory of extra domain packs (JSON). Empty uses the built-in ones only.
     packs_dir: str = ""
     # Whether Horae may ask a client to act: "off", or "approve" (each plan needs a
@@ -130,6 +140,7 @@ class Settings:
             decider_max_per_hour=_int(env, "HORAE_DECIDER_MAX_PER_HOUR", 30),
             latitude=_float(env, "HORAE_LATITUDE", -90, 90),
             longitude=_float(env, "HORAE_LONGITUDE", -180, 180),
+            timezone=_zone(env.get("HORAE_TIMEZONE", "")),
             packs_dir=env.get("HORAE_PACKS_DIR", ""),
             actions=env.get("HORAE_ACTIONS", "off"),
             access_file=env.get("HORAE_ACCESS_FILE", ""),

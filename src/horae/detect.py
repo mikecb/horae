@@ -7,7 +7,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 import numpy as np
@@ -35,6 +35,7 @@ class DetectConfig:
     threshold: float = 4.0
     min_buckets: int = 3
     gap: int = 2  # quiet buckets tolerated inside one anomaly
+    zone: tzinfo | None = None  # the site's time zone; None uses the host's
 
     @property
     def history_buckets(self) -> int:
@@ -66,7 +67,7 @@ def forecast_origin(
     if not len(rows):
         return None
     history = history[rows]
-    times = local_times(frame.b0 + lo, origin + cfg.horizon, frame.bucket)
+    times = local_times(frame.b0 + lo, origin + cfg.horizon, frame.bucket, cfg.zone)
     fc = forecaster.forecast(history, times, cfg.horizon, frame.bucket)
 
     median = fc.median.copy()

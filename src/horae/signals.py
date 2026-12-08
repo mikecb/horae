@@ -8,7 +8,7 @@ claimed to cause it.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, tzinfo
 from typing import Annotated, Any, Literal
 
 import numpy as np
@@ -178,6 +178,8 @@ class Context:
     # The site's location, for day length and the sun. None where it is not set.
     latitude: float | None = None
     longitude: float | None = None
+    # The site's time zone. None uses the host's.
+    zone: tzinfo | None = None
 
 
 def evaluate(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> tuple[np.ndarray, str]:
@@ -259,7 +261,7 @@ def _calendar(spec: dict[str, Any], ctx: Context, lo: int, hi: int) -> np.ndarra
     check_location(spec, ctx)
     half = ctx.bucket // 2
     utc = np.arange(lo, hi, dtype=np.int64) * ctx.bucket + half
-    local = local_times(lo, hi, ctx.bucket) + half
+    local = local_times(lo, hi, ctx.bucket, ctx.zone) + half
     out = np.ones(hi - lo, dtype=bool)
     if spec.get("months") is not None or spec.get("weekdays") is not None:
         days = local.astype("datetime64[s]").astype("datetime64[D]")

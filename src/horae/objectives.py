@@ -14,7 +14,7 @@ budgets. Nothing is assumed: with no objectives declared, nothing changes.
 from __future__ import annotations
 
 import time as _time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from fnmatch import fnmatchcase
 from typing import Any, Literal
 
@@ -121,9 +121,9 @@ def _bad(values: np.ndarray, obj: dict[str, Any]) -> np.ndarray:
     return out
 
 
-def period_start(period: str, now: datetime) -> datetime:
-    """Start of the current calendar period in the host's local zone."""
-    local = now.astimezone()
+def period_start(period: str, now: datetime, where: tzinfo | None = None) -> datetime:
+    """Start of the current calendar period in the site's zone (the host's if None)."""
+    local = now.astimezone(where)
     start = local.replace(hour=0, minute=0, second=0, microsecond=0)
     if period == "week":
         start -= timedelta(days=start.weekday())
@@ -132,8 +132,8 @@ def period_start(period: str, now: datetime) -> datetime:
     return start.astimezone(UTC)
 
 
-def period_end(period: str, now: datetime) -> datetime:
-    start = period_start(period, now).astimezone()
+def period_end(period: str, now: datetime, where: tzinfo | None = None) -> datetime:
+    start = period_start(period, now, where).astimezone(where)
     if period == "day":
         end = start + timedelta(days=1)
     elif period == "week":
@@ -141,6 +141,8 @@ def period_end(period: str, now: datetime) -> datetime:
     else:
         end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)
     # Re-read the zone at the far end, in case daylight saving changes between.
+    if where is not None:
+        return end.replace(tzinfo=where).astimezone(UTC)  # a named zone's offset follows the date
     return datetime.fromtimestamp(_time.mktime(end.replace(tzinfo=None).timetuple()), UTC)
 
 
@@ -302,7 +304,8 @@ class Objectives:
 
     def _budget(self, obj: dict[str, Any], now: datetime) -> dict[str, Any]:
         bucket = self.ctx.bucket
-        start, end = period_start(obj["period"], now), period_end(obj["period"], now)
+        where = self.ctx.zone
+        start, end = period_start(obj["period"], now, where), period_end(obj["period"], now, where)
         lo = int(start.timestamp()) // bucket
         hi = int(now.timestamp()) // bucket + 1
         values = self._values(obj["series"], lo, hi)

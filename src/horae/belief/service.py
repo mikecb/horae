@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Any
 
 import numpy as np
@@ -47,11 +47,12 @@ class Beliefs:
         history_days: int,
         latitude: float | None = None,
         longitude: float | None = None,
+        zone: tzinfo | None = None,
     ):
         self.meta = meta
         self.bucket = bucket
         self.history_days = history_days
-        self.ctx = signals.Context(events, meta, bucket, latitude, longitude)
+        self.ctx = signals.Context(events, meta, bucket, latitude, longitude, zone)
         # Called after each test with the set id and the data the test used.
         self.on_evaluated: Callable[[int, dict[str, Any]], None] | None = None
 
@@ -200,7 +201,7 @@ class Beliefs:
                 rival.condition = (total[np.maximum(a, b)] - total[a]) > 0
             rivals.append(rival)
 
-        local = local_times(lo, hi, bucket)[::width]
+        local = local_times(lo, hi, bucket, self.ctx.zone)[::width]
         stratified = rs["stratify"] == "time_of_day" and rs["window_seconds"] < BLOCK
         strata = (local % 86400) // BLOCK if stratified else np.zeros(count, dtype=np.int64)
         stretch = BLOCK if stratified else 86400

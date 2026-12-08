@@ -245,3 +245,46 @@ def test_false_positive_rate_under_drift(switch_every_days, drift):
     supported in 69% of runs at the smaller drift and 44% at the larger."""
     rate = _false_positive_rate(switch_every_days, drift, runs=100)
     assert rate <= 0.05, rate
+
+
+# A site's own time zone
+
+
+def test_a_site_reckons_days_in_its_own_zone():
+    from horae.objectives import period_end, period_start
+    from horae.series import local_times, zone
+
+    auckland = zone("Pacific/Auckland")
+    assert zone("") is None
+    with pytest.raises(ValueError, match="IANA"):
+        zone("Mars/Olympus")
+    # Monday 1 June 2026 at 00:00 UTC is already Monday noon in Auckland (UTC+12)...
+    lo = int(datetime(2026, 6, 1, tzinfo=UTC).timestamp()) // BUCKET
+    values, _ = signals.evaluate(
+        {"kind": "calendar", "weekdays": [0]},
+        signals.Context(None, None, BUCKET, zone=auckland),
+        lo - 12 * 12,
+        lo + 12 * 12,
+    )
+    # ...so the twelve hours before it are Monday morning there, and the twelve after, Monday afternoon.
+    assert values.all()
+    # Daylight saving: London is UTC+1 in June and UTC+0 in December.
+    london = zone("Europe/London")
+    june = int(datetime(2026, 6, 1, tzinfo=UTC).timestamp()) // 3600
+    december = int(datetime(2026, 12, 1, tzinfo=UTC).timestamp()) // 3600
+    assert local_times(june, june + 1, 3600, london)[0] - june * 3600 == 3600
+    assert local_times(december, december + 1, 3600, london)[0] - december * 3600 == 0
+    # An objective's day starts at local midnight, even across a clock change.
+    now = datetime(2026, 3, 29, 12, tzinfo=UTC)  # the day the clocks go forward in London
+    assert period_start("day", now, london) == datetime(2026, 3, 29, 0, tzinfo=UTC)
+    assert period_end("day", now, london) == datetime(2026, 3, 29, 23, tzinfo=UTC)
+
+
+def test_time_zone_settings(tmp_path):
+    assert Settings.from_env({"HORAE_TIMEZONE": "Europe/Paris"}).timezone == "Europe/Paris"
+    with pytest.raises(ValueError, match="IANA"):
+        Settings.from_env({"HORAE_TIMEZONE": "Paris"})
+    path = tmp_path / "access.json"
+    path.write_text('{"sites": {"cabin": {"timezone": "Atlantis/Lost"}}}')
+    with pytest.raises(AccessError, match="cabin"):
+        Access(Settings(access_file=str(path)))
