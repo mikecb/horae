@@ -30,6 +30,12 @@ async def main():
 asyncio.run(main())
 ```
 
+## Nomos
+
+The package also holds `horae-nomos`, a connector that follows Nomos's
+`inventory-changes` feed and sends each change to Horae as a `change` event. See
+[`docs/connectors/nomos.md`](../docs/connectors/nomos.md).
+
 ## For agents
 
 The same package holds `horae-mcp`, a Model Context Protocol server over Horae's API,

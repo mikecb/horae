@@ -1,0 +1,137 @@
+"""The Nomos connector: Nomos's inventory changes, sent to Horae as change events."""
+
+import asyncio
+import json
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+
+from conftest import make_settings
+from horae_kit import HoraeClient
+from horae_kit.nomos import Follower, NomosError, fetch, to_events
+from test_connectors import serving
+
+NOW = datetime.now(UTC).replace(microsecond=0)
+DEVICE = {"item": "unifi:client:default/aa:bb:cc:00:11:22", "class": "Host", "type": "unifi_client",
+          "label": "laptop", "mac": "AA:BB:CC:00:11:22"}  # fmt: skip
+
+
+def line(cursor, type_, minutes=0, **more):
+    at = (NOW - timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+    record = {"type": type_, "system": "sys_01JE6Z3K8Q", "subject": None, "sources": []} | more
+    return {"feed": "inventory-changes", "v": 1, "cursor": str(cursor), "op": "upsert",
+            "recorded_at": at, "effective_at": at, "key": {"event": f"evt_{cursor:04d}"},
+            "record": record}  # fmt: skip
+
+
+def trailer(cursor, count):
+    return {"feed": "inventory-changes", "v": 1, "trailer": True, "cursor": str(cursor), "count": count}
+
+
+class Nomos:
+    """Nomos's feed endpoints, for a reader with the right token."""
+
+    def __init__(self):
+        self.snapshot = [
+            line(3, "system.confirmed", 600),
+            line(4, "asset.added", 600, subject=DEVICE, initial=True),
+            line(5, "system.attribute_changed", 300, attribute="criticality"),
+        ]
+        self.changes: list[dict] = []
+        self.seen: list[str] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.headers.get("authorization") != "Bearer nomos-token":
+            return httpx.Response(401)
+        self.seen.append(f"{request.url.path}?{request.url.query.decode()}")
+        if request.url.path.endswith("/snapshot"):
+            lines = [*self.snapshot, trailer(5, len(self.snapshot))]
+        else:
+            after = int(request.url.params["after"])
+            lines = [x for x in self.changes if int(x["cursor"]) > after]
+        return httpx.Response(200, text="".join(json.dumps(x) + "\n" for x in lines))
+
+
+def test_events_name_the_device_by_its_mac_or_else_the_system():
+    lines = [
+        line(1, "system.confirmed"),
+        line(2, "asset.added", subject=DEVICE, initial=True),
+        line(3, "asset.added", subject=DEVICE, initial=False),
+        line(4, "system.composition_changed", added=["Host"], removed=[]),
+        trailer(4, 4),
+    ]
+
+    def entity_for(record):
+        return "laptop" if (record["subject"] or {}).get("mac") else None
+
+    events, cursor = to_events(lines, entity_for=entity_for)
+    assert cursor == "4"
+    assert [(e["entity"], e["message"]) for e in events] == [
+        ("nomos:sys_01JE6Z3K8Q", "system sys_01JE6Z3K8Q confirmed in Nomos"),
+        ("laptop", "laptop joined sys_01JE6Z3K8Q"),
+        ("nomos:sys_01JE6Z3K8Q", "classes in sys_01JE6Z3K8Q changed: +Host"),
+    ]
+    assert all(e["kind"] == "change" and e["source"] == "nomos" for e in events)
+    assert events[1]["attributes"] == {"nomos_event": "evt_0003", "nomos_type": "asset.added",
+                                       "nomos_system": "sys_01JE6Z3K8Q", "nomos_item": DEVICE["item"],
+                                       "mac": "AA:BB:CC:00:11:22"}  # fmt: skip
+    only, _ = to_events(lines, types=["asset.*"])
+    assert [e["attributes"]["nomos_event"] for e in only] == ["evt_0003"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [line(1, "system.confirmed")],  # no trailer: perhaps cut short
+        [line(1, "system.confirmed"), trailer(1, 2)],  # fewer lines than it counts
+        [{"feed": "findings", "v": 1, "trailer": True, "cursor": "1", "count": 0}],
+    ],
+)
+def test_a_snapshot_that_is_not_whole_is_refused(body):
+    text = "".join(json.dumps(x) + "\n" for x in body)
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=text)))
+    with pytest.raises(NomosError):
+        fetch(http, "http://nomos", None, None)
+
+
+def test_the_follower_sends_history_then_changes_and_keeps_its_place(tmp_path):
+    tokens = frozenset({"nomos:connector-token", "me:owner-token"})
+    settings = make_settings(tmp_path, tokens=tokens)
+    nomos = Nomos()
+    http = httpx.Client(transport=httpx.MockTransport(nomos))
+    state = tmp_path / "horae-nomos.json"
+
+    async def run(base):
+        async with HoraeClient(base, "connector-token") as horae, HoraeClient(base, "owner-token") as me:
+            await me.entities([{"id": "device_tracker.laptop", "kind": "host", "source": "ha",
+                                "attributes": {"mac": "aa:bb:cc:00:11:22"}}])  # fmt: skip
+            follower = Follower(horae, "http://nomos", lambda: "nomos-token", state, http=http)
+            first = await follower.once()
+            assert first == {"read": "snapshot", "sent": 2, "stored": 2, "cursor": "5"}
+            assert json.loads(state.read_text()) == {"cursor": "5"}
+
+            nomos.changes = [
+                line(7, "asset.added", 1, subject=DEVICE, initial=False),
+                line(8, "asset.removed", subject=DEVICE | {"label": "old-phone", "mac": None}, initial=False),
+            ]
+            second = await follower.once()
+            assert second == {"read": "changes", "sent": 2, "stored": 2, "cursor": "8"}
+            again = await follower.once()
+            assert again == {"read": "changes", "sent": 0, "stored": 0, "cursor": "8"}
+            assert nomos.seen == [
+                "/feeds/v1/inventory-changes/snapshot?",
+                "/feeds/v1/inventory-changes/changes?after=5",
+                "/feeds/v1/inventory-changes/changes?after=8",
+            ]
+
+            page = (await me.get("/v1/events", source="nomos", kind="change", limit=50))["events"]
+            by_event = {e["attributes"]["nomos_event"]: e for e in page}
+            assert set(by_event) == {"evt_0003", "evt_0005", "evt_0007", "evt_0008"}
+            assert by_event["evt_0003"]["backfill"] and not by_event["evt_0007"]["backfill"]
+            # The device Horae knows by its MAC is what the change is about.
+            assert by_event["evt_0007"]["entity"] == "device_tracker.laptop"
+            assert by_event["evt_0008"]["entity"] == "nomos:sys_01JE6Z3K8Q"
+
+    with serving(settings) as base:
+        asyncio.run(run(base))
