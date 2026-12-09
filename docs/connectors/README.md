@@ -113,6 +113,11 @@ one again replaces it.
                 "object": "area.hallway", "source": "home_assistant"}]}
 ```
 
+Two attributes travel further: `mac` and `nomos_system` (the Nomos system the thing
+belongs to, where the connector knows it) are carried on each of the entity's
+anomalies in the [feeds](../feeds.md), so the platform's other systems can attach
+them. Send `mac` for anything on the network.
+
 `kind` is how a connector says what a thing is in a pack's terms, and it is what makes
 a lever apply to an entity whose id says nothing. The kinds today:
 

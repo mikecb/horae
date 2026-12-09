@@ -14,6 +14,7 @@ another system wants changed in Horae is asked of a person, in Horae.
 | Feed | One record per | Readers |
 |---|---|---|
 | `readings` | indicator | Aletheia |
+| `anomalies` | live anomaly | Aletheia, Nomos |
 
 Each feed belongs to a site, like everything else in Horae. A reader is granted one
 site's feeds and sees only those.
@@ -53,8 +54,9 @@ Horae had published then.
 - **Absent is said.** Every field is on every line. A value Horae does not have is
   `null`: the anomaly counts while detection is off, or the standing of an objective
   it cannot evaluate.
-- **Retired, not deleted.** When a record ends (an objective is removed or disabled),
-  a line with `op: "retire"` repeats its last record. It stays in snapshots.
+- **Retired, not deleted.** When a record ends (an objective is removed or disabled,
+  an anomaly closes), a line with `op: "retire"` repeats its last record. It stays
+  in snapshots.
 - **Version.** `v` is 1. Fields may be added; none is repurposed or removed within a
   version.
 
@@ -78,6 +80,33 @@ its id, which survives a rename; its name is in `name`.
 Horae works the readings out every minute, after it refreshes the objectives, and
 records a line only for a reading whose value changed. `at` is when the value was
 worked out.
+
+## `anomalies`
+
+One record per live anomaly (not those found by a replay). A line is recorded when
+an anomaly opens, keyed `{"id": "horae:{site}:anomaly:{n}"}`, and a retiring line
+when it closes, with its final peak and end. An anomaly growing while it is open
+is not a change. `effective_at` is when it began, or for the retiring line when it
+ended. With detection off nothing opens or closes, so nothing is published.
+
+```json
+{"id": "horae:default:anomaly:412", "anomaly": 412, "site": "default",
+ "system": "sys_01JE6Z3K8Q", "entity": "sensor.nas_cpu", "entity_kind": "host",
+ "entity_name": "NAS", "mac": "aa:bb:cc:00:11:22", "series": "reading:sensor.nas_cpu",
+ "status": "open", "direction": "high", "peak_score": 6.2,
+ "peak_time": "2026-12-09T11:55:00+00:00", "peak_observed": 91.0, "peak_expected": 34.5,
+ "start_time": "2026-12-09T11:45:00+00:00", "end_time": null, "model": "baseline"}
+```
+
+`peak_score` is the largest departure from the forecast, in forecast standard
+deviations ([Detection](detection.md)).
+
+**The shared key.** Nomos's system identifier is the key the platform shares, so each
+anomaly names one where Horae knows it: the entity's own `nomos_system` attribute,
+as a connector sends it, or else the site's (`HORAE_NOMOS_SYSTEM`, or
+`nomos_system` for a site in the access file). `mac` is the entity's `mac`
+attribute, lowercased, by which a reader can match a network host. Either is `null`
+when Horae does not have it.
 
 ## Who may read
 

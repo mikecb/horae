@@ -1336,6 +1336,10 @@ integrate only by pulling each other's feeds in one shape (Pallas's
 FEED-CONVENTION.md), and Horae now publishes in it, outside `/v1` at
 `/feeds/v1/{feed}/snapshot` and `/changes` (`docs/feeds.md`).
 
+- `anomalies` has one record per live anomaly, published when it opens and
+  retired when it closes. Each names the Nomos system it belongs to (an entity's
+  `nomos_system` attribute, else the site's `nomos_system`) and the entity's MAC,
+  the keys by which Nomos and Aletheia attach it.
 - The first feed is `readings`: open anomalies, anomalies opened in the last day,
   and each objective's standing and remaining allowance, as numbers a risk register
   reads as indicators. Horae says nothing about risk; the reader decides which
@@ -1350,8 +1354,8 @@ FEED-CONVENTION.md), and Horae now publishes in it, outside `/v1` at
   nowhere else, so a reader can never ingest, propose or approve. A Horae token with
   `read` also reads its site's feeds. The site still comes from the grant, never the
   request.
-- *Not built:* an `anomalies` feed with one record per anomaly, and a shared key
-  between a site or entity and a Nomos system.
+- *Not built:* a feed of hypotheses and their posteriors; Nomos assigning system
+  ids back to Horae (they are set by hand or by a connector).
 
 ## 11. Milestones
 

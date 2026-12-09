@@ -107,7 +107,9 @@ class Runtime:
         self.planner.connectors = self.connectors
         self.objectives = Objectives(self.meta, self.beliefs.ctx)
         # What the platform's other systems read of this site (docs/feeds.md).
-        self.feeds = Publisher(self.meta, self.objectives, site, settings.detect_enabled)
+        self.feeds = Publisher(
+            self.meta, self.objectives, site, settings.detect_enabled, settings.nomos_system
+        )
         self.planner.objectives = self.objectives
         self._objectives: asyncio.Task | None = None
         self.actions = Actions(self.events, self.meta, self.beliefs, self.planner, settings.actions)

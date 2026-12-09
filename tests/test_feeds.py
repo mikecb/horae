@@ -90,7 +90,7 @@ def test_readings_are_published_when_they_change(meta):
     anomaly(meta, NOW - timedelta(days=2))
     anomaly(meta, NOW - timedelta(hours=3), status="closed")
     later = NOW + timedelta(minutes=2)
-    assert pub.publish(later) == 2
+    assert pub.publish(later) == 4  # two readings, and the two anomalies open
     after = feeds.changes(meta, "readings", "4")
     assert [x["cursor"] for x in after] == ["5", "6"]
     assert values(after) == {"horae:home:anomalies.open": 2, "horae:home:anomalies.opened_24h": 2}
@@ -101,7 +101,7 @@ def test_readings_are_published_when_they_change(meta):
     retired = feeds.changes(meta, "readings", "6")
     assert {x["op"] for x in retired} == {"retire"}
     snap = feeds.snapshot(meta, "readings")
-    assert snap[-1]["cursor"] == "8" and snap[-1]["count"] == 4
+    assert snap[-1]["cursor"] == "10" and snap[-1]["count"] == 4
     assert [x["op"] for x in snap[:-1]].count("retire") == 2
 
     # Asking again from an old cursor gives the same lines.
@@ -242,3 +242,59 @@ def test_feed_readers_are_checked(tmp_path):
     with pytest.raises(AccessError, match="not declared"):
         Access(make_settings(tmp_path, access_file=str(path), oidc_issuer=ISSUER))
     assert Access(make_settings(tmp_path)).verifier is None
+
+
+def test_anomalies_are_published_when_they_open_and_retired_when_they_close(meta):
+    meta.upsert_entities(
+        [
+            {"id": "sensor.x", "kind": "host", "name": "NAS", "attributes": {"mac": "AA:BB:CC:00:11:22"}},
+            {"id": "sensor.y", "kind": "host", "attributes": {"nomos_system": "sys_OTHER"}},
+        ]
+    )
+    pub = feeds.Publisher(meta, Standing(), "home", detecting=True, system="sys_HOME")
+    first = anomaly(meta, NOW - timedelta(hours=1))
+    second = meta.insert_anomaly(
+        {
+            "series": "reading:sensor.y",
+            "entity": "sensor.y",
+            "start_time": NOW.isoformat(),
+            "end_time": NOW.isoformat(),
+            "status": "open",
+            "direction": "low",
+            "peak_score": 4.5,
+            "peak_time": NOW.isoformat(),
+            "model": "baseline",
+            "origin": "live",
+        }
+    )
+    anomaly(meta, NOW - timedelta(hours=5), status="closed")  # closed before anyone published
+    pub.publish(NOW)
+    snap = [x for x in feeds.snapshot(meta, "anomalies") if not x.get("trailer")]
+    assert [x["key"]["id"] for x in snap] == [f"horae:home:anomaly:{first}", f"horae:home:anomaly:{second}"]
+    one, two = (x["record"] for x in snap)
+    assert one["system"] == "sys_HOME" and one["mac"] == "aa:bb:cc:00:11:22" and one["entity_name"] == "NAS"
+    assert two["system"] == "sys_OTHER" and two["mac"] is None and two["end_time"] is None
+    assert snap[0]["effective_at"] == one["start_time"]
+    # Both feeds share one sequence of cursors.
+    cursors = [int(x["cursor"]) for x in snap]
+    assert all(c > 2 for c in cursors)
+
+    # An open anomaly growing is not news; its closing is.
+    meta.update_anomaly(first, {"peak_score": 9.0})
+    assert pub.publish(NOW + timedelta(minutes=1)) == 0
+    end = (NOW + timedelta(minutes=30)).isoformat()
+    meta.update_anomaly(first, {"status": "closed", "end_time": end})
+    later = feeds.Publisher(meta, Standing(), "home", detecting=True, system="sys_HOME")  # restarted
+    later.publish(NOW + timedelta(minutes=31))
+    (closed,) = [x for x in feeds.changes(meta, "anomalies", str(max(cursors)))]
+    assert closed["op"] == "retire" and closed["record"]["status"] == "closed"
+    assert closed["record"]["end_time"] == end == closed["effective_at"]
+    assert closed["record"]["peak_score"] == 9.0
+    assert len(feeds.snapshot(meta, "anomalies")) == 3  # the retired one stays
+
+
+def test_with_detection_off_no_anomaly_is_retired(meta):
+    anomaly(meta, NOW)
+    feeds.Publisher(meta, Standing(), "home", detecting=True).publish(NOW)
+    feeds.Publisher(meta, Standing(), "home", detecting=False).publish(NOW + timedelta(minutes=1))
+    assert [x["op"] for x in feeds.changes(meta, "anomalies", "0")] == ["upsert"]
