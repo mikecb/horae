@@ -88,6 +88,20 @@ printed after it. Horae reads the file at start-up, so restart after changing it
 
 `GET /v1/whoami` tells a client its name, site and roles.
 
+## Feed readers
+
+The platform's other systems read Horae's [feeds](feeds.md) as service clients of the
+identity provider, not with Horae tokens. The access file grants a client one site's
+feeds:
+
+```json
+{"feed_readers": [{"client": "aletheia-rental", "site": "rental", "feeds": ["readings"]}]}
+```
+
+`HORAE_FEED_READERS` does the same for the default site. Such a client may read the
+feeds it is granted and nothing else; a Horae token with `read` reads every feed of
+its site.
+
 ## Memory
 
 Each site runs its own stores, and each has its own memory cap

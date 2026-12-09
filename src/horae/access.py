@@ -15,14 +15,26 @@ from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
+from horae import oidc
 from horae.config import Settings
+from horae.feeds import FEEDS
 from horae.series import zone
 
 ROLES = ("read", "ingest", "propose", "execute", "approve")
 DEFAULT_SITE = "default"
 _NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 # Settings a site may not override: where things live and who may connect.
-_FIXED = {"data_dir", "host", "port", "tokens", "auth_disabled", "access_file"}
+_FIXED = {
+    "data_dir",
+    "host",
+    "port",
+    "tokens",
+    "auth_disabled",
+    "access_file",
+    "oidc_issuer",
+    "oidc_audience",
+    "feed_readers",
+}
 
 # The role each route needs. Anything that only reads needs "read" and is
 # not listed. Anything else must appear here, or it is refused.
@@ -92,6 +104,9 @@ class Grant:
     site: str
     roles: frozenset[str]
     digest: bytes = field(repr=False, default=b"")
+    # Feeds this grant may read without the read role: a service client of the
+    # identity provider, which may read only these.
+    feeds: frozenset[str] = frozenset()
 
 
 def _digest(token: str) -> bytes:
@@ -105,6 +120,10 @@ class Access:
         self.settings = settings
         self.grants: list[Grant] = []
         self.site_settings: dict[str, Settings] = {DEFAULT_SITE: settings}
+        # Service clients of the identity provider, by client id: each reads
+        # the feeds named for it, in one site.
+        self.readers: dict[str, Grant] = {}
+        self.verifier: oidc.Verifier | None = None
 
         # Tokens given in the environment are the owner's: every role, on the
         # default site. This is how a single-site set-up has always worked.
@@ -112,8 +131,16 @@ class Access:
             name, _, token = entry.rpartition(":")
             self.grants.append(Grant(name or "client", DEFAULT_SITE, frozenset(ROLES), _digest(token)))
 
+        for part in filter(None, (p.strip() for p in settings.feed_readers.split(";"))):
+            client, _, names = part.partition("=")
+            self._add_reader(client.strip(), DEFAULT_SITE, [n.strip() for n in names.split(",") if n.strip()])
+
         if settings.access_file:
             self._load(Path(settings.access_file))
+        if self.readers:
+            if not settings.oidc_issuer:
+                raise AccessError("feed readers are named but HORAE_OIDC_ISSUER is not set")
+            self.verifier = oidc.Verifier(settings.oidc_issuer, settings.oidc_audience)
         seen: set[bytes] = set()
         for g in self.grants:
             if g.digest in seen:
@@ -174,6 +201,32 @@ class Access:
             else:
                 raise AccessError(f"token {name!r} needs a token or its sha256")
             self.grants.append(Grant(name, site, roles, digest))
+        for entry in data.get("feed_readers") or []:
+            site = entry.get("site", DEFAULT_SITE)
+            if site not in self.site_settings:
+                who = entry.get("client")
+                raise AccessError(f"feed reader {who!r} is for site {site!r}, which is not declared")
+            self._add_reader(entry.get("client") or "", site, entry.get("feeds") or [])
+
+    def _add_reader(self, client: str, site: str, feeds: list[str]) -> None:
+        if not client or not isinstance(client, str):
+            raise AccessError("a feed reader needs the client id the identity provider gave it")
+        if client in self.readers:
+            raise AccessError(f"feed reader {client!r} is named more than once; a client reads one site")
+        if not feeds or not set(feeds) <= set(FEEDS):
+            raise AccessError(f"feed reader {client!r} needs feeds from {', '.join(FEEDS)}")
+        self.readers[client] = Grant(f"client:{client}", site, frozenset(), feeds=frozenset(feeds))
+
+    def feed_reader(self, presented: str) -> Grant | None:
+        """The grant of an identity provider's service client named as a feed
+        reader, or None. Accepted on the feeds alone."""
+        if self.verifier is None:
+            return None
+        try:
+            client = self.verifier.client(presented)
+        except oidc.Unauthenticated:
+            return None
+        return self.readers.get(client)
 
     def check(self, presented: str) -> Grant | None:
         """The grant for a token, or None. Takes the same time whichever matches."""

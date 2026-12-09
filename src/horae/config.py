@@ -101,6 +101,16 @@ class Settings:
     # A JSON file naming further sites and tokens with limited roles. Empty means one
     # site, and the tokens above with every role.
     access_file: str = ""
+    # An OpenID Connect provider whose service clients may read the feeds, the
+    # audience its tokens for Horae carry (empty: a client's own token only), and
+    # the default site's readers, as `client=feed,feed;client=feed`.
+    oidc_issuer: str = ""
+    oidc_audience: str = ""
+    feed_readers: str = ""
+    # The Nomos system this site is, named on every anomaly in the feeds so that
+    # Nomos and Aletheia can attach it. An entity's own `nomos_system` attribute
+    # overrides it. A site in the access file sets its own.
+    nomos_system: str = ""
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -150,4 +160,8 @@ class Settings:
             packs_dir=env.get("HORAE_PACKS_DIR", ""),
             actions=env.get("HORAE_ACTIONS", "off"),
             access_file=env.get("HORAE_ACCESS_FILE", ""),
+            oidc_issuer=env.get("HORAE_OIDC_ISSUER", "").strip(),
+            oidc_audience=env.get("HORAE_OIDC_AUDIENCE", "").strip(),
+            feed_readers=env.get("HORAE_FEED_READERS", ""),
+            nomos_system=env.get("HORAE_NOMOS_SYSTEM", "").strip(),
         )

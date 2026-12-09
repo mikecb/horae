@@ -9,10 +9,10 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from horae import __version__
+from horae import __version__, feeds
 from horae.access import DEFAULT_SITE, Access, Grant, role_for
 from horae.act import ActionError
 from horae.api.limits import BodyLimit
@@ -98,6 +98,44 @@ def _authorize(
 
 
 Who = Annotated[Grant, Depends(_authorize)]
+
+
+def _feed_reader(
+    request: Request,
+    feed: str,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> Grant:
+    """Who is reading a feed: a Horae token with the read role, which reads
+    every feed of its site, or a service client of the identity provider
+    granted this feed. The latter is accepted here and nowhere else."""
+    access: Access = request.app.state.access
+    if access.settings.auth_disabled:
+        grant = access.anonymous
+    elif credentials is None:
+        grant = None
+    else:
+        grant = access.check(credentials.credentials) or access.feed_reader(credentials.credentials)
+    if grant is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "missing or invalid bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    if feed not in feeds.FEEDS:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such feed")
+    if "read" not in grant.roles and feed not in grant.feeds:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, f"this token is not granted the {feed} feed")
+    request.state.grant = grant
+    return grant
+
+
+def _feed_runtime(request: Request, grant: Annotated[Grant, Depends(_feed_reader)]) -> Runtime:
+    """The runtime of the reader's own site, taken from its grant."""
+    return request.app.state.sites[grant.site]
+
+
+FeedRt = Annotated[Runtime, Depends(_feed_runtime)]
+NDJSON = "application/x-ndjson"
 
 
 def _runtime(request: Request, grant: Who) -> Runtime:
@@ -1048,4 +1086,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
 
     app.include_router(v1)
+
+    # The family's feeds (docs/feeds.md). Not under /v1: the path is the one
+    # every publisher in the platform serves, so one reader follows them all.
+    feed_router = APIRouter(prefix="/feeds/v1", tags=["feeds"])
+
+    @feed_router.get("/{feed}/snapshot", response_class=PlainTextResponse)
+    def feed_snapshot(rt: FeedRt, request: Request, feed: str, as_of: str | None = None) -> PlainTextResponse:
+        """Every record of the feed, then a trailer naming the cursor to follow
+        changes from; as of a past time, in recorded time, if given."""
+        if set(request.query_params) - {"as_of"}:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "unknown parameter")
+        try:
+            when = feeds.parse_time(as_of) if as_of else None
+        except ValueError:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "as_of is a date or a time") from None
+        return PlainTextResponse(feeds.body(feeds.snapshot(rt.meta, feed, when)), media_type=NDJSON)
+
+    @feed_router.get("/{feed}/changes", response_class=PlainTextResponse)
+    def feed_changes(rt: FeedRt, request: Request, feed: str, after: str = "0") -> PlainTextResponse:
+        """Every line of the feed after a cursor, in order."""
+        if set(request.query_params) - {"after"}:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "unknown parameter")
+        try:
+            lines = feeds.changes(rt.meta, feed, after)
+        except ValueError:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "a cursor is a number Horae gave") from None
+        return PlainTextResponse(feeds.body(lines), media_type=NDJSON)
+
+    app.include_router(feed_router)
     return app

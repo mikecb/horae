@@ -1330,6 +1330,33 @@ and reports back. This keeps actuation credentials out of Horae.
 
 Authentication is a bearer token per client.
 
+**Feeds for the platform (as built).** Horae is one of four systems in a platform
+with Nomos (inventory and posture), Pallas (policy) and Aletheia (risk). Those
+integrate only by pulling each other's feeds in one shape (Pallas's
+FEED-CONVENTION.md), and Horae now publishes in it, outside `/v1` at
+`/feeds/v1/{feed}/snapshot` and `/changes` (`docs/feeds.md`).
+
+- `anomalies` has one record per live anomaly, published when it opens and
+  retired when it closes. Each names the Nomos system it belongs to (an entity's
+  `nomos_system` attribute, else the site's `nomos_system`) and the entity's MAC,
+  the keys by which Nomos and Aletheia attach it.
+- The first feed is `readings`: open anomalies, anomalies opened in the last day,
+  and each objective's standing and remaining allowance, as numbers a risk register
+  reads as indicators. Horae says nothing about risk; the reader decides which
+  condition an indicator measures.
+- Lines are kept in the site's own store (`feed_lines`), one sequence across the
+  site's feeds, written on the write thread every minute after the objectives are
+  refreshed, and only for a reading that changed. Snapshots as of a past time,
+  repeatable changes, a trailer cursor, `null` for what is not known, and `retire`
+  for a record that ended all follow the convention.
+- Readers are service clients of any OpenID Connect provider (`HORAE_OIDC_ISSUER`),
+  each granted one site's feeds by name. Their tokens are accepted on the feeds and
+  nowhere else, so a reader can never ingest, propose or approve. A Horae token with
+  `read` also reads its site's feeds. The site still comes from the grant, never the
+  request.
+- *Not built:* a feed of hypotheses and their posteriors; Nomos assigning system
+  ids back to Horae (they are set by hand or by a connector).
+
 ## 11. Milestones
 
 1. **Skeleton** (done): event model, stores, HTTP and syslog ingest, back-fill, read API,
