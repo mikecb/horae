@@ -231,6 +231,16 @@ CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS feed_lines (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    feed TEXT NOT NULL,
+    key TEXT NOT NULL,
+    op TEXT NOT NULL,
+    record TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS feed_lines_key ON feed_lines (feed, key, seq);
+CREATE INDEX IF NOT EXISTS feed_lines_recorded ON feed_lines (recorded_at);
 CREATE TABLE IF NOT EXISTS blobs (
     name TEXT PRIMARY KEY,
     data BLOB NOT NULL
@@ -560,6 +570,22 @@ class MetaStore:
         # An open anomaly is updated every bucket; only its closing is news.
         if changes.get("status") == "closed":
             self.emit("anomaly.closed", anomaly_id=anomaly_id)
+
+    def count_anomalies(
+        self, *, status: str | None = None, started_since: str | None = None, origin: str = "live"
+    ) -> int:
+        """How many anomalies, of one origin, have a status or began since a time."""
+        where, params = ["origin = ?"], [origin]
+        if status is not None:
+            where.append("status = ?")
+            params.append(status)
+        if started_since is not None:
+            where.append("start_time >= ?")
+            params.append(started_since)
+        with self._reading() as conn:
+            sql = f"SELECT count(*) FROM anomalies WHERE {' AND '.join(where)}"
+            row = conn.execute(sql, params).fetchone()
+        return int(row[0])
 
     def get_anomaly(self, anomaly_id: int) -> dict[str, Any] | None:
         with self._reading() as conn:
@@ -994,6 +1020,57 @@ class MetaStore:
         return self._select("connectors", {}, "name")
 
     # Small named values, such as how far detection has run.
+
+    # Feeds (horae.feeds): one sequence of lines across every feed of the site.
+
+    def append_feed_lines(
+        self, lines: Iterable[tuple[str, str, str, dict[str, Any]]], recorded_at: str
+    ) -> None:
+        """Record (feed, key, op, record) lines, in order, each taking the next cursor."""
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "INSERT INTO feed_lines (feed, key, op, record, recorded_at) VALUES (?, ?, ?, ?, ?)",
+                [
+                    (feed, key, op, json.dumps(record, sort_keys=True), recorded_at)
+                    for feed, key, op, record in lines
+                ],
+            )
+
+    def feed_cursor(self, as_of: str | None = None) -> int:
+        """The last cursor given, or the last given at or before a time; 0 if none."""
+        with self._reading() as conn:
+            if as_of is None:
+                row = conn.execute("SELECT max(seq) FROM feed_lines").fetchone()
+            else:
+                sql = "SELECT max(seq) FROM feed_lines WHERE recorded_at <= ?"
+                row = conn.execute(sql, [as_of]).fetchone()
+        return int(row[0] or 0)
+
+    @staticmethod
+    def _feed_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {**dict(row), "record": json.loads(row["record"])}
+
+    def feed_latest(self, feed: str | None, upto: int | None = None) -> list[dict[str, Any]]:
+        """The last line for each key of a feed (or of every feed), up to a cursor."""
+        where, params = ["seq <= ?"], [upto if upto is not None else 2**62]
+        if feed is not None:
+            where.append("feed = ?")
+            params.append(feed)
+        with self._reading() as conn:
+            rows = conn.execute(
+                "SELECT l.* FROM feed_lines l JOIN (SELECT max(seq) AS last FROM feed_lines "
+                f"WHERE {' AND '.join(where)} GROUP BY feed, key) x ON l.seq = x.last ORDER BY l.seq",
+                params,
+            ).fetchall()
+        return [self._feed_row(r) for r in rows]
+
+    def feed_changes(self, feed: str, after: int) -> list[dict[str, Any]]:
+        """Every line of a feed after a cursor, in order."""
+        with self._reading() as conn:
+            rows = conn.execute(
+                "SELECT * FROM feed_lines WHERE feed = ? AND seq > ? ORDER BY seq", [feed, after]
+            ).fetchall()
+        return [self._feed_row(r) for r in rows]
 
     def get_value(self, key: str) -> str | None:
         with self._reading() as conn:

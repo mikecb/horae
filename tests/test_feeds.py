@@ -1,0 +1,244 @@
+"""The feeds Horae publishes for the platform's other systems (docs/feeds.md)."""
+
+import json
+import time
+from datetime import UTC, datetime, timedelta
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi.testclient import TestClient
+
+from conftest import AUTH, make_settings
+from horae import feeds, oidc
+from horae.access import Access, AccessError
+from horae.api import create_app
+from horae.objectives import ObjectiveIn
+from horae.store import MetaStore
+
+NOW = datetime(2026, 12, 9, 12, tzinfo=UTC)
+ISSUER = "https://id.example.test"
+
+
+class Standing:
+    """Objectives as the publisher sees them: only their statuses."""
+
+    def __init__(self):
+        self.statuses = {}
+
+
+def objective(meta, name="power", kind="slo"):
+    fields = {"name": name, "kind": kind, "series": "reading:sensor.x"}
+    fields |= {"target": 0.99, "window_seconds": 86400, "max": 10} if kind == "slo" else {"max": 10}
+    return meta.insert_objective(ObjectiveIn(**fields).model_dump(mode="json"))
+
+
+def anomaly(meta, start, status="open"):
+    return meta.insert_anomaly(
+        {
+            "series": "reading:sensor.x",
+            "entity": "sensor.x",
+            "start_time": start.isoformat(),
+            "end_time": (start + timedelta(minutes=15)).isoformat(),
+            "status": status,
+            "direction": "high",
+            "peak_score": 5.0,
+            "peak_time": start.isoformat(),
+            "model": "baseline",
+            "origin": "live",
+        }
+    )
+
+
+@pytest.fixture
+def meta(tmp_path):
+    store = MetaStore(tmp_path / "m.sqlite")
+    yield store
+    store.close()
+
+
+def values(lines):
+    return {x["key"]["indicator"]: x["record"]["value"] for x in lines if not x.get("trailer")}
+
+
+def test_readings_are_published_when_they_change(meta):
+    standing = Standing()
+    pub = feeds.Publisher(meta, standing, "home", detecting=True)
+    slo = objective(meta)
+    standing.statuses[slo] = {"status": "at_risk", "remaining_share": 0.25}
+
+    assert pub.publish(NOW) == 4
+    first = feeds.snapshot(meta, "readings")
+    assert first[-1] == {"feed": "readings", "v": 1, "trailer": True, "cursor": "4", "count": 4}
+    assert values(first) == {
+        "horae:home:anomalies.open": 0,
+        "horae:home:anomalies.opened_24h": 0,
+        f"horae:home:objective.{slo}.standing": 1,
+        f"horae:home:objective.{slo}.remaining_share": 0.25,
+    }
+    line = first[0]
+    assert set(line) == {"feed", "v", "cursor", "op", "recorded_at", "effective_at", "key", "record"}
+    # Every field is present on every line, absent or not.
+    assert set(line["record"]) == {"indicator", "name", "value", "unit", "at", "ref", "site"}
+    assert line["record"]["at"] == "2026-12-09T12:00:00.000000Z" == line["effective_at"]
+
+    # Nothing changed, so nothing is recorded.
+    assert pub.publish(NOW + timedelta(minutes=1)) == 0
+
+    # An anomaly opens; one from two days ago is open still but not recent.
+    anomaly(meta, NOW - timedelta(hours=1))
+    anomaly(meta, NOW - timedelta(days=2))
+    anomaly(meta, NOW - timedelta(hours=3), status="closed")
+    later = NOW + timedelta(minutes=2)
+    assert pub.publish(later) == 2
+    after = feeds.changes(meta, "readings", "4")
+    assert [x["cursor"] for x in after] == ["5", "6"]
+    assert values(after) == {"horae:home:anomalies.open": 2, "horae:home:anomalies.opened_24h": 2}
+
+    # An objective that is removed is retired, not dropped.
+    meta.delete_objective(slo)
+    assert pub.publish(later + timedelta(minutes=1)) == 2
+    retired = feeds.changes(meta, "readings", "6")
+    assert {x["op"] for x in retired} == {"retire"}
+    snap = feeds.snapshot(meta, "readings")
+    assert snap[-1]["cursor"] == "8" and snap[-1]["count"] == 4
+    assert [x["op"] for x in snap[:-1]].count("retire") == 2
+
+    # Asking again from an old cursor gives the same lines.
+    assert feeds.changes(meta, "readings", "4")[:2] == after
+    # A snapshot as of a past time is what was published then.
+    assert feeds.snapshot(meta, "readings", NOW + timedelta(seconds=30)) == first
+    assert feeds.snapshot(meta, "readings", NOW - timedelta(days=1))[-1]["cursor"] == "0"
+    with pytest.raises(ValueError):
+        feeds.changes(meta, "readings", "nope")
+
+
+def test_a_publisher_restarted_carries_on(meta):
+    standing = Standing()
+    assert feeds.Publisher(meta, standing, "home", detecting=True).publish(NOW) == 2
+    # A new process remembers what was last published.
+    assert feeds.Publisher(meta, standing, "home", detecting=True).publish(NOW) == 0
+
+
+def test_absent_is_said(meta):
+    """With detection off, Horae does not know how many anomalies there are;
+    an objective it cannot evaluate has no standing."""
+    standing = Standing()
+    limit = objective(meta, "cold", kind="limit")
+    feeds.Publisher(meta, standing, "home", detecting=False).publish(NOW)
+    assert values(feeds.snapshot(meta, "readings")) == {
+        "horae:home:anomalies.open": None,
+        "horae:home:anomalies.opened_24h": None,
+        f"horae:home:objective.{limit}.standing": None,
+    }
+
+
+def test_feed_routes(tmp_path):
+    with TestClient(create_app(make_settings(tmp_path))) as c:
+        rt = c.app.state.sites["default"]
+        rt.feeds.publish(NOW)
+        assert c.get("/feeds/v1/readings/snapshot").status_code == 401
+        got = c.get("/feeds/v1/readings/snapshot", headers=AUTH)
+        assert got.status_code == 200 and got.headers["content-type"].startswith("application/x-ndjson")
+        lines = [json.loads(x) for x in got.text.splitlines()]
+        assert lines[-1]["trailer"] and values(lines)["horae:default:anomalies.open"] is None
+        assert c.get("/feeds/v1/readings/changes?after=0", headers=AUTH).text.count("\n") == 2
+        assert c.get("/feeds/v1/readings/changes?after=2", headers=AUTH).text == ""
+        assert c.get("/feeds/v1/readings/snapshot?as_of=2026-12-01", headers=AUTH).status_code == 200
+        assert c.get("/feeds/v1/nothing/snapshot", headers=AUTH).status_code == 404
+        for bad in ("changes?after=x", "changes?after=1&limit=3", "snapshot?as_of=soon", "snapshot?after=1"):
+            assert c.get(f"/feeds/v1/readings/{bad}", headers=AUTH).status_code == 400, bad
+        assert c.post("/feeds/v1/readings/snapshot", headers=AUTH).status_code == 405
+
+
+# -- service clients of the identity provider ------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def key():
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def jwks(key):
+    public = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    return {"keys": [public | {"kid": "k1", "alg": "RS256", "use": "sig"}]}
+
+
+def token(key, **claims):
+    now = int(time.time())
+    body = {"iss": ISSUER, "iat": now, "exp": now + 3600} | claims
+    return jwt.encode(body, key, algorithm="RS256", headers={"kid": "k1"})
+
+
+def own(key, client, **more):
+    """A client-credentials token as Pocket ID issues one: made out to the client."""
+    return token(key, sub=f"client-{client}", aud=client, client_id=client, **more)
+
+
+def test_service_clients_read_their_own_sites_feeds(tmp_path, key):
+    path = tmp_path / "access.json"
+    path.write_text(
+        json.dumps(
+            {
+                "sites": {"rental": {}},
+                "feed_readers": [{"client": "aletheia-rental", "site": "rental", "feeds": ["readings"]}],
+                "tokens": [{"name": "connector", "token": "t-ingest", "roles": ["ingest"]}],
+            }
+        )
+    )
+    settings = make_settings(
+        tmp_path / "data",
+        access_file=str(path),
+        oidc_issuer=ISSUER,
+        feed_readers="aletheia=readings",
+    )
+    with TestClient(create_app(settings)) as c:
+        c.app.state.access.verifier = oidc.Verifier(ISSUER, jwks=jwks(key))
+        for site in ("default", "rental"):
+            c.app.state.sites[site].feeds.publish(NOW)
+
+        def read(tok, path="/feeds/v1/readings/snapshot"):
+            return c.get(path, headers={"Authorization": f"Bearer {tok}"})
+
+        home = read(own(key, "aletheia"))
+        assert home.status_code == 200 and "horae:default:anomalies.open" in home.text
+        assert "horae:rental:" not in home.text
+        rental = read(own(key, "aletheia-rental"))
+        assert rental.status_code == 200 and "horae:rental:anomalies.open" in rental.text
+        # A token made out to Horae itself is accepted once an audience is set.
+        assert read(token(key, sub="svc-1", aud="horae", azp="aletheia")).status_code == 401
+        c.app.state.access.verifier = oidc.Verifier(ISSUER, "horae", jwks=jwks(key))
+        assert read(token(key, sub="svc-1", aud="horae", azp="aletheia")).status_code == 200
+
+        refused = {
+            "not listed": own(key, "someone"),
+            "a person at the client": token(key, sub="u-123", aud="aletheia", client_id="aletheia"),
+            "a verified person": own(key, "aletheia", email="m@example.test", email_verified=True),
+            "acting for someone": own(key, "aletheia", act={"sub": "x"}),
+            "another issuer": own(key, "aletheia", iss="https://elsewhere.test"),
+            "expired": own(key, "aletheia", exp=int(time.time()) - 3600),
+            "made out elsewhere": token(key, sub="client-aletheia", aud="nomos", client_id="aletheia"),
+        }
+        for why, tok in refused.items():
+            assert read(tok).status_code == 401, why
+        # On the feeds alone: the rest of the API does not know the client.
+        assert read(own(key, "aletheia"), "/v1/health").status_code == 401
+        assert read(own(key, "aletheia"), "/v1/anomalies").status_code == 401
+        # A Horae token without the read role may not read the feeds.
+        assert read("t-ingest").status_code == 403
+        assert c.get("/feeds/v1/readings/snapshot", headers=AUTH).status_code == 200
+
+
+def test_feed_readers_are_checked(tmp_path):
+    with pytest.raises(AccessError, match="HORAE_OIDC_ISSUER"):
+        Access(make_settings(tmp_path, feed_readers="aletheia=readings"))
+    with pytest.raises(AccessError, match="needs feeds"):
+        Access(make_settings(tmp_path, feed_readers="aletheia=everything", oidc_issuer=ISSUER))
+    with pytest.raises(AccessError, match="more than once"):
+        Access(make_settings(tmp_path, feed_readers="a=readings;a=readings", oidc_issuer=ISSUER))
+    path = tmp_path / "access.json"
+    elsewhere = {"client": "a", "site": "elsewhere", "feeds": ["readings"]}
+    path.write_text(json.dumps({"feed_readers": [elsewhere]}))
+    with pytest.raises(AccessError, match="not declared"):
+        Access(make_settings(tmp_path, access_file=str(path), oidc_issuer=ISSUER))
+    assert Access(make_settings(tmp_path)).verifier is None

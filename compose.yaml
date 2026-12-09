@@ -11,6 +11,11 @@ services:
       HORAE_FORECAST_TOKEN: ${HORAE_FORECAST_TOKEN:-}
       # Further sites and limited tokens. Mount the file and name it here.
       HORAE_ACCESS_FILE: ${HORAE_ACCESS_FILE:-}
+      # The platform's other systems read the feeds as service clients of this
+      # OpenID Connect provider (docs/feeds.md), e.g. HORAE_FEED_READERS=aletheia=readings.
+      HORAE_OIDC_ISSUER: ${HORAE_OIDC_ISSUER:-}
+      HORAE_OIDC_AUDIENCE: ${HORAE_OIDC_AUDIENCE:-}
+      HORAE_FEED_READERS: ${HORAE_FEED_READERS:-}
       # Set to "approve" to let a client carry out plans a person has approved.
       HORAE_ACTIONS: ${HORAE_ACTIONS:-off}
       # LLM that proposes hypotheses: claude-code, anthropic or ollama. Unset for none.

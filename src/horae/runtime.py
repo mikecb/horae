@@ -22,6 +22,7 @@ from horae.config import Settings
 from horae.connectors import Connectors
 from horae.decide import Planner
 from horae.detect import DetectConfig, Detector
+from horae.feeds import Publisher
 from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
 from horae.history import History
 from horae.ingest.syslog import SyslogServer
@@ -105,6 +106,8 @@ class Runtime:
         self.connectors = Connectors(self.meta)
         self.planner.connectors = self.connectors
         self.objectives = Objectives(self.meta, self.beliefs.ctx)
+        # What the platform's other systems read of this site (docs/feeds.md).
+        self.feeds = Publisher(self.meta, self.objectives, site, settings.detect_enabled)
         self.planner.objectives = self.objectives
         self._objectives: asyncio.Task | None = None
         self.actions = Actions(self.events, self.meta, self.beliefs, self.planner, settings.actions)
@@ -240,6 +243,10 @@ class Runtime:
                 await self.write(self.planner.measure_outcomes, now)
             except Exception:
                 log.exception("refreshing objectives failed")
+            try:
+                await self.write(self.feeds.publish, datetime.now(UTC))
+            except Exception:
+                log.exception("publishing the feeds failed")
             await asyncio.sleep(60)
 
     async def fit_world(self, model_id: int, now: datetime | None = None) -> dict[str, Any]:
