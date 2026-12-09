@@ -11,6 +11,7 @@ particular to one system:
 - [Home Assistant](home-assistant.md)
 - [UniFi Protect](unifi-protect.md)
 - [UniFi Network](unifi-network.md)
+- [Nomos](nomos.md), the platform's inventory: systems and devices added, removed and changed
 
 `GET /v1/contract` returns the parts, entity kinds and operations below as data, and
 `/v1/openapi.json` is authoritative for every payload. Where this page disagrees with

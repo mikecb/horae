@@ -1354,6 +1354,12 @@ FEED-CONVENTION.md), and Horae now publishes in it, outside `/v1` at
   nowhere else, so a reader can never ingest, propose or approve. A Horae token with
   `read` also reads its site's feeds. The site still comes from the grant, never the
   request.
+- Nomos's `inventory-changes` comes back in through a connector, `horae-nomos` in
+  the kit (2026-12-09), since the API stays the only way in: each event is a
+  `change` from source `nomos`, on the Horae entity with the device's MAC where
+  there is one and otherwise `nomos:<system>`, so the statistical candidates of an
+  investigation include what Nomos saw join, leave or change. The snapshot goes in
+  as back-fill, and members a system already had when confirmed are not sent.
 - *Not built:* a feed of hypotheses and their posteriors; Nomos assigning system
   ids back to Horae (they are set by hand or by a connector).
 

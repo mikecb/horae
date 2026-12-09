@@ -17,6 +17,7 @@ mcp = ["mcp>=2.3"]
 
 [project.scripts]
 horae-mcp = "horae_kit.mcp_server:main"
+horae-nomos = "horae_kit.nomos:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/horae_kit"]

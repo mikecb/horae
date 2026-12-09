@@ -155,3 +155,9 @@ Aletheia keeps the cursor by `--source`. The schedule reads one site, as `horae`
 read another, add a task to Aletheia's schedule with its own client and `--source`. A reading changes
 anything only once its indicator is registered there as measuring a condition, with
 the indicator's identifier above as its source reference.
+
+## What Horae takes from the platform
+
+Horae reads no feed itself: its API is the only way in. Nomos's `inventory-changes`
+(systems and devices added, removed and changed) comes in through the
+[Nomos connector](connectors/nomos.md), as `change` events like any other connector's.
