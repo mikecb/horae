@@ -1,5 +1,7 @@
 """Long history: hourly and daily summaries that outlive the raw events."""
 
+import asyncio
+import contextlib
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -257,6 +259,12 @@ def test_routes(tmp_path):
         assert c.get("/v1/health").json()["history"]["hourly"]["rows"] == 2
 
 
+async def _stop_history_loop(rt):
+    rt._retention.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await rt._retention
+
+
 def test_the_runtime_rolls_up_and_applies_retention(tmp_path):
     from fastapi.testclient import TestClient
 
@@ -267,8 +275,11 @@ def test_the_runtime_rolls_up_and_applies_retention(tmp_path):
         for t in (old, old + timedelta(minutes=1), now - timedelta(hours=2))
     ]
     with TestClient(create_app(make_settings(tmp_path, retention_days=1)), headers=AUTH) as c:
-        assert c.post("/v1/events", json={"events": events}).json()["stored"] == 3
         (rt,) = c.app.state.sites.values()
+        # Stop the background pass first: if it ran after the events arrived, it
+        # would do the work this test asks for, and the call below would find none.
+        c.portal.call(_stop_history_loop, rt)
+        assert c.post("/v1/events", json={"events": events}).json()["stored"] == 3
         done = c.portal.call(rt.keep_history)
         assert done["rolled_up"]["hours"] > 48
         assert done["dropped"]["raw"] == 2  # the two old readings, now rolled up
