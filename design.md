@@ -1448,6 +1448,19 @@ For long history and context (sections 4.8 and 4.9):
 9. Is taking the context part out before forecasting enough for detection, or does
    TimesFM do better given context directly, where its version supports that?
 
+### Ideas for later
+
+Not decided; to be designed in detail when the work starts.
+
+10. **A wider world model.** Extend it to more domains than HVAC and SRE,
+    to longer horizons, and across sites (within the rule that no site's
+    data reaches another). The aim is more robust closing of hypotheses:
+    today some that a world model should rule out stay open.
+11. **Explaining hypothesis tests.** Show, for each test, what was compared,
+    the prior, how the evidence moved it, and why it passed or failed. For a
+    person, shown visually on the card that asks them to act; for agents, as
+    fuller context on the same result.
+
 ## 14. Prior work consulted
 
 - [GALA: graph-augmented LLM agentic workflows for root cause analysis](https://arxiv.org/html/2508.12472v1)
