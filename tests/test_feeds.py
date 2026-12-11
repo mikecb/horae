@@ -286,8 +286,11 @@ def test_anomalies_are_published_when_they_open_and_retired_when_they_close(meta
     snap = [x for x in feeds.snapshot(meta, "anomalies") if not x.get("trailer")]
     assert [x["key"]["id"] for x in snap] == [f"horae:home:anomaly:{first}", f"horae:home:anomaly:{second}"]
     one, two = (x["record"] for x in snap)
-    assert one["system"] == "sys_HOME" and one["mac"] == "aa:bb:cc:00:11:22" and one["entity_name"] == "NAS"
+    # The site's system is not the anomaly's: not known is published as null.
+    assert one["system"] is None and one["site_system"] == "sys_HOME"
+    assert one["mac"] == "aa:bb:cc:00:11:22" and one["entity_name"] == "NAS"
     assert two["system"] == "sys_OTHER" and two["mac"] is None and two["end_time"] is None
+    assert one["nomos_events"] is None  # no events given to look in
     assert snap[0]["effective_at"] == one["start_time"]
     # Both feeds share one sequence of cursors.
     cursors = [int(x["cursor"]) for x in snap]
@@ -330,3 +333,64 @@ def test_the_feeds_keep_the_convention(tmp_path):
 
         for feed in feeds.FEEDS:
             assert feedcheck.check_publisher(get, feed, anonymous=lambda p, q: get(p, q, {})) == [], feed
+
+
+def test_entities_are_mapped_to_systems_by_the_site_s_rules(meta):
+    """Issue #36: a site maps entities to Nomos systems by entity pattern,
+    source, kind or area, without editing each entity; the entity's own
+    attribute still wins, and no match is null."""
+    pub = feeds.Publisher(
+        meta,
+        Standing(),
+        "home",
+        detecting=True,
+        system="sys_HOME",
+        systems="entity:sensor.garage_*=sys_GARAGE; area:Kitchen=sys_KITCHEN; source:unifi=sys_NET",
+    )
+
+    def entity(id_, source="ha", kind="sensor", **attributes):
+        return {"id": id_, "source": source, "kind": kind, "attributes": attributes}
+
+    assert pub.system_of(entity("sensor.garage_door")) == "sys_GARAGE"
+    assert pub.system_of(entity("sensor.fridge", area="kitchen")) == "sys_KITCHEN"
+    assert pub.system_of(entity("aa:bb", source="unifi")) == "sys_NET"
+    assert pub.system_of(entity("sensor.garage_x", nomos_system="sys_OWN")) == "sys_OWN"
+    assert pub.system_of(entity("sensor.attic")) is None
+    assert pub.system_of(None) is None
+    for bad in ("sensor.*=sys_A", "room:x=sys_A", "entity:x=A", "entity:=sys_A"):
+        with pytest.raises(ValueError, match="nomos_systems"):
+            feeds.system_rules(bad)
+
+
+def test_an_anomaly_names_the_nomos_changes_it_may_follow(meta, tmp_path):
+    """nomos#104: the Nomos connector carries each inventory change's event
+    id; an anomaly on the same entity soon after names it, so a reader of
+    both feeds can see one event, not two."""
+    from horae.store import EventStore
+    from horae.store.events import EventRow
+
+    events = EventStore(tmp_path / "e.duckdb")
+
+    def change(at, entity, event_id, source="nomos"):
+        return EventRow(
+            time=at, received=at, source=source, entity=entity, kind="change", value=None,
+            state=None, unit=None, message="asset.added", severity=None, template_id=None,
+            attributes={"nomos_event": event_id}, backfill=False, resolution=None,
+        )  # fmt: skip
+
+    events.insert(
+        [
+            change(NOW - timedelta(minutes=30), "sensor.x", "evt_0007"),
+            change(NOW - timedelta(hours=5), "sensor.x", "evt_0001"),  # long before
+            change(NOW - timedelta(minutes=10), "sensor.z", "evt_0008"),  # another entity
+            change(NOW - timedelta(minutes=5), "sensor.x", "evt_9999", source="ha"),  # not Nomos
+        ],
+        dedupe=False,
+    )
+    meta.upsert_entities([{"id": "sensor.x", "kind": "host", "attributes": {}}])
+    pub = feeds.Publisher(meta, Standing(), "home", detecting=True, events=events, lookback=7200)
+    anomaly(meta, NOW)
+    pub.publish(NOW)
+    (line,) = [x for x in feeds.snapshot(meta, "anomalies") if not x.get("trailer")]
+    assert line["record"]["nomos_events"] == ["evt_0007"]
+    events.close()

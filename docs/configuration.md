@@ -47,7 +47,8 @@ Set through environment variables.
 | `HORAE_OIDC_ISSUER` | none | An OpenID Connect provider whose service clients may read the [feeds](feeds.md). Needed once any feed reader is named. |
 | `HORAE_OIDC_AUDIENCE` | none | The audience the provider's tokens for Horae carry. Unset, only a client's own token (made out to that client, as Pocket ID issues them) is accepted. |
 | `HORAE_FEED_READERS` | none | The default site's feed readers, as `client=feed,feed;client=feed`. Other sites name theirs in the access file. |
-| `HORAE_NOMOS_SYSTEM` | none | The Nomos system this site is, named on each anomaly in the `anomalies` [feed](feeds.md). A site in the access file sets its own `nomos_system`. |
+| `HORAE_NOMOS_SYSTEM` | none | The Nomos system this site is, given as `site_system` on each anomaly in the `anomalies` [feed](feeds.md), never as its `system`. A site in the access file sets its own `nomos_system`. |
+| `HORAE_NOMOS_SYSTEMS` | none | Which Nomos system an entity belongs to, without editing each: `entity:GLOB=sys_…;source:NAME=sys_…;kind:KIND=sys_…;area:NAME=sys_…`, first match wins ([feeds](feeds.md)). A site in the access file sets its own `nomos_systems`. |
 | `HORAE_ACTIONS` | `off` | `approve` lets a client carry out plans a person has approved. |
 | `HORAE_PACKS_DIR` | none | Directory of extra domain packs. A pack with a built-in pack's name replaces it. |
 

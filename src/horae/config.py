@@ -107,10 +107,16 @@ class Settings:
     oidc_issuer: str = ""
     oidc_audience: str = ""
     feed_readers: str = ""
-    # The Nomos system this site is, named on every anomaly in the feeds so that
-    # Nomos and Aletheia can attach it. An entity's own `nomos_system` attribute
-    # overrides it. A site in the access file sets its own.
+    # The Nomos system this site is, named on every anomaly in the feeds as
+    # `site_system`. It is never given as an anomaly's own `system`: that comes
+    # from the entity's `nomos_system` attribute or from `nomos_systems`, and is
+    # null when neither says. A site in the access file sets its own.
     nomos_system: str = ""
+    # Which Nomos system an entity belongs to, without editing each entity:
+    # `match=sys_...;match=sys_...`, the first that matches winning, where a
+    # match is `entity:GLOB`, `source:NAME`, `kind:KIND` or `area:NAME`
+    # (docs/feeds.md). A site in the access file sets its own.
+    nomos_systems: str = ""
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> Settings:
@@ -164,4 +170,5 @@ class Settings:
             oidc_audience=env.get("HORAE_OIDC_AUDIENCE", "").strip(),
             feed_readers=env.get("HORAE_FEED_READERS", ""),
             nomos_system=env.get("HORAE_NOMOS_SYSTEM", "").strip(),
+            nomos_systems=env.get("HORAE_NOMOS_SYSTEMS", "").strip(),
         )

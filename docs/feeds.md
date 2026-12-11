@@ -98,8 +98,9 @@ ended. With detection off nothing opens or closes, so nothing is published.
 
 ```json
 {"id": "horae:default:anomaly:412", "anomaly": 412, "site": "default",
- "system": "sys_01JE6Z3K8Q", "entity": "sensor.nas_cpu", "entity_kind": "host",
- "entity_name": "NAS", "mac": "aa:bb:cc:00:11:22", "series": "reading:sensor.nas_cpu",
+ "system": "sys_01JE6Z3K8Q", "site_system": "sys_01JE6Z3HOME", "entity": "sensor.nas_cpu",
+ "entity_kind": "host", "entity_name": "NAS", "mac": "aa:bb:cc:00:11:22",
+ "nomos_events": ["evt_83HC"], "series": "reading:sensor.nas_cpu",
  "status": "open", "direction": "high", "peak_score": 6.2,
  "peak_time": "2026-12-09T11:55:00+00:00", "peak_observed": 91.0, "peak_expected": 34.5,
  "start_time": "2026-12-09T11:45:00+00:00", "end_time": null, "model": "baseline"}
@@ -109,11 +110,29 @@ ended. With detection off nothing opens or closes, so nothing is published.
 deviations ([Detection](detection.md)).
 
 **The shared key.** Nomos's system identifier is the key the platform shares, so each
-anomaly names one where Horae knows it: the entity's own `nomos_system` attribute,
-as a connector sends it, or else the site's (`HORAE_NOMOS_SYSTEM`, or
-`nomos_system` for a site in the access file). `mac` is the entity's `mac`
-attribute, lowercased, by which a reader can match a network host. Either is `null`
-when Horae does not have it.
+anomaly names one where Horae knows it, in `system`: the entity's own `nomos_system`
+attribute, as a connector sends it, or else the first of the site's rules that
+matches the entity (`HORAE_NOMOS_SYSTEMS`, or `nomos_systems` for a site in the
+access file):
+
+```
+HORAE_NOMOS_SYSTEMS='entity:sensor.garage_*=sys_GARAGE;area:Kitchen=sys_KITCHEN;source:unifi=sys_NET'
+```
+
+A rule is `entity:GLOB` (the entity id), `source:NAME` (the connector that sent it),
+`kind:KIND` or `area:NAME` (the entity's `area` attribute, any case), then `=` and a
+Nomos system id. Where neither says, `system` is `null`: Horae does not know, and
+does not guess. `site_system` is the system the site as a whole is
+(`HORAE_NOMOS_SYSTEM`, or `nomos_system` in the access file), given beside it and
+never in its place. `mac` is the entity's `mac` attribute, lowercased, by which a
+reader can match a network host, or `null`.
+
+**One event, not two.** `nomos_events` lists the `nomos_event` ids of the inventory
+changes the [Nomos connector](connectors/nomos.md) sent for the same entity in the
+`HORAE_PROPOSE_LOOKBACK` before the anomaly began, up to its peak. A reader that
+also reads Nomos's `inventory-changes` can see by them that the anomaly may follow
+a change it already has, and weigh the two as one. It is an empty list when there
+were none, and `null` when the entity is not known.
 
 ## Who may read
 

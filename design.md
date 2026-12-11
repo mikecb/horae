@@ -1342,8 +1342,11 @@ follows Nomos's pages the same way.
 
 - `anomalies` has one record per live anomaly, published when it opens and
   retired when it closes. Each names the Nomos system it belongs to (an entity's
-  `nomos_system` attribute, else the site's `nomos_system`) and the entity's MAC,
-  the keys by which Nomos and Aletheia attach it.
+  `nomos_system` attribute, else the first of the site's `nomos_systems` rules by
+  entity pattern, source, kind or area, else `null`, never the site's default,
+  which is given apart as `site_system`) and the entity's MAC, the keys by which
+  Nomos and Aletheia attach it. `nomos_events` names the Nomos inventory changes
+  sent for the same entity shortly before, so a reader sees one event, not two.
 - The first feed is `readings`: open anomalies, anomalies opened in the last day,
   and each objective's standing and remaining allowance, as numbers a risk register
   reads as indicators. Horae says nothing about risk; the reader decides which
