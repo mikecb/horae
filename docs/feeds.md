@@ -24,10 +24,14 @@ site's feeds and sees only those.
 ```
 GET /feeds/v1/{feed}/snapshot               every record, then a trailer
 GET /feeds/v1/{feed}/snapshot?as_of=TIME    the records as they were at that time
-GET /feeds/v1/{feed}/changes?after=CURSOR   every line after that cursor, in order
+GET /feeds/v1/{feed}/changes?after=CURSOR[&limit=N]
+                                            the lines after that cursor, in order, at
+                                            most N (default and most 10,000), then a trailer
 ```
 
-Each answers JSON Lines (`application/x-ndjson`). There are no other parameters.
+Each answers JSON Lines (`application/x-ndjson`), in the line FEED-CONVENTION v0.3
+fixes. There are no other parameters: an unknown one, a missing `after` or a `limit`
+outside 1 to 10,000 is refused with 400.
 `as_of` is a date or an ISO time (UTC if no zone is given), in recorded time: what
 Horae had published then.
 
@@ -49,8 +53,11 @@ Horae had published then.
 - **Repeatable.** Lines are never rewritten. Asking again from an old cursor returns
   the same lines.
 - **No gap.** A snapshot ends with
-  `{"feed": "readings", "v": 1, "trailer": true, "cursor": "1834", "count": 9}`, the
-  cursor it is consistent with. Take a snapshot, then follow changes from there.
+  `{"feed": "readings", "v": 1, "trailer": true, "cursor": "1834", "count": 9, "more": false}`,
+  the cursor it is consistent with. Take a snapshot, then follow changes from there.
+- **Paged.** A page of changes ends with a trailer too: its `cursor` is the last
+  line's (or `after`, when there were none), and `more: true` means ask again from
+  it. Keep the cursor after each page. A response without its trailer was cut short.
 - **Absent is said.** Every field is on every line. A value Horae does not have is
   `null`: the anomaly counts while detection is off, or the standing of an objective
   it cannot evaluate.
@@ -91,8 +98,9 @@ ended. With detection off nothing opens or closes, so nothing is published.
 
 ```json
 {"id": "horae:default:anomaly:412", "anomaly": 412, "site": "default",
- "system": "sys_01JE6Z3K8Q", "entity": "sensor.nas_cpu", "entity_kind": "host",
- "entity_name": "NAS", "mac": "aa:bb:cc:00:11:22", "series": "reading:sensor.nas_cpu",
+ "system": "sys_01JE6Z3K8Q", "site_system": "sys_01JE6Z3HOME", "entity": "sensor.nas_cpu",
+ "entity_kind": "host", "entity_name": "NAS", "mac": "aa:bb:cc:00:11:22",
+ "nomos_events": ["evt_83HC"], "series": "reading:sensor.nas_cpu",
  "status": "open", "direction": "high", "peak_score": 6.2,
  "peak_time": "2026-12-09T11:55:00+00:00", "peak_observed": 91.0, "peak_expected": 34.5,
  "start_time": "2026-12-09T11:45:00+00:00", "end_time": null, "model": "baseline"}
@@ -102,11 +110,29 @@ ended. With detection off nothing opens or closes, so nothing is published.
 deviations ([Detection](detection.md)).
 
 **The shared key.** Nomos's system identifier is the key the platform shares, so each
-anomaly names one where Horae knows it: the entity's own `nomos_system` attribute,
-as a connector sends it, or else the site's (`HORAE_NOMOS_SYSTEM`, or
-`nomos_system` for a site in the access file). `mac` is the entity's `mac`
-attribute, lowercased, by which a reader can match a network host. Either is `null`
-when Horae does not have it.
+anomaly names one where Horae knows it, in `system`: the entity's own `nomos_system`
+attribute, as a connector sends it, or else the first of the site's rules that
+matches the entity (`HORAE_NOMOS_SYSTEMS`, or `nomos_systems` for a site in the
+access file):
+
+```
+HORAE_NOMOS_SYSTEMS='entity:sensor.garage_*=sys_GARAGE;area:Kitchen=sys_KITCHEN;source:unifi=sys_NET'
+```
+
+A rule is `entity:GLOB` (the entity id), `source:NAME` (the connector that sent it),
+`kind:KIND` or `area:NAME` (the entity's `area` attribute, any case), then `=` and a
+Nomos system id. Where neither says, `system` is `null`: Horae does not know, and
+does not guess. `site_system` is the system the site as a whole is
+(`HORAE_NOMOS_SYSTEM`, or `nomos_system` in the access file), given beside it and
+never in its place. `mac` is the entity's `mac` attribute, lowercased, by which a
+reader can match a network host, or `null`.
+
+**One event, not two.** `nomos_events` lists the `nomos_event` ids of the inventory
+changes the [Nomos connector](connectors/nomos.md) sent for the same entity in the
+`HORAE_PROPOSE_LOOKBACK` before the anomaly began, up to its peak. A reader that
+also reads Nomos's `inventory-changes` can see by them that the anomaly may follow
+a change it already has, and weigh the two as one. It is an empty list when there
+were none, and `null` when the entity is not known.
 
 ## Who may read
 

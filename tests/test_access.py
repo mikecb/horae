@@ -87,6 +87,8 @@ def test_roles_are_enforced(tmp_path):
             "name": "dashboard",
             "site": "default",
             "roles": ["read"],
+            "person": None,
+            "fronts": False,
         }
 
         # An agent may propose and carry out, but not decide.
@@ -131,6 +133,8 @@ def test_sites_are_kept_apart(tmp_path):
             "name": "rental-all",
             "site": "rental",
             "roles": sorted(ROLES),
+            "person": None,
+            "fronts": False,
         }
         assert c.get("/v1/health", headers=work).json()["site"] == "work"
 

@@ -263,6 +263,15 @@ directory as it was; each other site gets a directory beneath it. A site may ove
 settings such as its syslog ports, which are off unless set, since two sites cannot
 listen on one port. Reference feeds are not built.
 
+As built (2026-12-11, horae #35): approving is a person's. A person declared in the
+access file (`people`, by the subject the identity provider gives them) or in
+`HORAE_PEOPLE` may present their own OpenID Connect token, made out to Horae or to a
+client people sign in at; a token acting for someone else (`act`) is not that person.
+A token marked `fronts`, such as Home Assistant's, approves only by naming the person
+who clicked in `X-Horae-Person`, with what both it and that person may do, and the
+audit log records `person:<name> via <token>`. `HORAE_APPROVE_NEEDS_PERSON` takes
+approve from every token that is not a person and names none.
+
 ### 4.8 Long history
 
 Status: built (as built, at the end of this section).
@@ -613,6 +622,12 @@ effect is measured.
 
 JEPA was first filed here as the decision model. It is a world model: it predicts
 outcomes and does not choose between them. Choosing is section 6.5.
+
+*Not Aletheia's world model.* Aletheia, the platform's risk engine, also has a "world
+model" (its DESIGN 10.6): the company's beliefs about the conditions that drive risk,
+held as probabilities over years. Horae's predicts one site's readings over hours, for
+planning. They share a name and nothing else, and neither reads the other; what Horae
+sees reaches Aletheia only through its feeds (Aletheia #78).
 
 The planner answers "what should be tested or done next". It is built in two steps:
 
@@ -1334,12 +1349,19 @@ Authentication is a bearer token per client.
 with Nomos (inventory and posture), Pallas (policy) and Aletheia (risk). Those
 integrate only by pulling each other's feeds in one shape (Pallas's
 FEED-CONVENTION.md), and Horae now publishes in it, outside `/v1` at
-`/feeds/v1/{feed}/snapshot` and `/changes` (`docs/feeds.md`).
+`/feeds/v1/{feed}/snapshot` and `/changes` (`docs/feeds.md`). Changes come a page
+at a time (`limit`, default and most 10,000, and a trailer with `more`), as
+FEED-CONVENTION v0.3 fixes, and the feeds pass the family's conformance kit
+(`tests/feedcheck.py`, a copy of the one kept in Pallas). The Nomos connector
+follows Nomos's pages the same way.
 
 - `anomalies` has one record per live anomaly, published when it opens and
   retired when it closes. Each names the Nomos system it belongs to (an entity's
-  `nomos_system` attribute, else the site's `nomos_system`) and the entity's MAC,
-  the keys by which Nomos and Aletheia attach it.
+  `nomos_system` attribute, else the first of the site's `nomos_systems` rules by
+  entity pattern, source, kind or area, else `null`, never the site's default,
+  which is given apart as `site_system`) and the entity's MAC, the keys by which
+  Nomos and Aletheia attach it. `nomos_events` names the Nomos inventory changes
+  sent for the same entity shortly before, so a reader sees one event, not two.
 - The first feed is `readings`: open anomalies, anomalies opened in the last day,
   and each objective's standing and remaining allowance, as numbers a risk register
   reads as indicators. Horae says nothing about risk; the reader decides which

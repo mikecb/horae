@@ -1064,12 +1064,15 @@ class MetaStore:
             ).fetchall()
         return [self._feed_row(r) for r in rows]
 
-    def feed_changes(self, feed: str, after: int) -> list[dict[str, Any]]:
-        """Every line of a feed after a cursor, in order."""
+    def feed_changes(self, feed: str, after: int, limit: int | None = None) -> list[dict[str, Any]]:
+        """The lines of a feed after a cursor, in order: all, or the first `limit`."""
+        sql = "SELECT * FROM feed_lines WHERE feed = ? AND seq > ? ORDER BY seq"
+        args: list[Any] = [feed, after]
+        if limit is not None:
+            sql += " LIMIT ?"
+            args.append(limit)
         with self._reading() as conn:
-            rows = conn.execute(
-                "SELECT * FROM feed_lines WHERE feed = ? AND seq > ? ORDER BY seq", [feed, after]
-            ).fetchall()
+            rows = conn.execute(sql, args).fetchall()
         return [self._feed_row(r) for r in rows]
 
     def get_value(self, key: str) -> str | None:

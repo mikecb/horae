@@ -1,4 +1,4 @@
-"""Service clients of an OpenID Connect provider, as feed readers.
+"""Service clients and people of an OpenID Connect provider.
 
 A sibling system (Aletheia, Nomos) reads Horae's feeds as a service identity
 from the company's identity provider, not with a Horae token. The provider
@@ -11,6 +11,10 @@ out to Horae (``HORAE_OIDC_AUDIENCE``), or, as Pocket ID issues a
 client-credentials token, made out to the reading client itself with that
 client as its subject. A token that acts for a person, or names a verified
 person, is not a service's and is refused.
+
+A person signs in too, to approve (horae #35): their own token, made out to Horae
+or to a client named as one people sign in at, and acting for no one else. An
+agent's token acting for a person (an ``act`` claim) is not that person.
 """
 
 from __future__ import annotations
@@ -82,10 +86,7 @@ class Verifier:
                 return k
         return None
 
-    def client(self, token: str) -> str:
-        """The service client a token is for, if this issuer signed it, it has
-        not expired, it is made out to Horae or to that client itself, and it
-        acts for no person. Otherwise raises Unauthenticated."""
+    def _claims(self, token: str) -> dict:
         try:
             header = jwt.get_unverified_header(token)
         except jwt.InvalidTokenError as exc:
@@ -96,7 +97,7 @@ class Verifier:
         if key is None:
             raise Unauthenticated("signed with a key the issuer does not publish")
         try:
-            claims = jwt.decode(
+            return jwt.decode(
                 token,
                 key.key,
                 algorithms=[header["alg"]],
@@ -106,6 +107,30 @@ class Verifier:
             )
         except jwt.InvalidTokenError as exc:
             raise Unauthenticated(str(exc)) from None
+
+    def person(self, token: str, clients: frozenset[str] = frozenset()) -> str:
+        """The subject of a person's own token: signed by this issuer, not
+        expired, made out to Horae or to one of `clients`, acting for no one
+        else, and not a service client's own. Otherwise raises Unauthenticated."""
+        claims = self._claims(token)
+        if "act" in claims:
+            raise Unauthenticated("the token acts for someone else, so it is not that person's")
+        sub = claims.get("sub")
+        if not isinstance(sub, str) or not sub:
+            raise Unauthenticated("the token names no subject")
+        audiences = [a for a in _audiences(claims) if isinstance(a, str)]
+        if not ((self.audience and self.audience in audiences) or clients.intersection(audiences)):
+            raise Unauthenticated("the token is not made out to Horae or a client people sign in at")
+        named = [c for c in (claims.get("azp"), claims.get("client_id"), *audiences) if isinstance(c, str)]
+        if any(sub in (c, f"client-{c}", f"{c}@clients") for c in named):
+            raise Unauthenticated("a service client's own token is not a person's")
+        return sub
+
+    def client(self, token: str) -> str:
+        """The service client a token is for, if this issuer signed it, it has
+        not expired, it is made out to Horae or to that client itself, and it
+        acts for no person. Otherwise raises Unauthenticated."""
+        claims = self._claims(token)
         named = {c for c in (claims.get("azp"), claims.get("client_id")) if c}
         if len(named) != 1:
             raise Unauthenticated("the token names no one client, or two that disagree")

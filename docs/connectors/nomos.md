@@ -32,8 +32,10 @@ that Nomos owns that inventory, this is how Horae learns of it.
 
 The first read takes Nomos's snapshot, the last ninety days of events, and sends it to
 `POST /v1/backfill`, so old changes raise no live alert. After that it reads the changes
-after the cursor it keeps, every five minutes, and sends them as live events. The cursor
-is written to a small file only once Horae has stored what it covers; Horae skips an
+after the cursor it keeps, every five minutes, and sends them as live events. Changes
+come a page at a time; it asks again while Nomos's trailer says `more`, and refuses a
+page without its trailer as cut short. The cursor is written to a small file after
+each page, only once Horae has stored what it covers; Horae skips an
 event it already has, so a crash in between sends a few twice and stores them once.
 
 ## Running it

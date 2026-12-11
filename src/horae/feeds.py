@@ -18,6 +18,7 @@ risk; which condition an indicator measures is decided by the reader.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -50,12 +51,26 @@ class Publisher:
     """Works out the site's readings and records a line for each that changed.
     Runs on the site's write thread."""
 
-    def __init__(self, meta, objectives, site: str, detecting: bool, system: str = ""):
+    def __init__(
+        self,
+        meta,
+        objectives,
+        site: str,
+        detecting: bool,
+        system: str = "",
+        *,
+        systems: str = "",
+        events=None,
+        lookback: int = 7200,
+    ):
         self.meta = meta
         self.objectives = objectives
         self.site = site
         self.detecting = detecting
         self.system = system or None
+        self.rules = system_rules(systems)
+        self.events = events
+        self.lookback = lookback
         # The last line recorded for each key of each feed: (op, record).
         self._last: dict[tuple[str, str], tuple[str, dict[str, Any]]] | None = None
 
@@ -120,22 +135,57 @@ class Publisher:
                 )
         return dict(found)
 
+    def system_of(self, entity: dict[str, Any] | None) -> str | None:
+        """The Nomos system an entity belongs to: its own `nomos_system`
+        attribute, else the first of the site's `nomos_systems` rules that
+        matches it, else None (not known; never the site's default)."""
+        if entity is None:
+            return None
+        own = (entity.get("attributes") or {}).get("nomos_system")
+        if isinstance(own, str) and own:
+            return own
+        for field, pattern, system in self.rules:
+            if _matches(entity, field, pattern):
+                return system
+        return None
+
+    def nomos_events(self, row: dict[str, Any]) -> list[str] | None:
+        """The Nomos inventory changes this anomaly may follow: the
+        `nomos_event` ids of change events the Nomos connector sent for the
+        same entity, from `lookback` before the anomaly began to its peak.
+        A reader that also reads Nomos's `inventory-changes` sees by them
+        that the two are one event. None when Horae has no events to look in."""
+        if self.events is None or not row.get("entity"):
+            return None
+        start = parse_time(row["start_time"])
+        found = self.events.query(
+            source="nomos",
+            kind="change",
+            entity=row["entity"],
+            since=start - timedelta(seconds=self.lookback),
+            until=max(parse_time(row["peak_time"]), start) + timedelta(seconds=1),
+            limit=50,
+        )
+        ids = {(e.get("attributes") or {}).get("nomos_event") for e in found}
+        return sorted(i for i in ids if isinstance(i, str) and i)
+
     def anomaly(self, row: dict[str, Any]) -> dict[str, Any]:
         """An anomaly as the feed carries it: what it was seen on, and the
         system and host a sibling can attach it to."""
         entity = self.meta.get_entity(row["entity"]) if row.get("entity") else None
         attributes = (entity or {}).get("attributes") or {}
-        system = attributes.get("nomos_system")
         mac = attributes.get("mac")
         return {
             "id": f"horae:{self.site}:anomaly:{row['id']}",
             "anomaly": row["id"],
             "site": self.site,
-            "system": system if isinstance(system, str) and system else self.system,
+            "system": self.system_of(entity),
+            "site_system": self.system,
             "entity": row.get("entity"),
             "entity_kind": (entity or {}).get("kind"),
             "entity_name": (entity or {}).get("name"),
             "mac": mac.lower() if isinstance(mac, str) and mac else None,
+            "nomos_events": self.nomos_events(row),
             "series": row["series"],
             "status": row["status"],
             "direction": row["direction"],
@@ -196,6 +246,35 @@ class Publisher:
         return len(lines)
 
 
+RULE_FIELDS = ("entity", "source", "kind", "area")
+
+
+def system_rules(text: str) -> list[tuple[str, str, str]]:
+    """`match=sys_...;match=sys_...` as (field, pattern, system), in order.
+    Raises ValueError for a rule it cannot read, so a typing mistake stops
+    the site starting rather than leaving anomalies unattached."""
+    out = []
+    for part in filter(None, (p.strip() for p in text.split(";"))):
+        match, sep, system = part.rpartition("=")
+        field, colon, pattern = match.partition(":")
+        system = system.strip()
+        if not sep or not colon or field.strip() not in RULE_FIELDS or not pattern.strip():
+            raise ValueError(f"nomos_systems: {part!r} is not entity|source|kind|area:PATTERN=sys_...")
+        if not system.startswith("sys_"):
+            raise ValueError(f"nomos_systems: {system!r} is not a Nomos system id (sys_...)")
+        out.append((field.strip(), pattern.strip(), system))
+    return out
+
+
+def _matches(entity: dict[str, Any], field: str, pattern: str) -> bool:
+    if field == "entity":
+        return fnmatch.fnmatchcase(entity.get("id") or "", pattern)
+    if field == "area":
+        area = (entity.get("attributes") or {}).get("area")
+        return isinstance(area, str) and area.casefold() == pattern.casefold()
+    return fnmatch.fnmatchcase(str(entity.get(field) or ""), pattern)
+
+
 def _line(row: dict[str, Any]) -> dict[str, Any]:
     record = row["record"]
     effective = record.get("at")
@@ -220,7 +299,7 @@ def snapshot(meta, feed: str, as_of: datetime | None = None) -> list[dict[str, A
     cursor = meta.feed_cursor(stamp(as_of) if as_of else None)
     rows = meta.feed_latest(feed, cursor)
     trailer = {"feed": feed, "v": V, "trailer": True, "cursor": str(cursor), "count": len(rows)}
-    return [_line(r) for r in rows] + [trailer]
+    return [_line(r) for r in rows] + [trailer | {"more": False}]
 
 
 def changes(meta, feed: str, after: str) -> list[dict[str, Any]]:
@@ -229,6 +308,25 @@ def changes(meta, feed: str, after: str) -> list[dict[str, Any]]:
     if not after.isdigit() or len(after) > 18:
         raise ValueError("a cursor is a number Horae gave")
     return [_line(r) for r in meta.feed_changes(feed, int(after))]
+
+
+LIMIT = 10_000  # the most lines in one page of changes (FEED-CONVENTION v0.3)
+
+
+def page(meta, feed: str, after: str, limit: int = LIMIT) -> list[dict[str, Any]]:
+    """One page of changes after a cursor, then a trailer naming the last
+    cursor covered and whether there is more. Each cursor is one line, so a
+    page never splits a change. Raises ValueError for a bad cursor or limit."""
+    if not 1 <= limit <= LIMIT:
+        raise ValueError("limit is from 1 to 10000")
+    if not after.isdigit() or len(after) > 18:
+        raise ValueError("a cursor is a number Horae gave")
+    lines = [_line(r) for r in meta.feed_changes(feed, int(after), limit + 1)]
+    more = len(lines) > limit
+    lines = lines[:limit]
+    cursor = lines[-1]["cursor"] if lines else str(int(after))
+    trailer = {"feed": feed, "v": V, "trailer": True, "cursor": cursor, "count": len(lines)}
+    return [*lines, trailer | {"more": more}]
 
 
 def body(lines: list[dict[str, Any]]) -> str:
