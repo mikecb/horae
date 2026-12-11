@@ -1104,14 +1104,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return PlainTextResponse(feeds.body(feeds.snapshot(rt.meta, feed, when)), media_type=NDJSON)
 
     @feed_router.get("/{feed}/changes", response_class=PlainTextResponse)
-    def feed_changes(rt: FeedRt, request: Request, feed: str, after: str = "0") -> PlainTextResponse:
-        """Every line of the feed after a cursor, in order."""
-        if set(request.query_params) - {"after"}:
+    def feed_changes(
+        rt: FeedRt, request: Request, feed: str, after: str | None = None, limit: str | None = None
+    ) -> PlainTextResponse:
+        """A page of the feed's lines after a cursor, in order, then a trailer
+        saying whether there is more (FEED-CONVENTION v0.3)."""
+        if set(request.query_params) - {"after", "limit"}:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "unknown parameter")
+        if after is None:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "after: a cursor, or 0 for everything")
         try:
-            lines = feeds.changes(rt.meta, feed, after)
-        except ValueError:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "a cursor is a number Horae gave") from None
+            lines = feeds.page(rt.meta, feed, after, int(limit) if limit is not None else feeds.LIMIT)
+        except ValueError as e:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, str(e)) from None
         return PlainTextResponse(feeds.body(lines), media_type=NDJSON)
 
     app.include_router(feed_router)

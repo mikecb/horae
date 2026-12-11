@@ -220,7 +220,7 @@ def snapshot(meta, feed: str, as_of: datetime | None = None) -> list[dict[str, A
     cursor = meta.feed_cursor(stamp(as_of) if as_of else None)
     rows = meta.feed_latest(feed, cursor)
     trailer = {"feed": feed, "v": V, "trailer": True, "cursor": str(cursor), "count": len(rows)}
-    return [_line(r) for r in rows] + [trailer]
+    return [_line(r) for r in rows] + [trailer | {"more": False}]
 
 
 def changes(meta, feed: str, after: str) -> list[dict[str, Any]]:
@@ -229,6 +229,25 @@ def changes(meta, feed: str, after: str) -> list[dict[str, Any]]:
     if not after.isdigit() or len(after) > 18:
         raise ValueError("a cursor is a number Horae gave")
     return [_line(r) for r in meta.feed_changes(feed, int(after))]
+
+
+LIMIT = 10_000  # the most lines in one page of changes (FEED-CONVENTION v0.3)
+
+
+def page(meta, feed: str, after: str, limit: int = LIMIT) -> list[dict[str, Any]]:
+    """One page of changes after a cursor, then a trailer naming the last
+    cursor covered and whether there is more. Each cursor is one line, so a
+    page never splits a change. Raises ValueError for a bad cursor or limit."""
+    if not 1 <= limit <= LIMIT:
+        raise ValueError("limit is from 1 to 10000")
+    if not after.isdigit() or len(after) > 18:
+        raise ValueError("a cursor is a number Horae gave")
+    lines = [_line(r) for r in meta.feed_changes(feed, int(after), limit + 1)]
+    more = len(lines) > limit
+    lines = lines[:limit]
+    cursor = lines[-1]["cursor"] if lines else str(int(after))
+    trailer = {"feed": feed, "v": V, "trailer": True, "cursor": cursor, "count": len(lines)}
+    return [*lines, trailer | {"more": more}]
 
 
 def body(lines: list[dict[str, Any]]) -> str:

@@ -1334,7 +1334,11 @@ Authentication is a bearer token per client.
 with Nomos (inventory and posture), Pallas (policy) and Aletheia (risk). Those
 integrate only by pulling each other's feeds in one shape (Pallas's
 FEED-CONVENTION.md), and Horae now publishes in it, outside `/v1` at
-`/feeds/v1/{feed}/snapshot` and `/changes` (`docs/feeds.md`).
+`/feeds/v1/{feed}/snapshot` and `/changes` (`docs/feeds.md`). Changes come a page
+at a time (`limit`, default and most 10,000, and a trailer with `more`), as
+FEED-CONVENTION v0.3 fixes, and the feeds pass the family's conformance kit
+(`tests/feedcheck.py`, a copy of the one kept in Pallas). The Nomos connector
+follows Nomos's pages the same way.
 
 - `anomalies` has one record per live anomaly, published when it opens and
   retired when it closes. Each names the Nomos system it belongs to (an entity's

@@ -97,11 +97,11 @@ def fetch(http: httpx.Client, base: str, token: str | None, after: str | None) -
         if not isinstance(line, dict) or line.get("feed") != FEED or line.get("v") != 1:
             raise NomosError(f"line {number}: not a line of {FEED}, version 1")
         lines.append(line)
-    if after is None:
-        if not lines or not lines[-1].get("trailer"):
-            raise NomosError("the snapshot has no trailer, so it may be cut short")
-        if lines[-1].get("count") != len(lines) - 1:
-            raise NomosError("the snapshot holds a different number of lines than its trailer counts")
+    what = "snapshot" if after is None else "page of changes"
+    if not lines or not lines[-1].get("trailer"):
+        raise NomosError(f"the {what} has no trailer, so it may be cut short")
+    if lines[-1].get("count") != len(lines) - 1:
+        raise NomosError(f"the {what} holds a different number of lines than its trailer counts")
     return lines
 
 
@@ -233,28 +233,37 @@ class Follower:
 
     async def once(self) -> dict[str, Any]:
         """One read. The snapshot (the last ninety days) goes in as history, so
-        it raises no live alert; changes after it go in as they happen. The
-        cursor is kept only once Horae has what it covers."""
-        after = self.cursor()
-        lines = await asyncio.to_thread(fetch, self.http, self.nomos_url, self.token(), after)
+        it raises no live alert; changes after it go in as they happen, a page
+        at a time while Nomos says there is more. The cursor is kept after
+        each page, once Horae has what it covers."""
+        first = self.cursor()
         known = await macs(self.horae)
 
         def entity_for(record: dict[str, Any]) -> str | None:
             mac = (record.get("subject") or {}).get("mac")
             return known.get(mac.lower()) if isinstance(mac, str) else None
 
-        events, cursor = to_events(lines, entity_for=entity_for, types=self.types)
-        stored = 0
-        if events:
-            if after is None:
-                stored = await self.horae.backfill(events)
+        after, sent, stored = first, 0, 0
+        while True:
+            lines = await asyncio.to_thread(fetch, self.http, self.nomos_url, self.token(), after)
+            events, cursor = to_events(lines, entity_for=entity_for, types=self.types)
+            if events:
+                if after is None:
+                    stored += await self.horae.backfill(events)
+                else:
+                    for i in range(0, len(events), 5000):
+                        stored += (await self.horae.send(events[i : i + 5000]))["stored"]
+            sent += len(events)
+            more = after is not None and bool(lines[-1].get("more"))
+            if cursor is not None and cursor != after:
+                self._keep(cursor)
             else:
-                for i in range(0, len(events), 5000):
-                    stored += (await self.horae.send(events[i : i + 5000]))["stored"]
-        if cursor is not None and cursor != after:
-            self._keep(cursor)
-        return {"read": "snapshot" if after is None else "changes", "sent": len(events), "stored": stored,
-                "cursor": cursor or after}  # fmt: skip
+                more = False  # a page that moves nothing on is never asked again
+            after = cursor or after
+            if not more:
+                break
+        return {"read": "snapshot" if first is None else "changes", "sent": sent, "stored": stored,
+                "cursor": after}  # fmt: skip
 
     async def run(self, interval: float = INTERVAL) -> None:
         spec = {"system": SOURCE, "version": VERSION, "parts": ["changes"], "capabilities": []}

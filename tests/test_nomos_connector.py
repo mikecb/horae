@@ -40,6 +40,7 @@ class Nomos:
         ]
         self.changes: list[dict] = []
         self.seen: list[str] = []
+        self.page = 10_000
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.headers.get("authorization") != "Bearer nomos-token":
@@ -49,7 +50,10 @@ class Nomos:
             lines = [*self.snapshot, trailer(5, len(self.snapshot))]
         else:
             after = int(request.url.params["after"])
-            lines = [x for x in self.changes if int(x["cursor"]) > after]
+            rest = [x for x in self.changes if int(x["cursor"]) > after]
+            lines = rest[: self.page]
+            last = int(lines[-1]["cursor"]) if lines else after
+            lines.append(trailer(last, len(lines)) | {"more": len(rest) > len(lines)})
         return httpx.Response(200, text="".join(json.dumps(x) + "\n" for x in lines))
 
 
@@ -115,6 +119,7 @@ def test_the_follower_sends_history_then_changes_and_keeps_its_place(tmp_path):
                 line(7, "asset.added", 1, subject=DEVICE, initial=False),
                 line(8, "asset.removed", subject=DEVICE | {"label": "old-phone", "mac": None}, initial=False),
             ]
+            nomos.page = 1  # one line a page: the follower asks again while Nomos says more
             second = await follower.once()
             assert second == {"read": "changes", "sent": 2, "stored": 2, "cursor": "8"}
             again = await follower.once()
@@ -122,6 +127,7 @@ def test_the_follower_sends_history_then_changes_and_keeps_its_place(tmp_path):
             assert nomos.seen == [
                 "/feeds/v1/inventory-changes/snapshot?",
                 "/feeds/v1/inventory-changes/changes?after=5",
+                "/feeds/v1/inventory-changes/changes?after=7",
                 "/feeds/v1/inventory-changes/changes?after=8",
             ]
 

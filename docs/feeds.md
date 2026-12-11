@@ -24,10 +24,14 @@ site's feeds and sees only those.
 ```
 GET /feeds/v1/{feed}/snapshot               every record, then a trailer
 GET /feeds/v1/{feed}/snapshot?as_of=TIME    the records as they were at that time
-GET /feeds/v1/{feed}/changes?after=CURSOR   every line after that cursor, in order
+GET /feeds/v1/{feed}/changes?after=CURSOR[&limit=N]
+                                            the lines after that cursor, in order, at
+                                            most N (default and most 10,000), then a trailer
 ```
 
-Each answers JSON Lines (`application/x-ndjson`). There are no other parameters.
+Each answers JSON Lines (`application/x-ndjson`), in the line FEED-CONVENTION v0.3
+fixes. There are no other parameters: an unknown one, a missing `after` or a `limit`
+outside 1 to 10,000 is refused with 400.
 `as_of` is a date or an ISO time (UTC if no zone is given), in recorded time: what
 Horae had published then.
 
@@ -49,8 +53,11 @@ Horae had published then.
 - **Repeatable.** Lines are never rewritten. Asking again from an old cursor returns
   the same lines.
 - **No gap.** A snapshot ends with
-  `{"feed": "readings", "v": 1, "trailer": true, "cursor": "1834", "count": 9}`, the
-  cursor it is consistent with. Take a snapshot, then follow changes from there.
+  `{"feed": "readings", "v": 1, "trailer": true, "cursor": "1834", "count": 9, "more": false}`,
+  the cursor it is consistent with. Take a snapshot, then follow changes from there.
+- **Paged.** A page of changes ends with a trailer too: its `cursor` is the last
+  line's (or `after`, when there were none), and `more: true` means ask again from
+  it. Keep the cursor after each page. A response without its trailer was cut short.
 - **Absent is said.** Every field is on every line. A value Horae does not have is
   `null`: the anomaly counts while detection is off, or the standing of an objective
   it cannot evaluate.
