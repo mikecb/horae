@@ -68,6 +68,8 @@ from horae.world import NotFitted
 from horae.world.service import ScheduleIn, WorldModelIn
 
 _bearer = HTTPBearer(auto_error=False)
+# A client that fronts people names the person who clicked.
+PERSON_HEADER = "X-Horae-Person"
 
 
 def _authorize(
@@ -79,19 +81,31 @@ def _authorize(
     if access.settings.auth_disabled:
         grant = access.anonymous
     else:
-        grant = access.check(credentials.credentials) if credentials else None
+        presented = credentials.credentials if credentials else None
+        grant = (access.check(presented) or access.person(presented)) if presented else None
         if grant is None:
             raise HTTPException(
                 status.HTTP_401_UNAUTHORIZED,
                 "missing or invalid bearer token",
                 headers={"WWW-Authenticate": "Bearer"},
             )
+        try:
+            grant = access.acting(grant, request.headers.get(PERSON_HEADER))
+        except PermissionError as exc:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, str(exc)) from None
     route = request.scope.get("route")
     needed = role_for(request.method, getattr(route, "path", ""))
     if not needed:
         # Nobody has said who this route is for, so it is for no one.
         raise HTTPException(status.HTTP_403_FORBIDDEN, "this route has not been assigned a role")
     if not grant.roles.intersection(needed):
+        if "approve" in needed and grant.fronts and grant.person is None:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                f"this client fronts people: name the person who approved in {PERSON_HEADER}",
+            )
+        if "approve" in needed and access.settings.approve_needs_person and grant.person is None:
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "approving needs a person")
         raise HTTPException(status.HTTP_403_FORBIDDEN, f"this token lacks the {' or '.join(needed)} role")
     request.state.grant = grant
     return grant
@@ -114,7 +128,8 @@ def _feed_reader(
     elif credentials is None:
         grant = None
     else:
-        grant = access.check(credentials.credentials) or access.feed_reader(credentials.credentials)
+        presented = credentials.credentials
+        grant = access.check(presented) or access.person(presented) or access.feed_reader(presented)
     if grant is None:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
@@ -1007,7 +1022,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @v1.get("/whoami", tags=["health"])
     async def whoami(grant: Who) -> dict[str, Any]:
         """The name, site and roles of the token in use."""
-        return {"name": grant.name, "site": grant.site, "roles": sorted(grant.roles)}
+        return {
+            "name": grant.name,
+            "site": grant.site,
+            "roles": sorted(grant.roles),
+            "person": grant.person,
+            "fronts": grant.fronts,
+        }
 
     # Health
 

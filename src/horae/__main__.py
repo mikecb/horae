@@ -101,6 +101,9 @@ def main(argv: list[str] | None = None) -> int:
     t.add_argument("--name", help="name it, and also print its entry for the access file")
     t.add_argument("--site", default="default", help="the site the token belongs to")
     t.add_argument("--roles", default="read", help="comma-separated: read, ingest, propose, execute, approve")
+    t.add_argument(
+        "--fronts", action="store_true", help="a client that fronts people, approving only by naming one"
+    )
     r = sub.add_parser(
         "replay",
         help="run detection over stored history on a running Horae (HORAE_URL, HORAE_TOKENS)",
@@ -125,6 +128,8 @@ def main(argv: list[str] | None = None) -> int:
 
         try:
             token, entry = new_token(args.name, args.site, [r for r in args.roles.split(",") if r])
+            if entry and args.fronts:
+                entry["fronts"] = True
         except AccessError as exc:
             print(exc, file=sys.stderr)
             return 2

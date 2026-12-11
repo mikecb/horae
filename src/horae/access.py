@@ -3,6 +3,12 @@
 Every token belongs to one site and carries a set of roles. Every API route
 needs one role. A route nobody has mapped is refused, so a new endpoint is
 closed until someone decides who it is for.
+
+Approving is a person's (horae #35). A person may sign in with the identity
+provider and present their own token, or a client that fronts people, such as
+the Home Assistant integration, may name the person who clicked. A fronting
+client approves only when it names a person declared for its site who holds
+`approve` themselves, and the audit log records both.
 """
 
 from __future__ import annotations
@@ -34,7 +40,13 @@ _FIXED = {
     "oidc_issuer",
     "oidc_audience",
     "feed_readers",
+    "people",
+    "oidc_person_clients",
+    "fronting",
+    "approve_needs_person",
 }
+# Roles a person declared in the environment holds.
+PERSON_ROLES = frozenset({"read", "propose", "approve"})
 
 # The role each route needs. Anything that only reads needs "read" and is
 # not listed. Anything else must appear here, or it is refused.
@@ -107,6 +119,10 @@ class Grant:
     # Feeds this grant may read without the read role: a service client of the
     # identity provider, which may read only these.
     feeds: frozenset[str] = frozenset()
+    # The person this grant is, or acts for; and whether it is a client that
+    # fronts people and so approves only by naming one.
+    person: str | None = None
+    fronts: bool = False
 
 
 def _digest(token: str) -> bytes:
@@ -124,12 +140,30 @@ class Access:
         # the feeds named for it, in one site.
         self.readers: dict[str, Grant] = {}
         self.verifier: oidc.Verifier | None = None
+        # People, by the subject their identity provider gives them, and by
+        # site and name for a fronting client naming one.
+        self.people: dict[str, Grant] = {}
+        self.people_named: dict[tuple[str, str], Grant] = {}
+        self.person_clients = frozenset(
+            c.strip() for c in settings.oidc_person_clients.split(",") if c.strip()
+        )
 
         # Tokens given in the environment are the owner's: every role, on the
         # default site. This is how a single-site set-up has always worked.
+        fronting = {n.strip() for n in settings.fronting.split(",") if n.strip()}
         for entry in settings.tokens:
             name, _, token = entry.rpartition(":")
-            self.grants.append(Grant(name or "client", DEFAULT_SITE, frozenset(ROLES), _digest(token)))
+            name = name or "client"
+            self.grants.append(
+                Grant(name, DEFAULT_SITE, frozenset(ROLES), _digest(token), fronts=name in fronting)
+            )
+        unknown = fronting - {g.name for g in self.grants}
+        if unknown:
+            raise AccessError(f"HORAE_FRONTING_TOKENS names {sorted(unknown)}, which HORAE_TOKENS does not")
+
+        for part in filter(None, (p.strip() for p in settings.people.split(";"))):
+            name, _, subject = part.partition("=")
+            self._add_person(name.strip(), subject.strip(), DEFAULT_SITE, PERSON_ROLES)
 
         for part in filter(None, (p.strip() for p in settings.feed_readers.split(";"))):
             client, _, names = part.partition("=")
@@ -137,9 +171,9 @@ class Access:
 
         if settings.access_file:
             self._load(Path(settings.access_file))
-        if self.readers:
+        if self.readers or self.people:
             if not settings.oidc_issuer:
-                raise AccessError("feed readers are named but HORAE_OIDC_ISSUER is not set")
+                raise AccessError("feed readers or people are named but HORAE_OIDC_ISSUER is not set")
             self.verifier = oidc.Verifier(settings.oidc_issuer, settings.oidc_audience)
         seen: set[bytes] = set()
         for g in self.grants:
@@ -200,7 +234,19 @@ class Access:
                 digest = _digest(entry["token"])
             else:
                 raise AccessError(f"token {name!r} needs a token or its sha256")
-            self.grants.append(Grant(name, site, roles, digest))
+            fronts = entry.get("fronts", False)
+            if not isinstance(fronts, bool):
+                raise AccessError(f"token {name!r}: fronts is true or false")
+            self.grants.append(Grant(name, site, roles, digest, fronts=fronts))
+        for entry in data.get("people") or []:
+            site = entry.get("site", DEFAULT_SITE)
+            name = entry.get("name") or ""
+            if site not in self.site_settings:
+                raise AccessError(f"person {name!r} is for site {site!r}, which is not declared")
+            roles = frozenset(entry.get("roles") or PERSON_ROLES)
+            if roles - set(ROLES):
+                raise AccessError(f"person {name!r} needs roles from {', '.join(ROLES)}")
+            self._add_person(name, entry.get("subject") or "", site, roles)
         for entry in data.get("feed_readers") or []:
             site = entry.get("site", DEFAULT_SITE)
             if site not in self.site_settings:
@@ -216,6 +262,52 @@ class Access:
         if not feeds or not set(feeds) <= set(FEEDS):
             raise AccessError(f"feed reader {client!r} needs feeds from {', '.join(FEEDS)}")
         self.readers[client] = Grant(f"client:{client}", site, frozenset(), feeds=frozenset(feeds))
+
+    def _add_person(self, name: str, subject: str, site: str, roles: frozenset[str]) -> None:
+        if not _NAME.match(name):
+            raise AccessError(f"person name {name!r} must be lowercase letters, digits, - or _")
+        if not subject or not isinstance(subject, str):
+            raise AccessError(f"person {name!r} needs the subject their identity provider gives them")
+        if subject in self.people:
+            raise AccessError(f"the subject of person {name!r} is named more than once")
+        if (site, name) in self.people_named:
+            raise AccessError(f"person {name!r} is named twice in site {site!r}")
+        grant = Grant(f"person:{name}", site, roles, person=name)
+        self.people[subject] = grant
+        self.people_named[(site, name)] = grant
+
+    def person(self, presented: str) -> Grant | None:
+        """The grant of a declared person presenting their own token, or None."""
+        if self.verifier is None or not self.people:
+            return None
+        try:
+            subject = self.verifier.person(presented, self.person_clients)
+        except oidc.Unauthenticated:
+            return None
+        return self.people.get(subject)
+
+    def acting(self, grant: Grant, named: str | None) -> Grant:
+        """What a request may do. A fronting client that names a person may do
+        what both it and that person may, recorded as the person by way of the
+        client; one that names nobody may do everything but approve. Naming a
+        person is only for a fronting client, and only for one of its site.
+        With `approve_needs_person`, a token that is not a person, and names
+        none, does not approve."""
+        if named is not None:
+            if not grant.fronts:
+                raise PermissionError("only a client that fronts people may name one")
+            person = self.people_named.get((grant.site, named.strip()))
+            if person is None:
+                raise PermissionError(f"no person {named.strip()!r} is declared for this site")
+            return replace(
+                grant,
+                name=f"{person.name} via {grant.name}",
+                roles=grant.roles & person.roles,
+                person=person.person,
+            )
+        if grant.fronts or (self.settings.approve_needs_person and grant.person is None):
+            return replace(grant, roles=grant.roles - {"approve"})
+        return grant
 
     def feed_reader(self, presented: str) -> Grant | None:
         """The grant of an identity provider's service client named as a feed

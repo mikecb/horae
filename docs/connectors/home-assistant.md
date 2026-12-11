@@ -21,7 +21,12 @@ directly and does not use the connector kit.
   to forward system events, back-fill and how many days, whether to carry out actions,
   and the allow-list of entities Horae may set. Nothing is allowed by default.
 - Token roles: `read`, `ingest`, `propose`; `execute` to carry out actions; `approve`
-  only if the user will approve plans from Home Assistant.
+  only if the user will approve plans from Home Assistant. Mark the token as fronting
+  people ([access](../access.md#people)), and send every approving call (accept,
+  reject, approve, cancel, halt, resume, rollback, objectives) with `X-Horae-Person`
+  naming the Horae person who clicked: map each Home Assistant user to a person name
+  in the options flow, and hide approving controls from a user with none. Without the
+  header a fronting token gets 403 on those calls. `whoami` reports `fronts`.
 
 ## Registering
 

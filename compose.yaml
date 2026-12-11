@@ -16,6 +16,13 @@ services:
       HORAE_OIDC_ISSUER: ${HORAE_OIDC_ISSUER:-}
       HORAE_OIDC_AUDIENCE: ${HORAE_OIDC_AUDIENCE:-}
       HORAE_FEED_READERS: ${HORAE_FEED_READERS:-}
+      # People who approve with their own token, the clients they sign in at, the
+      # tokens that front people (e.g. Home Assistant's), and whether approving
+      # needs a person (docs/access.md).
+      HORAE_PEOPLE: ${HORAE_PEOPLE:-}
+      HORAE_OIDC_PERSON_CLIENTS: ${HORAE_OIDC_PERSON_CLIENTS:-}
+      HORAE_FRONTING_TOKENS: ${HORAE_FRONTING_TOKENS:-}
+      HORAE_APPROVE_NEEDS_PERSON: ${HORAE_APPROVE_NEEDS_PERSON:-}
       # The Nomos system this site is, given on each anomaly as site_system; and
       # which system each entity is, by rules (docs/feeds.md).
       HORAE_NOMOS_SYSTEM: ${HORAE_NOMOS_SYSTEM:-}

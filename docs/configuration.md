@@ -44,8 +44,12 @@ Set through environment variables.
 | `HORAE_DECIDER_MAX_PER_HOUR` | `30` | Cap on calls to it. |
 | `HORAE_OLLAMA_URL` | `http://127.0.0.1:11434` | Where Ollama is listening. |
 | `HORAE_ACCESS_FILE` | none | A JSON file of further sites and tokens with limited roles. See [Sites, tokens and roles](access.md). |
-| `HORAE_OIDC_ISSUER` | none | An OpenID Connect provider whose service clients may read the [feeds](feeds.md). Needed once any feed reader is named. |
+| `HORAE_OIDC_ISSUER` | none | An OpenID Connect provider whose service clients may read the [feeds](feeds.md), and whose people may sign in to approve. Needed once any feed reader or person is named. |
 | `HORAE_OIDC_AUDIENCE` | none | The audience the provider's tokens for Horae carry. Unset, only a client's own token (made out to that client, as Pocket ID issues them) is accepted. |
+| `HORAE_PEOPLE` | none | The default site's people, as `name=subject;name=subject`, who sign in with their own token from `HORAE_OIDC_ISSUER` and hold `read`, `propose` and `approve` ([access](access.md#people)). Other sites name theirs in the access file. |
+| `HORAE_OIDC_PERSON_CLIENTS` | none | Clients people sign in at, comma-separated: a person's token made out to one of them is accepted as well as one made out to `HORAE_OIDC_AUDIENCE`. |
+| `HORAE_FRONTING_TOKENS` | none | Names of tokens in `HORAE_TOKENS` that front people, such as Home Assistant's: they approve only by naming the person in `X-Horae-Person`. |
+| `HORAE_APPROVE_NEEDS_PERSON` | off | `1` to let only a person, or a fronting client naming one, approve. |
 | `HORAE_FEED_READERS` | none | The default site's feed readers, as `client=feed,feed;client=feed`. Other sites name theirs in the access file. |
 | `HORAE_NOMOS_SYSTEM` | none | The Nomos system this site is, given as `site_system` on each anomaly in the `anomalies` [feed](feeds.md), never as its `system`. A site in the access file sets its own `nomos_system`. |
 | `HORAE_NOMOS_SYSTEMS` | none | Which Nomos system an entity belongs to, without editing each: `entity:GLOB=sys_…;source:NAME=sys_…;kind:KIND=sys_…;area:NAME=sys_…`, first match wins ([feeds](feeds.md)). A site in the access file sets its own `nomos_systems`. |

@@ -23,9 +23,10 @@ Every token carries roles, and each API route needs one.
 A request with no valid token gets 401. A valid token without the role gets 403.
 
 **Do not give an autonomous agent `approve`.** The point of the roles is that nothing
-approves a plan it will then carry out. A client that fronts a person, such as the Home
-Assistant integration, may hold both `approve` and `execute`, because the approval it
-sends is a person's click. The audit log records which token did what.
+approves a plan it will then carry out. Approving is a person's, and Horae can know
+which person (see [People](#people) below): a person signs in with their own token, or
+a client that fronts people, such as the Home Assistant integration, names the person
+who clicked. The audit log records who did what, and by way of which client.
 
 An agent from outside connects through the [MCP adapter](agents.md), which has no tool
 for anything that needs `approve` even if its token holds it.
@@ -81,6 +82,7 @@ Make a token and its entry with:
 
 ```sh
 horae token --name work-agent --site work --roles read,propose
+horae token --name ha --roles read,ingest,propose,execute,approve --fronts
 ```
 
 The token is printed once, to standard output. The entry to paste into the file is
@@ -101,6 +103,38 @@ feeds:
 `HORAE_FEED_READERS` does the same for the default site. Such a client may read the
 feeds it is granted and nothing else; a Horae token with `read` reads every feed of
 its site.
+
+## People
+
+A person is declared with the subject the identity provider gives them, and signs in
+with their own token from that provider (`HORAE_OIDC_ISSUER`), made out to Horae
+(`HORAE_OIDC_AUDIENCE`) or to a client people sign in at
+(`HORAE_OIDC_PERSON_CLIENTS`). A token that acts for someone else, such as an agent's
+with an `act` claim, is not that person and is refused.
+
+```json
+{
+  "people": [{"name": "mike", "subject": "8c1f…", "site": "default", "roles": ["read", "propose", "approve"]}],
+  "tokens": [{"name": "ha", "roles": ["read", "ingest", "propose", "execute", "approve"], "fronts": true, "sha256": "41aa…"}]
+}
+```
+
+`HORAE_PEOPLE` declares the default site's people as `name=subject;name=subject`, each
+with `read`, `propose` and `approve`. A person's `roles` default to the same.
+
+**A client that fronts people** (`"fronts": true`, or its name in
+`HORAE_FRONTING_TOKENS` for a token in `HORAE_TOKENS`) approves only by naming the
+person who clicked, in the `X-Horae-Person` header. The name must be a person declared
+for the client's site, and the request may do only what both the client and that
+person may. The audit log records it as `person:mike via ha`. Without the header the
+client does its own work (reading, sending events, carrying out what was approved) but
+approves nothing. Only a fronting client may name a person.
+
+A token that is neither a person nor fronting still approves as itself, recorded by
+its name, so that a set-up from before people keeps working. `HORAE_APPROVE_NEEDS_PERSON=1`
+ends that: then only a person, or a fronting client naming one, approves.
+
+`GET /v1/whoami` gives `person` (who a request is, or acts for) and `fronts`.
 
 ## Memory
 

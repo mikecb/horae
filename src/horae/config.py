@@ -107,6 +107,16 @@ class Settings:
     oidc_issuer: str = ""
     oidc_audience: str = ""
     feed_readers: str = ""
+    # People who sign in with the identity provider, for the default site, as
+    # `name=subject;name=subject` (each gets read, propose and approve); the
+    # clients a person's token may be made out to besides `oidc_audience`; the
+    # names of tokens in `tokens` that front people (a fronting client approves
+    # only by naming the person who clicked); and whether approving needs a
+    # person at all, so that a bare token can no longer approve (docs/access.md).
+    people: str = ""
+    oidc_person_clients: str = ""
+    fronting: str = ""
+    approve_needs_person: bool = False
     # The Nomos system this site is, named on every anomaly in the feeds as
     # `site_system`. It is never given as an anomaly's own `system`: that comes
     # from the entity's `nomos_system` attribute or from `nomos_systems`, and is
@@ -169,6 +179,10 @@ class Settings:
             oidc_issuer=env.get("HORAE_OIDC_ISSUER", "").strip(),
             oidc_audience=env.get("HORAE_OIDC_AUDIENCE", "").strip(),
             feed_readers=env.get("HORAE_FEED_READERS", ""),
+            people=env.get("HORAE_PEOPLE", "").strip(),
+            oidc_person_clients=env.get("HORAE_OIDC_PERSON_CLIENTS", "").strip(),
+            fronting=env.get("HORAE_FRONTING_TOKENS", "").strip(),
+            approve_needs_person=env.get("HORAE_APPROVE_NEEDS_PERSON", "") in ("1", "true", "yes"),
             nomos_system=env.get("HORAE_NOMOS_SYSTEM", "").strip(),
             nomos_systems=env.get("HORAE_NOMOS_SYSTEMS", "").strip(),
         )

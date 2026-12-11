@@ -263,6 +263,15 @@ directory as it was; each other site gets a directory beneath it. A site may ove
 settings such as its syslog ports, which are off unless set, since two sites cannot
 listen on one port. Reference feeds are not built.
 
+As built (2026-12-11, horae #35): approving is a person's. A person declared in the
+access file (`people`, by the subject the identity provider gives them) or in
+`HORAE_PEOPLE` may present their own OpenID Connect token, made out to Horae or to a
+client people sign in at; a token acting for someone else (`act`) is not that person.
+A token marked `fronts`, such as Home Assistant's, approves only by naming the person
+who clicked in `X-Horae-Person`, with what both it and that person may do, and the
+audit log records `person:<name> via <token>`. `HORAE_APPROVE_NEEDS_PERSON` takes
+approve from every token that is not a person and names none.
+
 ### 4.8 Long history
 
 Status: built (as built, at the end of this section).
