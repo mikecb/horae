@@ -623,6 +623,12 @@ effect is measured.
 JEPA was first filed here as the decision model. It is a world model: it predicts
 outcomes and does not choose between them. Choosing is section 6.5.
 
+*Not Aletheia's world model.* Aletheia, the platform's risk engine, also has a "world
+model" (its DESIGN 10.6): the company's beliefs about the conditions that drive risk,
+held as probabilities over years. Horae's predicts one site's readings over hours, for
+planning. They share a name and nothing else, and neither reads the other; what Horae
+sees reaches Aletheia only through its feeds (Aletheia #78).
+
 The planner answers "what should be tested or done next". It is built in two steps:
 
 1. **Baseline: expected value of information.** For each available test, estimate how
