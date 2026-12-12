@@ -587,6 +587,23 @@ class MetaStore:
             row = conn.execute(sql, params).fetchone()
         return int(row[0])
 
+    def count_anomalies_by_entity(
+        self, *, status: str | None = None, started_since: str | None = None, origin: str = "live"
+    ) -> dict[str, int]:
+        """As `count_anomalies`, by the entity each was seen on; anomalies on
+        no entity are left out."""
+        where, params = ["origin = ?", "entity IS NOT NULL"], [origin]
+        if status is not None:
+            where.append("status = ?")
+            params.append(status)
+        if started_since is not None:
+            where.append("start_time >= ?")
+            params.append(started_since)
+        with self._reading() as conn:
+            sql = f"SELECT entity, count(*) FROM anomalies WHERE {' AND '.join(where)} GROUP BY entity"
+            rows = conn.execute(sql, params).fetchall()
+        return {str(r[0]): int(r[1]) for r in rows}
+
     def get_anomaly(self, anomaly_id: int) -> dict[str, Any] | None:
         with self._reading() as conn:
             row = conn.execute("SELECT * FROM anomalies WHERE id = ?", [anomaly_id]).fetchone()
