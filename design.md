@@ -1366,6 +1366,11 @@ follows Nomos's pages the same way.
   and each objective's standing and remaining allowance, as numbers a risk register
   reads as indicators. Horae says nothing about risk; the reader decides which
   condition an indicator measures.
+  Since 2026-12-12 (Aletheia DESIGN 10.9) the two anomaly counts are also kept
+  for each Nomos system the site can attach an entity to, by the same rule
+  `anomalies` uses (`horae:{site}:system.{sys}.anomalies.open`), and every count
+  says what it `counts` in the `anomalies` feed's own fields, so Aletheia can
+  weigh an anomaly a registered indicator already counts once.
 - Lines are kept in the site's own store (`feed_lines`), one sequence across the
   site's feeds, written on the write thread every minute after the objectives are
   refreshed, and only for a reading that changed. Snapshots as of a past time,

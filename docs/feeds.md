@@ -77,15 +77,35 @@ the bands that map its values onto that condition's states, are decided by the r
 |---|---|---|
 | `horae:{site}:anomalies.open` | `count` | Live anomalies open now |
 | `horae:{site}:anomalies.opened_24h` | `count` | Live anomalies that began in the last 24 hours |
+| `horae:{site}:system.{sys}.anomalies.open` | `count` | Of those open, the ones on an entity that belongs to Nomos system `{sys}` |
+| `horae:{site}:system.{sys}.anomalies.opened_24h` | `count` | Of those that began in the last 24 hours, the ones on that system |
 | `horae:{site}:objective.{id}.standing` | `level` | 0 ok, 1 at risk, 2 breached; `null` if unknown |
 | `horae:{site}:objective.{id}.remaining_share` | `share` | For a service-level objective or a budget: the share of its allowance left, below 0 once overspent |
+
+A system is counted when the site's `nomos_systems` rules name it, when an
+anomaly's entity belongs to it (by the same rule `anomalies` uses for `system`),
+and from then on: a count that falls to none says 0 rather than vanishing. An
+anomaly on no system counts only for the site.
+
+Each anomaly count says what it counts, in the `anomalies` feed's own fields, so
+a reader that reads both feeds can weigh an anomaly a reading already counts once:
+
+```json
+"counts": {"feed": "anomalies", "status": ["open"], "started_within_hours": null,
+           "site": "default", "system": "sys_01JE6Z3K8Q"}
+```
+
+`status` is the statuses counted (null for any), `started_within_hours` how
+recently it began (null for any time), and `system` null for the whole site. An
+objective's readings count no records, and their `counts` is null.
 
 The site is in the indicator, so indicators from two sites, or two Horae instances
 with differently named sites, do not collide in a reader. An objective is named by
 its id, which survives a rename; its name is in `name`.
 
 Horae works the readings out every minute, after it refreshes the objectives, and
-records a line only for a reading whose value changed. `at` is when the value was
+records a line only for a reading whose value, or what it counts, changed. A reader
+takes a reading as holding until the feed says otherwise. `at` is when the value was
 worked out.
 
 ## `anomalies`
