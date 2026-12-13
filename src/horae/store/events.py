@@ -273,6 +273,17 @@ class EventStore:
             for sid, n, first, last in cur.fetchall()
         ]
 
+    def units(self, start: datetime, end: datetime) -> dict[str, str]:
+        """The unit each entity's readings last carried in the range."""
+        cur = self._conn.cursor()
+        cur.execute(
+            """SELECT entity, arg_max(unit, time) FROM events
+               WHERE kind = 'reading' AND entity IS NOT NULL AND unit IS NOT NULL AND unit <> ''
+                 AND time >= ? AND time < ? GROUP BY entity""",
+            [_naive(start), _naive(end)],
+        )
+        return dict(cur.fetchall())
+
     def first_state_time(self, entity: str) -> datetime | None:
         """When the entity first reported a state, or None if it never has."""
         found = (

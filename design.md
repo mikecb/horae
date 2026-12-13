@@ -4,7 +4,7 @@ Status: milestones 1 to 11 are built: stage 2 (approved actions) for switchable
 devices, with recommendations chosen against declared objectives, sites and roles,
 connectors, agents, and planning; see the README. Milestone 12 (long history) is
 built; milestone 13 (context) is a proposal, and so is milestone 14, the ecosystem
-model (4.10). The planner, the JEPA, the learned decision model and approved actions
+model (4.10), of which step 1 (placing) is built. The planner, the JEPA, the learned decision model and approved actions
 are frozen (2.1).
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
@@ -518,7 +518,8 @@ season fixed. It stays "associated with" for good.
 
 ### 4.10 The ecosystem model
 
-Status: a proposal (milestone 14). Nothing in this section is built. It takes up
+Status: a proposal (milestone 14). Step 1 of its order is built (see "As built"
+at the end of this section); nothing else is. It takes up
 ideas 10 and 11 of section 13.
 
 Horae today knows nothing about what it watches. Every series gets the same forecast
@@ -743,6 +744,33 @@ the first deployment, steps 1 to 3 clearly raise the share of questions that end
 explained or expected, from 8 supported in 279, with the faults injected in replay
 still found. Every detector and every projection is a statistical method and needs
 its known-answer test and measured false-positive rate.
+
+**As built: step 1 (2026-12-13).** `place.py` gives every series one role, kept in
+the `roles` table, in a pass every six hours ([placing](docs/placing.md)).
+
+- *Identify* ties a `reading:` series to the entity a connector declared, with its
+  kind and the Nomos system in its `nomos_system` attribute. Matching against
+  Nomos's own items waits for step 4; until then the count of series on undeclared
+  entities is what is reported.
+- *Classify* takes the first pack behaviour that fits by unit, entity kind or id
+  pattern, and tests the hourly history for one shape, one way with resets. The
+  pack is believed unless the history contradicts it; with no pack, a one-way
+  series is a learned drain or fill; anything else is "unplaced". Only envelope,
+  drain and fill are placed by code. The LLM proposes nothing yet.
+- "No role" was split in two: `none` is a finding, set by a person for now, and
+  `unplaced` is a gap. Deciding by statistics that an unplaced signal is noise is
+  the dependence model's job (step 5).
+- The shape test recovered 1,200 of 1,200 synthetic one-way series and called 0 of
+  4,500 others one-way, over nine kinds, which bounds the false-positive rate under
+  0.1% on those kinds. It does not recognize a one-way signal whose jitter is as
+  large as its step.
+- `HORAE_PLACING` is `shadow` by default: roles are shown, each anomaly carries its
+  series' behaviour, and `GET /v1/placing` counts the anomalies and open questions
+  on series that are not envelopes. `on` stops automatic investigation of those,
+  and nothing else. Detection is untouched, so "only signals with a behaviour are
+  watched" is not yet true: that needs the detectors of step 2.
+- A person asserts or withdraws a role with the `approve` role. Agents read roles
+  and set none; the placer and checker agents are not built.
 
 ## 5. Bayesian core
 
@@ -1693,7 +1721,8 @@ follows Nomos's pages the same way.
     measured false-positive rate (section 4.9).
 14. **Ecosystem model** (proposal): one model per site of structure, behaviours and
     failure modes, driving detection, explanation and projection, in the seven steps
-    of section 4.10. Steps 4 to 7 wait on the result of steps 1 to 3.
+    of section 4.10. Steps 4 to 7 wait on the result of steps 1 to 3. Step 1
+    (placing every signal) is built, in shadow by default.
 
 ## 12. Risks
 

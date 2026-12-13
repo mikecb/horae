@@ -74,5 +74,63 @@
     "switch": "A device that is on or off: a switch, fan, light or toggle.",
     "thermostat": "A controller with modes and a setpoint.",
     "sensor": "Something that only reports."
-  }
+  },
+  "behaviours": [
+    {
+      "id": "meter",
+      "behaviour": "fill",
+      "match": {
+        "unit": [
+          "Wh",
+          "kWh",
+          "MWh",
+          "m³",
+          "L",
+          "gal",
+          "ft³"
+        ]
+      },
+      "says": "A meter counts up, and goes back only when it is reset."
+    },
+    {
+      "id": "temperature",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "°C",
+          "°F",
+          "K"
+        ]
+      },
+      "says": "A temperature stays in the range its drivers allow."
+    },
+    {
+      "id": "humidity",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "%"
+        ],
+        "entity": [
+          "*humid*"
+        ]
+      },
+      "says": "Humidity stays in the range its drivers allow."
+    },
+    {
+      "id": "electrical",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "W",
+          "kW",
+          "VA",
+          "A",
+          "V",
+          "Hz"
+        ]
+      },
+      "says": "Power, current, voltage and frequency stay in the range the load allows."
+    }
+  ]
 }

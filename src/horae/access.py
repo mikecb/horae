@@ -87,6 +87,9 @@ ROUTE_ROLES: dict[tuple[str, str], str | tuple[str, ...]] = {
     ("POST", "/v1/objectives"): "approve",
     ("PUT", "/v1/objectives/{objective_id}"): "approve",
     ("DELETE", "/v1/objectives/{objective_id}"): "approve",
+    # Saying what a signal is outranks every other basis, so a person says it.
+    ("PUT", "/v1/roles/{series:path}"): "approve",
+    ("DELETE", "/v1/roles/{series:path}"): "approve",
     # Declaring what may be planned over is a decision; asking it questions is not.
     ("POST", "/v1/world-models"): "approve",
     ("DELETE", "/v1/world-models/{model_id}"): "approve",

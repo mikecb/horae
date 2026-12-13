@@ -79,6 +79,7 @@ first; [the connector guide](docs/connectors/README.md) says how to build anothe
 | [How the parts fit together](docs/architecture.md) | The diagram above, the five kinds of model and what each may not do |
 | [Detection](docs/detection.md) | Series, anomalies, replaying history to tune detection, the optional forecast server |
 | [Long history](docs/history.md) | Hourly and daily summaries kept for years, local days, and sending years of history at once |
+| [Placing](docs/placing.md) | What each signal is and how it should behave: roles from packs, from the shape of its history, or from a person |
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
 | [Planning ahead](docs/planning.md) | World models, schedules chosen against objectives, and the JEPA experiment |
@@ -105,6 +106,8 @@ Everything in the list above is built and tested, with these caveats:
   built and get no new work. Horae's job is to explain anomalies and project what can
   go wrong next. The [design](design.md) says why (2.1) and what is proposed in their
   place (4.10).
+- Of that proposal, only [placing](docs/placing.md) is built. It runs in shadow: it
+  reports what each signal is and changes nothing until `HORAE_PLACING=on`.
 
 ## Develop
 

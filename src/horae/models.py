@@ -150,6 +150,15 @@ class Anomaly(BaseModel):
         ),
     )
 
+    behaviour: str | None = Field(
+        default=None,
+        description=(
+            "What its series is placed as: envelope, drain, fill and so on, or unplaced. "
+            "Null if the series has not been looked at yet. The detector judges every series "
+            "as an envelope, so an anomaly on anything else says less than it seems to."
+        ),
+    )
+
     @classmethod
     def from_row(cls, row: dict[str, Any]) -> Anomaly:
         return cls(**{**row, "start": row["start_time"], "end": row["end_time"]})
@@ -264,3 +273,37 @@ class ReplayJob(BaseModel):
 
 class Count(BaseModel):
     count: int
+
+
+class Role(BaseModel):
+    """What one series is placed as, and on what basis."""
+
+    series: str
+    behaviour: str = Field(
+        description="envelope, rhythm, heartbeat, drain, fill, follows, balance, never, "
+        "none (looked at, and part of no behaviour) or unplaced (nothing accounts for it yet)."
+    )
+    basis: Literal["declared", "learned", "asserted"] | None = Field(
+        description="declared by a pack, learned from the shape of its history, or asserted by a person. "
+        "Null when unplaced."
+    )
+    pack: str | None = None
+    rule: str | None = Field(default=None, description="The pack's behaviour that fitted.")
+    provisional: bool = Field(description="False once a person, or a pack and the history together, say so.")
+    shape: dict[str, Any] = Field(description="What the history looked like when it was last read.")
+    entity: str | None = None
+    unit: str | None = None
+    identified: bool = Field(description="Whether a connector has declared the entity.")
+    entity_kind: str | None = None
+    system: str | None = Field(default=None, description="The Nomos system its entity is tied to, if any.")
+    note: str | None = None
+    actor: str | None = None
+    placed_at: datetime
+    updated: datetime
+
+
+class RoleIn(BaseModel):
+    behaviour: Literal[
+        "envelope", "rhythm", "heartbeat", "drain", "fill", "follows", "balance", "never", "none"
+    ]
+    note: str = Field(default="", max_length=500, description="Why, for whoever reads it next.")
