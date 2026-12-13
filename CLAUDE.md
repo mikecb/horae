@@ -87,6 +87,9 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
   and then only within one question and urgency tier.
 - The LLM proposes and explains. It never computes a probability or decides that a
   hypothesis is true, and it is given no tools.
+- A role the LLM proposes for a series is held to the history by `place.admitted`,
+  is always provisional, and is outranked by a pack, the history and a person. Only
+  "none" stands on its word alone, until the dependence model can test it.
 - Evidence from watching is labelled observational. Only a deliberate test makes a
   hypothesis interventional.
 - Never trust a size the sender states: syslog frames are capped at `MAX_FRAME` and

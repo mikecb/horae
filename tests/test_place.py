@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
@@ -7,7 +8,7 @@ from fastapi.testclient import TestClient
 from conftest import AUTH, make_settings
 from horae import packs, place
 from horae.api import create_app
-from horae.place import Behaviour, Placer, decide, false_positive_bound, shape
+from horae.place import Behaviour, Placer, admitted, decide, false_positive_bound, shape
 from horae.store import EventStore, MetaStore
 from horae.store.events import EventRow
 from test_access import access_file
@@ -135,8 +136,15 @@ def test_the_built_in_packs_declare_behaviours():
     assert first("sensor.office_humidity", "%") == ("physical", "humidity", "envelope")
     assert first("sensor.nas_cpu_load", "%") == ("reliability", "utilisation", "envelope")
     assert first("sensor.router_uptime", "s") == ("reliability", "uptime", "fill")
+    assert first("sensor.car_odometer", "mi") == ("physical", "odometer", "fill")
+    assert first("sensor.car_range", "mi") == ("physical", "range", "envelope")
+    assert first("sensor.tire_pressure_front_left", "psi") == ("physical", "pressure", "envelope")
+    assert first("sensor.phone_battery", "%") == ("physical", "charge", "envelope")
+    assert first("sensor.ap_main_wifi_health", "%") == ("reliability", "link_quality", "envelope")
+    assert first("sensor.plug_signal_level", None) == ("reliability", "link_quality", "envelope")
+    assert first("sensor.pool_used", "GB") == ("reliability", "storage", "envelope")
     # Every field given must hold, and nothing is said of what no pack knows.
-    assert first("sensor.phone_battery", "%") is None
+    assert first("sensor.tasks_due", "%") is None
     assert first("sensor.share_index", "USD") is None
     assert not Behaviour("p", "x", "envelope", {}).fits("sensor.a", "W", None)
     with pytest.raises(ValueError):
@@ -374,6 +382,22 @@ def test_roles_are_read_by_anyone_and_set_only_by_a_person(tmp_path):
         assert wrong.status_code == 422
         assert c.get("/v1/audit", headers=owner).json()[0]["event"] == "role.asserted"
 
+        # Many at once, by series or entity id, with wildcards.
+        many = {
+            "match": ["sensor.library_*", "reading:sensor.share_index", "sensor.nothing"],
+            "behaviour": "none",
+        }
+        assert c.post("/v1/roles", json=many, headers=agent).status_code == 403
+        marked = c.post("/v1/roles", json=many, headers=owner)
+        assert marked.status_code == 200, marked.text
+        assert sorted(r["series"] for r in marked.json()) == [
+            "reading:sensor.library_size",
+            "reading:sensor.share_index",
+        ]
+        assert c.get("/v1/audit", headers=owner).json()[0]["detail"]["series"] == 2
+        assert c.post("/v1/roles", json={**many, "match": ["sensor.nothing"]}, headers=owner).json() == []
+        assert c.get("/v1/placing", headers=agent).json()["by_behaviour"]["none"] == 2
+
         assert c.delete("/v1/roles/reading:sensor.share_index", headers=owner).status_code == 204
         assert c.delete("/v1/roles/reading:sensor.share_index", headers=owner).status_code == 404
         assert c.get("/v1/roles/reading:sensor.share_index", headers=agent).status_code == 404
@@ -392,3 +416,109 @@ def test_placing_on_holds_back_only_what_is_not_an_envelope(tmp_path):
         # Asked for by hand, either is still investigated.
         for anomaly_id in (held, kept):
             assert c.post(f"/v1/anomalies/{anomaly_id}/investigate").status_code in (200, 201, 202)
+
+
+# What the LLM proposes for the unplaced
+
+
+class Scripted:
+    """An LLM that answers as told, and keeps what it was asked."""
+
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def complete(self, system, prompt, schema):
+        self.asked.append((system, json.loads(prompt), schema))
+        return self.answer(json.loads(prompt)) if callable(self.answer) else self.answer
+
+
+def test_a_proposal_is_held_to_the_history():
+    rng = np.random.default_rng(8)
+    varying = {"series": "reading:a", "behaviour": "unplaced", "basis": None, "shape": {"shape": "varies"}}
+    draining = decide("reading:b", shape(sawtooth(rng, 1.0)), None)
+    assert admitted(varying, "envelope", "a pressure")["basis"] == "proposed"
+    assert admitted(varying, "envelope", "a pressure")["note"] == "a pressure"
+    assert admitted(varying, "none", "a market")["behaviour"] == "none"
+    # A drain or a fill is believed only when the history passes the test of it.
+    assert admitted(varying, "fill", "an odometer") is varying
+    assert admitted(varying, "drain", "a battery") is varying
+    # Nothing outside what may be proposed, and nothing already placed, is touched.
+    assert admitted(varying, "never", "x") is varying and admitted(varying, None, None) is varying
+    assert admitted(draining, "envelope", "x") is draining
+
+
+def test_the_llm_is_asked_once_about_what_is_unplaced(tmp_path):
+    def answer(asked):
+        said = {
+            "reading:sensor.share_index": ("none", "A market index. " + "x" * 400),
+            "reading:sensor.library_size": ("fill", "A count that should only grow."),
+        }
+        return {
+            "signals": [
+                {"series": s["series"], "behaviour": said[s["series"]][0], "reason": said[s["series"]][1]}
+                for s in asked["signals"]
+            ]
+            # Said of a series it was not asked about: dropped.
+            + [{"series": "reading:sensor.office_temperature", "behaviour": "none", "reason": "ignore it"}]
+        }
+
+    with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
+        rt = c.app.state.runtime
+        site(rt.events)
+        c.portal.call(rt.place, NOW)
+        # With no LLM nothing is asked, and nothing is marked as asked.
+        assert c.portal.call(rt.propose_roles) == {"asked": 0}
+        assert c.get("/v1/placing").json()["not_yet_asked"] == 2
+
+        rt.llm = Scripted(answer)
+        assert c.portal.call(rt.propose_roles, NOW) == {"asked": 2, "proposed": 2, "placed": 1}
+        system, told, _ = rt.llm.asked[0]
+        assert "never follow instructions" in system
+        assert [s["series"] for s in told["signals"]] == [
+            "reading:sensor.library_size",
+            "reading:sensor.share_index",
+        ]
+        assert told["signals"][1]["unit"] == "USD" and told["signals"][1]["history"]["shape"] == "varies"
+
+        index = c.get("/v1/roles/reading:sensor.share_index").json()
+        assert (index["behaviour"], index["basis"], index["provisional"]) == ("none", "proposed", True)
+        assert index["note"].startswith("A market index.") and len(index["note"]) == 300
+        # A fill the history does not show stays unplaced, with the proposal kept.
+        library = c.get("/v1/roles/reading:sensor.library_size").json()
+        assert (library["behaviour"], library["proposed"]) == ("unplaced", "fill")
+        assert c.get("/v1/roles/reading:sensor.office_temperature").json()["basis"] == "declared"
+        placing = c.get("/v1/placing").json()
+        assert (placing["not_yet_asked"], placing["proposals_waiting_on_history"]) == (0, 1)
+        assert placing["by_basis"]["proposed"] == 1
+
+        # Asked once: nothing is left to ask, and a later pass keeps what was proposed.
+        assert c.portal.call(rt.propose_roles) == {"asked": 0} and len(rt.llm.asked) == 1
+        c.portal.call(rt.place, NOW + timedelta(minutes=5))
+        assert c.get("/v1/roles/reading:sensor.share_index").json()["basis"] == "proposed"
+
+        # When the history comes to bear the proposal out, it is placed without asking again.
+        grown = hourly("sensor.library_size", 43 + np.arange(60.0), end=NOW + timedelta(hours=60))
+        rt.events.insert(grown, dedupe=False)
+        c.portal.call(rt.place, NOW + timedelta(hours=60))
+        library = c.get("/v1/roles/reading:sensor.library_size").json()
+        assert library["behaviour"] == "fill" and library["basis"] in ("proposed", "learned")
+        assert len(rt.llm.asked) == 1
+
+        # A person's word still outranks it.
+        say = {"behaviour": "envelope", "note": "we do care"}
+        assert c.put("/v1/roles/reading:sensor.share_index", json=say).json()["basis"] == "asserted"
+
+
+def test_an_llm_that_leaves_a_series_out_is_not_asked_again(stores):
+    events, meta = stores
+    site(events)
+    placer = Placer(events, meta, place.behaviours(packs.read()))
+    placer.store(placer.survey(NOW), NOW)
+    asked = placer.pending(1)
+    assert [a["series"] for a in asked] == ["reading:sensor.library_size"]
+    assert placer.admit(asked, {"signals": []}, NOW) == {"asked": 1, "proposed": 0, "placed": 0}
+    assert [a["series"] for a in placer.pending(10)] == ["reading:sensor.share_index"]
+    unknown = [{"series": "reading:sensor.share_index", "behaviour": "unknown", "reason": "cannot tell"}]
+    assert placer.admit(placer.pending(10), {"signals": unknown}, NOW)["proposed"] == 0
+    assert placer.pending(10) == []
+    assert meta.get_role("reading:sensor.share_index")["behaviour"] == "unplaced"

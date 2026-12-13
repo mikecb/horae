@@ -98,6 +98,7 @@ class Settings:
     # Placing (design 4.10): off, shadow (place and report) or on (also hold back
     # automatic investigation of anomalies on series not placed as an envelope).
     placing: str = "shadow"
+    place_llm_batch: int = 60  # unplaced series the LLM is asked about in one call; 0 never asks
     # Whether Horae may ask a client to act: "off", or "approve" (each plan needs a
     # person's approval first).
     actions: str = "off"
@@ -178,6 +179,7 @@ class Settings:
             timezone=_zone(env.get("HORAE_TIMEZONE", "")),
             packs_dir=env.get("HORAE_PACKS_DIR", ""),
             placing=env.get("HORAE_PLACING", "shadow"),
+            place_llm_batch=_int(env, "HORAE_PLACE_LLM_BATCH", 60),
             actions=env.get("HORAE_ACTIONS", "off"),
             access_file=env.get("HORAE_ACCESS_FILE", ""),
             oidc_issuer=env.get("HORAE_OIDC_ISSUER", "").strip(),

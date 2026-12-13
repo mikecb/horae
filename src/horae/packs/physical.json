@@ -77,6 +77,16 @@
   },
   "behaviours": [
     {
+      "id": "odometer",
+      "behaviour": "fill",
+      "match": {
+        "entity": [
+          "*odometer*"
+        ]
+      },
+      "says": "Distance travelled counts up and never goes back."
+    },
+    {
       "id": "meter",
       "behaviour": "fill",
       "match": {
@@ -131,6 +141,80 @@
         ]
       },
       "says": "Power, current, voltage and frequency stay in the range the load allows."
+    },
+    {
+      "id": "pressure",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "psi",
+          "kPa",
+          "hPa",
+          "Pa",
+          "bar",
+          "mbar",
+          "inHg",
+          "mmHg"
+        ]
+      },
+      "says": "A pressure stays in the range its drivers allow."
+    },
+    {
+      "id": "range",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "mi",
+          "km"
+        ],
+        "entity": [
+          "*range*"
+        ]
+      },
+      "says": "How far a vehicle can go rises and falls with its charge or fuel."
+    },
+    {
+      "id": "charge",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "%"
+        ],
+        "entity": [
+          "*battery*",
+          "*charge*"
+        ]
+      },
+      "says": "Stored charge stays between empty and full. One that only runs down is a drain, which its history will show."
+    },
+    {
+      "id": "flow",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "gal/min",
+          "L/min",
+          "m³/h"
+        ]
+      },
+      "says": "A flow stays in the range the demand allows."
+    },
+    {
+      "id": "air",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "ppm",
+          "ppb",
+          "μg/m³",
+          "µg/m³",
+          "mg/m³",
+          "pCi/L",
+          "Bq/m³",
+          "lx"
+        ]
+      },
+      "says": "What is in the air, and the light, stay in the range their drivers allow."
     }
   ]
 }

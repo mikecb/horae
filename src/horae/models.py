@@ -283,10 +283,15 @@ class Role(BaseModel):
         description="envelope, rhythm, heartbeat, drain, fill, follows, balance, never, "
         "none (looked at, and part of no behaviour) or unplaced (nothing accounts for it yet)."
     )
-    basis: Literal["declared", "learned", "asserted"] | None = Field(
-        description="declared by a pack, learned from the shape of its history, or asserted by a person. "
-        "Null when unplaced."
+    basis: Literal["declared", "learned", "proposed", "asserted"] | None = Field(
+        description="declared by a pack, learned from the shape of its history, proposed by the LLM and "
+        "not contradicted by the history, or asserted by a person. Null when unplaced."
     )
+    proposed: str | None = Field(
+        default=None, description="What the LLM proposed, whether or not the history has borne it out."
+    )
+    proposed_why: str | None = None
+    asked_at: datetime | None = Field(default=None, description="When the LLM was asked. It is asked once.")
     pack: str | None = None
     rule: str | None = Field(default=None, description="The pack's behaviour that fitted.")
     provisional: bool = Field(description="False once a person, or a pack and the history together, say so.")
@@ -307,3 +312,11 @@ class RoleIn(BaseModel):
         "envelope", "rhythm", "heartbeat", "drain", "fill", "follows", "balance", "never", "none"
     ]
     note: str = Field(default="", max_length=500, description="Why, for whoever reads it next.")
+
+
+class RolesIn(RoleIn):
+    match: list[str] = Field(
+        min_length=1,
+        max_length=200,
+        description="Series ids or entity ids, each of which may use * and ? as wildcards.",
+    )

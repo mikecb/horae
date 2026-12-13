@@ -24,6 +24,7 @@ that a blind spot can be seen.
 |---|---|
 | `declared` | A pack, for a class of signal: by unit, by the entity's kind, or by the shape of its id |
 | `learned` | The shape of the signal's own history |
+| `proposed` | The LLM, for a signal nothing else accounted for, where the history does not contradict it |
 | `asserted` | A person. It outranks the others and stays until withdrawn |
 
 A role is *provisional* until a person asserts it, or a pack and the history agree.
@@ -45,6 +46,31 @@ series with data in the last `HORAE_HISTORY_DAYS`:
    - Anything else is `unplaced`, with the shape that was seen: `constant`, `holds`
      (it changes less than once a day), `varies`, or `short`.
    - A `template:<id>` series is a count of log lines, and an envelope.
+
+## What the LLM adds
+
+Where an LLM is configured ([hypotheses](hypotheses.md#proposing-hypotheses)), Horae asks it
+about the series still unplaced: one call every half hour while any wait, for up to
+`HORAE_PLACE_LLM_BATCH` series at a time, so that explaining anomalies keeps most of
+`HORAE_LLM_MAX_PER_HOUR`. It is told each series' id, name, unit, kind, source and
+the summary of its history, and answers `envelope`, `drain`, `fill`, `none` or
+`unknown` with a one-line reason. It is asked once per series.
+
+The LLM proposes and the history decides, as far as there is a test:
+
+- A proposed `drain` or `fill` is used only once the history passes the shape test.
+  Until then the proposal is kept on the role (`proposed`, `proposed_why`) and tried
+  again at every pass, without asking again.
+- A proposed `envelope` is used unless the history runs one way.
+- A proposed `none` is used on the LLM's word alone. There is no test for "an anomaly
+  here would mean nothing" until the dependence model (design 4.10), so this is the
+  one place a judgement stands unchecked. Every proposed role is provisional, its
+  reason is in `note`, a pack or the history outranks it, and a person can overrule
+  it. `GET /v1/roles?basis=proposed` lists them for review.
+
+Set `HORAE_PLACE_LLM_BATCH=0` to never ask.
+
+## Packs
 
 A pack declares behaviours beside its levers:
 
@@ -106,11 +132,21 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
   http://localhost:8750/v1/roles/reading:sensor.share_index
 ```
 
-Both need the `approve` role and are written in the audit log. An agent can read
+To mark many at once, give patterns for the series or entity ids. Every series
+already placed that fits is set, and the roles set come back:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"match": ["sensor.*_treasury_yield", "sensor.vix_*"], "behaviour": "none", "note": "markets"}' \
+  http://localhost:8750/v1/roles
+```
+
+All three need the `approve` role and are written in the audit log. An agent can read
 roles and cannot set one.
 
 ## Not built yet
 
 Detectors for each behaviour, so that a drain is judged on its rate (step 2);
 closing questions (step 3); tying a signal to a Nomos item and what depends on it
-(step 4); and the agents that propose and check placements.
+(step 4); and the agents outside the core that propose and check placements across
+the platform. The LLM step above is the part of that work Horae can do alone.

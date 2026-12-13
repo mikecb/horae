@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -45,6 +47,7 @@ log = logging.getLogger(__name__)
 # Placing: first a little after starting, then a few times a day.
 PLACE_FIRST = 120
 PLACE_EVERY = 6 * 3600
+PLACE_ASK_EVERY = 1800  # one call to the LLM about unplaced series, while any wait
 T = TypeVar("T")
 
 
@@ -360,16 +363,37 @@ class Runtime:
         found = await asyncio.to_thread(self.placer.survey, now)
         return await self.write(self.placer.store, found, now)
 
+    async def propose_roles(self, now: datetime | None = None) -> dict[str, int]:
+        """Ask the LLM, once, what a batch of unplaced series are. It proposes;
+        `Placer.admit` holds each proposal to the series' history."""
+        if self.llm is None or self.settings.place_llm_batch <= 0:
+            return {"asked": 0}
+        asked = await asyncio.to_thread(self.placer.pending, self.settings.place_llm_batch)
+        if not asked:
+            return {"asked": 0}
+        prompt = json.dumps({"signals": asked}, ensure_ascii=False)
+        output = await asyncio.to_thread(self.llm.complete, place.PLACE_PROMPT, prompt, place.PLACE_SCHEMA)
+        return await self.write(self.placer.admit, asked, output, now)
+
     async def _place_loop(self) -> None:
-        """Place the site's signals soon after starting, then a few times a day."""
-        delay = PLACE_FIRST
+        """Place the site's signals soon after starting and a few times a day,
+        and between passes ask the LLM about those still unplaced, a batch at
+        a time so that explaining anomalies keeps most of the LLM's hour."""
+        await asyncio.sleep(PLACE_FIRST)
+        last = 0.0
         while True:
-            await asyncio.sleep(delay)
-            delay = PLACE_EVERY
             try:
-                log.info("placing: %s", await self.place())
+                if time.monotonic() - last >= PLACE_EVERY:
+                    last = time.monotonic()
+                    log.info("placing: %s", await self.place())
+                asked = await self.propose_roles()
+                if asked["asked"]:
+                    log.info("placing, from the LLM: %s", asked)
+            except llm.LLMError as exc:
+                log.warning("the LLM could not be asked about unplaced series: %s", exc)
             except Exception:
                 log.exception("placing the site's signals failed")
+            await asyncio.sleep(PLACE_ASK_EVERY)
 
     def _enqueue(self, anomaly_id: int) -> None:
         try:
