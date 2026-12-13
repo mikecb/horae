@@ -756,7 +756,7 @@ the `roles` table, in a pass every six hours ([placing](docs/placing.md)).
   pattern, and tests the hourly history for one shape, one way with resets. The
   pack is believed unless the history contradicts it; with no pack, a one-way
   series is a learned drain or fill; anything else is "unplaced". Only envelope,
-  drain and fill are placed by code. The LLM proposes nothing yet.
+  drain and fill are placed by code.
 - "No role" was split in two: `none` is a finding, set by a person for now, and
   `unplaced` is a gap. Deciding by statistics that an unplaced signal is noise is
   the dependence model's job (step 5).
@@ -774,6 +774,14 @@ the `roles` table, in a pass every six hours ([placing](docs/placing.md)).
   no pack named, so the packs were widened (pressure, range, charge, flow, air,
   link quality, storage, odometers), and `POST /v1/roles` lets a person say what
   many series are at once.
+- The LLM proposes for what is left unplaced, in batches, once per series
+  (basis *proposed*). A drain or fill is adopted only when the history passes the
+  shape test, and the proposal is kept and retried until it does. An envelope is
+  adopted unless the history runs one way. "None" is adopted on the LLM's word,
+  provisionally: its test is the dependence model (step 5), and until that exists
+  this is the one judgement the LLM makes that no test checks. Accepted (Mike,
+  2026-12-13) because the aim is no person until an accountable decision, and a
+  wrong "none" costs one uninvestigated anomaly, and only with placing on.
 - A person asserts or withdraws a role with the `approve` role. Agents read roles
   and set none; the placer and checker agents are not built.
 

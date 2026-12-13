@@ -497,7 +497,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def get_roles(
         rt: Rt,
         behaviour: str | None = None,
-        basis: Annotated[str | None, Query(pattern="^(declared|learned|asserted)$")] = None,
+        basis: Annotated[str | None, Query(pattern="^(declared|learned|proposed|asserted)$")] = None,
         limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
         offset: Annotated[int, Query(ge=0)] = 0,
     ) -> list[dict[str, Any]]:

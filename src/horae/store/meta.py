@@ -300,6 +300,9 @@ class MetaStore:
                 ("rival_sets", "notes", "TEXT NOT NULL DEFAULT '[]'"),
                 ("recommendations", "executable", "INTEGER NOT NULL DEFAULT 0"),
                 ("recommendations", "effects", "TEXT"),
+                ("roles", "proposed", "TEXT"),
+                ("roles", "proposed_why", "TEXT"),
+                ("roles", "asked_at", "TEXT"),
             ):
                 present = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
                 if column not in present:
@@ -1168,6 +1171,16 @@ class MetaStore:
                         [*row, now, *([now] if moved else []), role["series"]],
                     )
         return changed
+
+    def note_proposals(self, proposals: Iterable[tuple[str, str | None, str | None]], now: str) -> None:
+        """Record what the LLM said of each series, as (series, behaviour or
+        None, why), and that it was asked. A person's word is left alone."""
+        with self._lock, self._conn:
+            self._conn.executemany(
+                "UPDATE roles SET proposed = ?, proposed_why = ?, asked_at = ? "
+                "WHERE series = ? AND basis IS NOT 'asserted'",
+                [(behaviour, why, now, series) for series, behaviour, why in proposals],
+            )
 
     def get_role(self, series: str) -> dict[str, Any] | None:
         with self._reading() as conn:

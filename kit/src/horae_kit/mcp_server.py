@@ -172,7 +172,8 @@ async def list_roles(
 ) -> dict[str, Any]:
     """What each series is placed as. behaviour is envelope, drain, fill, none
     (looked at, part of no behaviour), unplaced and so on. basis is declared (a
-    pack), learned (the shape of its history) or asserted (a person). Each has
+    pack), learned (the shape of its history), proposed (the LLM, where the
+    history does not contradict it) or asserted (a person). Each has
     the shape its history showed. You cannot set a role."""
     return _out(await _horae(ctx).get("/v1/roles", behaviour=behaviour, basis=basis, limit=limit))
 
