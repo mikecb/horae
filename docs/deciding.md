@@ -144,6 +144,9 @@ the track record across many.
 
 ## A learned decision model
 
+> **Frozen.** This part of Horae stays as built and gets no new work
+> ([design 2.1](../design.md#21-purpose-and-scope-2026-12-12)).
+
 The choices above are made by explicit rules. A learned decision model can be asked
 the same question beside them: given where things stand, which of the open options
 should a person take next, or should they wait? Decision models such as Cloudflare's
@@ -199,6 +202,9 @@ Limits worth knowing:
   after the first call.
 
 ## Actions
+
+> **Frozen.** This part of Horae stays as built and gets no new work
+> ([design 2.1](../design.md#21-purpose-and-scope-2026-12-12)).
 
 Actions are off by default. With `HORAE_ACTIONS=approve`, a recommendation marked
 `executable` can be approved for a client to carry out:
