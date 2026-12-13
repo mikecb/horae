@@ -82,7 +82,9 @@ class Publisher:
         have is None: absent is said, never left out or defaulted."""
         at = stamp(now)
 
-        def reading(name: str, label: str, value: float | None, unit: str) -> tuple[str, dict[str, Any]]:
+        def reading(
+            name: str, label: str, value: float | None, unit: str, counts: dict[str, Any] | None = None
+        ) -> tuple[str, dict[str, Any]]:
             key = self.indicator(name)
             record = {
                 "indicator": key,
@@ -92,8 +94,23 @@ class Publisher:
                 "at": at,
                 "ref": None,
                 "site": self.site,
+                # The anomalies a reading counts, by the fields of the
+                # `anomalies` feed, so a reader that also reads them weighs
+                # each once; null for a reading that counts no records.
+                "counts": counts,
             }
             return key, record
+
+        def counts(system: str | None, *, status: list[str] | None, within: int | None) -> dict[str, Any]:
+            return {
+                "feed": "anomalies",
+                "status": status,
+                "started_within_hours": within,
+                "site": self.site,
+                "system": system,
+            }
+
+        since = _iso(now - timedelta(days=1))
 
         found = [
             reading(
@@ -101,16 +118,17 @@ class Publisher:
                 "Open anomalies",
                 self.meta.count_anomalies(status="open") if self.detecting else None,
                 "count",
+                counts(None, status=["open"], within=None),
             ),
             reading(
                 "anomalies.opened_24h",
                 "Anomalies opened in the last 24 hours",
-                self.meta.count_anomalies(started_since=_iso(now - timedelta(days=1)))
-                if self.detecting
-                else None,
+                self.meta.count_anomalies(started_since=since) if self.detecting else None,
                 "count",
+                counts(None, status=None, within=24),
             ),
         ]
+        found += self._system_readings(reading, counts, since)
         for obj in self.meta.list_objectives():
             if not obj["enabled"]:
                 continue
@@ -134,6 +152,46 @@ class Publisher:
                     )
                 )
         return dict(found)
+
+    def _system_readings(self, reading, counts, since: str) -> list[tuple[str, dict[str, Any]]]:
+        """Open anomalies and anomalies opened in the last day for each Nomos
+        system the site can attach an entity to: every system its rules name,
+        every one an anomaly's entity belongs to, and every one already
+        published, so a count that falls to none says 0 rather than vanishing.
+        An anomaly on no system is counted only for the site."""
+        open_by, recent_by = {}, {}
+        if self.detecting:
+            open_by = self.meta.count_anomalies_by_entity(status="open")
+            recent_by = self.meta.count_anomalies_by_entity(started_since=since)
+        owner = {e: self.system_of(self.meta.get_entity(e)) for e in set(open_by) | set(recent_by)}
+        systems = {s for _, _, s in self.rules} | {s for s in owner.values() if s}
+        prefix = self.indicator("system.")
+        for (feed, key), (op, _) in (self._last or {}).items():
+            if feed == "readings" and op == "upsert" and key.startswith(prefix):
+                systems.add(key[len(prefix) :].rsplit(".anomalies.", 1)[0])
+        out = []
+        for system in sorted(systems):
+            n_open = sum(n for e, n in open_by.items() if owner[e] == system)
+            n_recent = sum(n for e, n in recent_by.items() if owner[e] == system)
+            out.append(
+                reading(
+                    f"system.{system}.anomalies.open",
+                    f"Open anomalies on {system}",
+                    n_open if self.detecting else None,
+                    "count",
+                    counts(system, status=["open"], within=None),
+                )
+            )
+            out.append(
+                reading(
+                    f"system.{system}.anomalies.opened_24h",
+                    f"Anomalies opened on {system} in the last 24 hours",
+                    n_recent if self.detecting else None,
+                    "count",
+                    counts(system, status=None, within=24),
+                )
+            )
+        return out
 
     def system_of(self, entity: dict[str, Any] | None) -> str | None:
         """The Nomos system an entity belongs to: its own `nomos_system`
@@ -220,7 +278,7 @@ class Publisher:
         return lines
 
     def publish(self, now: datetime | None = None) -> int:
-        """Record a line for each reading whose value changed, and retire each
+        """Record a line for each reading whose value (or what it counts) changed, and retire each
         that is no longer published; and a line for each anomaly that opened
         or closed. Returns how many lines were recorded."""
         now = now or datetime.now(UTC)
@@ -233,7 +291,12 @@ class Publisher:
         lines = []
         for key, record in current.items():
             held = self._last.get(("readings", key))
-            if held is None or held[0] == "retire" or held[1].get("value") != record["value"]:
+            if (
+                held is None
+                or held[0] == "retire"
+                or held[1].get("value") != record["value"]
+                or held[1].get("counts") != record["counts"]
+            ):
                 lines.append(("readings", key, "upsert", record))
         for (feed, key), (op, record) in self._last.items():
             if feed == "readings" and op == "upsert" and key not in current:
