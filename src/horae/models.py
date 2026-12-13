@@ -307,3 +307,11 @@ class RoleIn(BaseModel):
         "envelope", "rhythm", "heartbeat", "drain", "fill", "follows", "balance", "never", "none"
     ]
     note: str = Field(default="", max_length=500, description="Why, for whoever reads it next.")
+
+
+class RolesIn(RoleIn):
+    match: list[str] = Field(
+        min_length=1,
+        max_length=200,
+        description="Series ids or entity ids, each of which may use * and ? as wildcards.",
+    )

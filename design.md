@@ -769,6 +769,11 @@ the `roles` table, in a pass every six hours ([placing](docs/placing.md)).
   on series that are not envelopes. `on` stops automatic investigation of those,
   and nothing else. Detection is untouched, so "only signals with a behaviour are
   watched" is not yet true: that needs the detectors of step 2.
+- On the first deployment (2026-12-13) the first pass left 394 of 637 series
+  unplaced, and 133 of 285 open questions were on those. Many were real envelopes
+  no pack named, so the packs were widened (pressure, range, charge, flow, air,
+  link quality, storage, odometers), and `POST /v1/roles` lets a person say what
+  many series are at once.
 - A person asserts or withdraws a role with the `approve` role. Agents read roles
   and set none; the placer and checker agents are not built.
 

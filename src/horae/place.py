@@ -318,6 +318,23 @@ class Placer:
         self.meta.put_roles([role], datetime.now(UTC).isoformat(), asserting=True)
         return self.meta.get_role(series)
 
+    def assert_matching(
+        self, patterns: list[str], behaviour: str, note: str, actor: str
+    ) -> list[dict[str, Any]]:
+        """A person says what every series already placed that fits one of the
+        patterns is. A pattern is matched against the series id and against the
+        entity id alone. A series that arrives later is not covered."""
+        if behaviour not in BEHAVIOURS:
+            raise ValueError(f"behaviour must be one of {', '.join(BEHAVIOURS)}")
+        matched = [
+            r["series"]
+            for r in self.meta.list_roles(limit=1_000_000)
+            if any(
+                fnmatchcase(r["series"], p) or (r["entity"] and fnmatchcase(r["entity"], p)) for p in patterns
+            )
+        ]
+        return [self.assert_role(series, behaviour, note, actor) for series in matched]
+
     def withdraw(self, series: str) -> bool:
         """Take back a person's word. The next survey places the series afresh."""
         role = self.meta.get_role(series)

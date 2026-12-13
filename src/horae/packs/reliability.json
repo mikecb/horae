@@ -67,6 +67,38 @@
         ]
       },
       "says": "Delay, throughput and signal strength stay in the range the traffic allows."
+    },
+    {
+      "id": "link_quality",
+      "behaviour": "envelope",
+      "match": {
+        "entity": [
+          "*signal_level*",
+          "*signal_strength*",
+          "*rssi*",
+          "*wifi_health*",
+          "*link_quality*"
+        ]
+      },
+      "says": "The quality of a link stays in the range its surroundings allow."
+    },
+    {
+      "id": "storage",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "B",
+          "kB",
+          "MB",
+          "GB",
+          "TB",
+          "KiB",
+          "MiB",
+          "GiB",
+          "TiB"
+        ]
+      },
+      "says": "Space or memory in use stays in a range. One that only grows is a fill, which its history will show."
     }
   ]
 }

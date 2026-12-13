@@ -106,7 +106,16 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" \
   http://localhost:8750/v1/roles/reading:sensor.share_index
 ```
 
-Both need the `approve` role and are written in the audit log. An agent can read
+To mark many at once, give patterns for the series or entity ids. Every series
+already placed that fits is set, and the roles set come back:
+
+```sh
+curl -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"match": ["sensor.*_treasury_yield", "sensor.vix_*"], "behaviour": "none", "note": "markets"}' \
+  http://localhost:8750/v1/roles
+```
+
+All three need the `approve` role and are written in the audit log. An agent can read
 roles and cannot set one.
 
 ## Not built yet

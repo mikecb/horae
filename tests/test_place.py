@@ -135,8 +135,15 @@ def test_the_built_in_packs_declare_behaviours():
     assert first("sensor.office_humidity", "%") == ("physical", "humidity", "envelope")
     assert first("sensor.nas_cpu_load", "%") == ("reliability", "utilisation", "envelope")
     assert first("sensor.router_uptime", "s") == ("reliability", "uptime", "fill")
+    assert first("sensor.car_odometer", "mi") == ("physical", "odometer", "fill")
+    assert first("sensor.car_range", "mi") == ("physical", "range", "envelope")
+    assert first("sensor.tire_pressure_front_left", "psi") == ("physical", "pressure", "envelope")
+    assert first("sensor.phone_battery", "%") == ("physical", "charge", "envelope")
+    assert first("sensor.ap_main_wifi_health", "%") == ("reliability", "link_quality", "envelope")
+    assert first("sensor.plug_signal_level", None) == ("reliability", "link_quality", "envelope")
+    assert first("sensor.pool_used", "GB") == ("reliability", "storage", "envelope")
     # Every field given must hold, and nothing is said of what no pack knows.
-    assert first("sensor.phone_battery", "%") is None
+    assert first("sensor.tasks_due", "%") is None
     assert first("sensor.share_index", "USD") is None
     assert not Behaviour("p", "x", "envelope", {}).fits("sensor.a", "W", None)
     with pytest.raises(ValueError):
@@ -373,6 +380,22 @@ def test_roles_are_read_by_anyone_and_set_only_by_a_person(tmp_path):
         wrong = c.put("/v1/roles/reading:sensor.share_index", json={"behaviour": "noise"}, headers=owner)
         assert wrong.status_code == 422
         assert c.get("/v1/audit", headers=owner).json()[0]["event"] == "role.asserted"
+
+        # Many at once, by series or entity id, with wildcards.
+        many = {
+            "match": ["sensor.library_*", "reading:sensor.share_index", "sensor.nothing"],
+            "behaviour": "none",
+        }
+        assert c.post("/v1/roles", json=many, headers=agent).status_code == 403
+        marked = c.post("/v1/roles", json=many, headers=owner)
+        assert marked.status_code == 200, marked.text
+        assert sorted(r["series"] for r in marked.json()) == [
+            "reading:sensor.library_size",
+            "reading:sensor.share_index",
+        ]
+        assert c.get("/v1/audit", headers=owner).json()[0]["detail"]["series"] == 2
+        assert c.post("/v1/roles", json={**many, "match": ["sensor.nothing"]}, headers=owner).json() == []
+        assert c.get("/v1/placing", headers=agent).json()["by_behaviour"]["none"] == 2
 
         assert c.delete("/v1/roles/reading:sensor.share_index", headers=owner).status_code == 204
         assert c.delete("/v1/roles/reading:sensor.share_index", headers=owner).status_code == 404

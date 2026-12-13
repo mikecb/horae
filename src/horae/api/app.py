@@ -54,6 +54,7 @@ from horae.models import (
     ReplayRequest,
     Role,
     RoleIn,
+    RolesIn,
     SeriesData,
     SeriesInfo,
     SeriesPoint,
@@ -502,6 +503,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> list[dict[str, Any]]:
         """Every series' role, by series id."""
         return rt.meta.list_roles(behaviour=behaviour, basis=basis, limit=limit, offset=offset)
+
+    @v1.post("/roles", response_model=list[Role], tags=["place"])
+    async def post_roles(body: RolesIn, rt: Rt, actor: Actor) -> list[dict[str, Any]]:
+        """Say what many series are at once: every series already placed whose
+        series id or entity id fits one of the patterns. Returns the roles set;
+        an empty list means nothing fitted. A series that first reports later is
+        not covered."""
+        roles = await rt.write(rt.placer.assert_matching, body.match, body.behaviour, body.note, actor)
+        if roles:
+            await rt.write(
+                rt.meta.audit,
+                actor,
+                "role.asserted",
+                detail={"match": body.match, "behaviour": body.behaviour, "series": len(roles)},
+            )
+        return roles
 
     @v1.get("/roles/{series:path}", response_model=Role, tags=["place"])
     def get_role(series: str, rt: Rt) -> dict[str, Any]:
