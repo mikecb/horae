@@ -52,7 +52,7 @@ class ObjectiveIn(BaseModel):
     window_seconds: int | None = Field(default=None, ge=3600, description="Rolling window of the objective.")
     when: list[Condition] = Field(
         default_factory=list,
-        description="Only count times when any of these holds, such as someone being home.",
+        description="Only count times when any of these holds, such as a space being occupied.",
     )
     cap: float | None = Field(
         default=None, gt=0, description="Budget: the most that may be used in a period."

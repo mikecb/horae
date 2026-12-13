@@ -56,7 +56,7 @@ licence plates either: send that something was recognised, not who.
 ## What it makes possible
 
 - **Occupancy.** Motion and door sensors are the signals a comfort objective's `when`
-  names, so heating is planned for when someone is home. It is only as fine as the
+  names, so heating is planned for when someone is there. It is only as fine as the
   sensing: rooms that cannot be told apart are treated alike.
 - **Questions across domains.** "The hallway is cold when the back door is open" and
   "the camera goes offline when the access point restarts" are ordinary hypotheses,

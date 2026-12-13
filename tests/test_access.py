@@ -125,10 +125,10 @@ def test_sites_are_kept_apart(tmp_path):
         ],
     )
     data = tmp_path / "data"
-    settings = make_settings(data, tokens=frozenset({"home:t-home"}), access_file=path)
-    home, rental, work = bearer("t-home"), bearer("t-rental"), bearer("t-work")
+    settings = make_settings(data, tokens=frozenset({"main:t-main"}), access_file=path)
+    main, rental, work = bearer("t-main"), bearer("t-rental"), bearer("t-work")
     with TestClient(create_app(settings)) as c:
-        assert c.get("/v1/whoami", headers=home).json()["site"] == "default"
+        assert c.get("/v1/whoami", headers=main).json()["site"] == "default"
         assert c.get("/v1/whoami", headers=rental).json() == {
             "name": "rental-all",
             "site": "rental",
@@ -139,11 +139,11 @@ def test_sites_are_kept_apart(tmp_path):
         assert c.get("/v1/health", headers=work).json()["site"] == "work"
 
         # The same entity name in three sites is three different things.
-        c.post("/v1/events", json=event("sensor.hall", 20.0), headers=home)
+        c.post("/v1/events", json=event("sensor.hall", 20.0), headers=main)
         c.post("/v1/events", json=event("sensor.hall", 5.0), headers=rental)
         c.post("/v1/events", json=event("sensor.hall", 99.0), headers=rental)
         seen = lambda who: [e["value"] for e in c.get("/v1/events", headers=who).json()["events"]]
-        assert seen(home) == [20.0] and sorted(seen(rental)) == [5.0, 99.0] and seen(work) == []
+        assert seen(main) == [20.0] and sorted(seen(rental)) == [5.0, 99.0] and seen(work) == []
         assert [e["id"] for e in c.get("/v1/entities", headers=work).json()] == []
         assert c.get("/v1/entities/sensor.hall", headers=rental).status_code == 200
 
@@ -151,9 +151,9 @@ def test_sites_are_kept_apart(tmp_path):
         objective = {"name": "floor", "kind": "limit", "series": "reading:sensor.hall", "min": 60}
         made = c.post("/v1/objectives", json=objective, headers=rental).json()
         assert made["status"]["status"] == "breached"
-        assert c.get("/v1/objectives", headers=home).json() == []
-        assert c.get(f"/v1/objectives/{made['id']}", headers=home).status_code == 404
-        assert c.get("/v1/health", headers=home).json()["objectives"]["breached"] == 0
+        assert c.get("/v1/objectives", headers=main).json() == []
+        assert c.get(f"/v1/objectives/{made['id']}", headers=main).status_code == 404
+        assert c.get("/v1/health", headers=main).json()["objectives"]["breached"] == 0
         assert c.get("/v1/health", headers=rental).json()["objectives"]["breached"] == 1
         # Roles still apply within a site.
         assert c.post("/v1/objectives", json=objective, headers=work).status_code == 403
@@ -210,15 +210,15 @@ def test_bad_access_files_are_refused(tmp_path):
 def test_new_tokens(capsys):
     token, entry = new_token(None, "default", ["read"])
     assert len(token) >= 40 and entry is None
-    token, entry = new_token("ha", "home", ["ingest", "read"])
+    token, entry = new_token("ha", "main", ["ingest", "read"])
     assert entry == {
         "name": "ha",
-        "site": "home",
+        "site": "main",
         "roles": ["ingest", "read"],
         "sha256": hashlib.sha256(token.encode()).hexdigest(),
     }
     with pytest.raises(AccessError):
-        new_token("ha", "home", ["root"])
+        new_token("ha", "main", ["root"])
 
     assert main(["token", "--name", "agent", "--site", "work", "--roles", "read,propose"]) == 0
     out = capsys.readouterr()

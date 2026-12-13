@@ -74,7 +74,7 @@ curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json
 curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json' -d '{
   "name": "Hall comfort", "kind": "slo", "series": "reading:sensor.hall_temperature",
   "min": 68, "max": 72, "target": 0.95, "window_seconds": 604800,
-  "when": [{"kind": "state", "entity": "person.anyone", "state": "home"}]
+  "when": [{"kind": "state", "entity": "binary_sensor.hall_occupied", "state": "on"}]
 }' http://localhost:8750/v1/objectives
 
 curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json' -d '{
@@ -91,7 +91,7 @@ curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json
 - **A service-level objective** has an error budget: the share of the window it may
   miss. It is at risk when it is burning that budget faster than allowed over both
   the last hour and the last six, and breached when the budget is gone. `when` counts
-  only times when one of the given conditions holds, such as someone being home.
+  only times when one of the given conditions holds, such as a space being occupied.
   It can also be declared on a `signal`, for example an entity not being unavailable.
 - **A budget** is at risk when spending at the current pace would pass the cap by the
   end of the period. Set `rate` for a series that is a rate, such as watts.
@@ -219,8 +219,8 @@ you are approving. One approval covers the whole plan.
 
 **Horae does not carry anything out.** It publishes the actions. A connector polls
 `GET /v1/actions?due=true`, claims each one with `POST /v1/actions/{id}/claim`, does
-it, and reports with `POST /v1/actions/{id}/result`. For a home, that connector is the
-Home Assistant integration, which keeps its own allow-list of what it will do.
+it, and reports with `POST /v1/actions/{id}/result`. Where Home Assistant is the connector, that is its
+integration, which keeps its own allow-list of what it will do.
 
 An action names an *operation* from a fixed list ([connectors](connectors/README.md)),
 such as `set_state`, and every operation Horae plans has a defined undo. A connector

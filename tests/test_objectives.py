@@ -88,7 +88,7 @@ def test_slo_status_counts_gaps_as_unknown(world):
     for i in range(200, 230):
         day[i] = None  # thirty with no data at all
     events.insert(readings("sensor.hall", day), dedupe=False)
-    events.insert([ev(NOW - timedelta(hours=12), "person.home", state="home")], dedupe=False)
+    events.insert([ev(NOW - timedelta(hours=12), "binary_sensor.occupied", state="on")], dedupe=False)
     band = dict(kind="slo", series="reading:sensor.hall", min=68, max=72, window_seconds=86400)
 
     st = goals_.create(spec(name="comfort", target=0.95, **band), AT)["status"]
@@ -103,12 +103,12 @@ def test_slo_status_counts_gaps_as_unknown(world):
     strict = goals_.create(spec(name="strict", target=0.99, **band), AT)["status"]
     assert strict["status"] == "breached" and strict["remaining_seconds"] < 0
 
-    # Only the hours someone was home count: the warm spell was before that.
+    # Only the hours the space was occupied count: the warm spell was before that.
     gated = goals_.create(
         spec(
-            name="when home",
+            name="when occupied",
             target=0.99,
-            when=[{"kind": "state", "entity": "person.home", "state": "home"}],
+            when=[{"kind": "state", "entity": "binary_sensor.occupied", "state": "on"}],
             **band,
         ),
         AT,
@@ -280,7 +280,7 @@ def hour(h, minutes=0):
 
 
 @pytest.fixture
-def house(tmp_path):
+def building(tmp_path):
     """Power use rises by 80 W whenever the attic fan runs."""
     events = EventStore(tmp_path / "e.duckdb")
     meta = MetaStore(tmp_path / "m.sqlite")
@@ -331,16 +331,16 @@ def recs(meta, set_id):
 ENERGY = dict(kind="budget", series="reading:sensor.power", period="week", rate=True, scale=0.001, unit="kWh")
 
 
-def test_with_no_objectives_nothing_changes(house):
-    events, meta, beliefs, planner, set_id, fan = house
+def test_with_no_objectives_nothing_changes(building):
+    events, meta, beliefs, planner, set_id, fan = building
     beliefs.evaluate(set_id, END)
     found = recs(meta, set_id)
     # No anomaly raised this and no objective is declared: a test, and no remedy.
     assert set(found) == {"test"} and found["test"]["score"] < 10 and found["test"]["effects"] is None
 
 
-def test_a_budget_in_no_hurry_is_worth_a_test_first(house):
-    events, meta, beliefs, planner, set_id, fan = house
+def test_a_budget_in_no_hurry_is_worth_a_test_first(building):
+    events, meta, beliefs, planner, set_id, fan = building
     now = END + timedelta(minutes=1)  # the first minute of a new week
     planner.objectives.create(spec(name="energy", cap=500, **ENERGY), now)
     beliefs.evaluate(set_id, now)
@@ -357,8 +357,8 @@ def test_a_budget_in_no_hurry_is_worth_a_test_first(house):
     assert test["effects"][0]["change"] > 0  # the test itself spends a little energy
 
 
-def test_a_budget_in_trouble_is_acted_on_at_once(house):
-    events, meta, beliefs, planner, set_id, fan = house
+def test_a_budget_in_trouble_is_acted_on_at_once(building):
+    events, meta, beliefs, planner, set_id, fan = building
     # Fourteen days in, at the start of a week: give the budget some history to burn.
     now = END + timedelta(days=2)
     for h in range(48):
@@ -374,8 +374,8 @@ def test_a_budget_in_trouble_is_acted_on_at_once(house):
     assert found["test"]["score"] < 10  # still offered, but the fix does not wait for it
 
 
-def test_an_objective_in_trouble_is_not_spent_on_tests(house):
-    events, meta, beliefs, planner, set_id, fan = house
+def test_an_objective_in_trouble_is_not_spent_on_tests(building):
+    events, meta, beliefs, planner, set_id, fan = building
     # Power is above 350 W whenever the fan runs: a fifth of the time, against a 5% allowance.
     planner.objectives.create(
         spec(
@@ -484,8 +484,8 @@ def test_a_limit_overrides_what_would_help_a_lesser_objective(tmp_path):
     meta.close()
 
 
-def test_remedy_outcome_is_measured_against_its_prediction(house):
-    events, meta, beliefs, planner, set_id, fan = house
+def test_remedy_outcome_is_measured_against_its_prediction(building):
+    events, meta, beliefs, planner, set_id, fan = building
     rng = np.random.default_rng(1)
 
     def run(start_hour, level):

@@ -233,9 +233,9 @@ Covered in sections 5, 6 and 7.
 ### 4.7 Sites
 
 A *site* is a boundary of causation: things in different sites cannot cause each
-other. A home's network and its heating are one site, because they interact. A second
-property is another site. A work cloud account is another. If a hypothesis would need
-to span two sites, they were one site.
+other. An organization's network, its services and its buildings' heating are one
+site, because they interact. An estate with a different owner is another site. If a
+hypothesis would need to span two sites, they were one site.
 
 One instance can hold several sites. They are kept apart by construction, not by care:
 
@@ -723,7 +723,7 @@ It is proposed in three steps. The first two need no GPU and no new data.
 
 A site declares three kinds of objective. Packs ship defaults; the user sets the
 real ones. They borrow the working practice of service operations, which transfers
-directly to a house.
+directly to a building.
 
 | Kind | What it says | Example (HVAC) | Example (network) |
 |---|---|---|---|
@@ -743,7 +743,7 @@ directly to a house.
 - **Occupancy is only as fine as the data.** It is resolved at the finest grain the
   incoming data supports. Where Horae cannot tell which of several zones someone is
   in, those zones are treated alike: all occupied or all not. A zone with no sensing
-  of its own takes the answer for the house. As sensing is added, zones separate
+  of its own takes the answer for the building. As sensing is added, zones separate
   without any change to the objectives.
 - **An objective that is not declared is not assumed.** With no objectives, Horae
   behaves as it does today.
@@ -864,7 +864,7 @@ The guide is `docs/planning.md`.
   by the seasonal baseline.
 - **Baseline** (`world/linear.py`): each target one step at a time, linear in its last
   value, the drivers and the levers, fitted by least squares; its spread grows with the
-  horizon by propagating the residual covariance. On a synthetic house it recovers the
+  horizon by propagating the residual covariance. On a synthetic building it recovers the
   time constant, the heater's rise and its draw.
 - **Check** (`world/backtest.py`): fitted on three quarters of the history, scored on
   the rest against assuming no change, with the coverage of its 90% band. Where its
@@ -875,7 +875,7 @@ The guide is `docs/planning.md`.
   horizon, then budget used, then misses, then switches. Up to twelve choices are
   tried exhaustively; beyond that a cross-entropy search is followed by trying every
   single change. On small problems the search matched the exhaustive answer on every
-  objective in all twelve trials, and in 200 trials on a house that needed nothing it
+  objective in all twelve trials, and in 200 trials on a building that needed nothing it
   proposed nothing.
 - **Carrying out**: a plan is a recommendation of kind `schedule`, kept current at
   every step. Approval must name the plan's start, so a person cannot approve a plan
@@ -895,9 +895,9 @@ The guide is `docs/planning.md`.
   5% below the baseline's. A plan made with it is re-scored by the baseline, and if the
   baseline finds it worse for any limit than the baseline's own plan, the baseline's
   plan is used.
-- **What the experiment found**, on synthetic houses only, three seeds each, twelve
-  hours ahead. On a linear house the baseline won on both targets every time (room
-  temperature error about 0.12 against 0.15 to 0.19). On a house with a heat pump that
+- **What the experiment found**, on synthetic buildings only, three seeds each, twelve
+  hours ahead. On a linear building the baseline won on both targets every time (room
+  temperature error about 0.12 against 0.15 to 0.19). On a building with a heat pump that
   weakens in the cold and a wall that stores heat, the JEPA's temperature error was
   0.19 to 0.40 against the baseline's 0.37 to 1.24, and the baseline's 90% band held
   the truth as little as 5% of the time before widening. The JEPA was worse on the
@@ -950,7 +950,7 @@ them.
 
 #### What is deliberately left out
 
-- **A single currency.** Pricing comfort in money makes a freezing house look like a
+- **A single currency.** Pricing comfort in money makes a freezing building look like a
   large bill. Objectives stay in their own units, and limits are outside any trade.
 - **A learned policy in charge**, meaning one trained to output actions directly
   (reinforcement learning, decision transformers). They need far more trial and error
@@ -1116,7 +1116,7 @@ on the official MCP SDK, and shares no code with the core. The guide is
 
 ### 8.2 SRE
 
-The first target is a home network and the automation platform that depends on it.
+The first target is a site's network and the automation platform that depends on it.
 
 - **Sources**
   - *UniFi* (the gateway is a UCG Fiber), by two routes. Device syslog goes straight
@@ -1240,8 +1240,7 @@ is recorded for a switch. To be worked out when the security pack is built:
 - telling its traffic apart from the real thing, so one is not mistaken for the other;
 - the same for load tests and fault injection in the reliability pack.
 
-**As built.** The `security` pack exists. It began with physical security, the part
-a home has: kinds for motion sensors, cameras and
+**As built.** The `security` pack exists. It began with physical security: kinds for motion sensors, cameras and
 what they recognise, doorbells, locks, sirens, tamper and leak reports. A door contact
 stays an `opening` in the physical pack, since one thing has one kind and packs are
 vocabularies. A declared kind now outranks the shape of an id when a lever is chosen.
@@ -1271,7 +1270,7 @@ vocabularies. A declared kind now outranks the shape of an id when a lever is ch
 
 ## 9. Evaluation
 
-- **SRE**: the home network has no labelled incidents, so evaluation has two parts.
+- **SRE**: the first network has no labelled incidents, so evaluation has two parts.
   Public root-cause benchmarks with labelled causes test the core offline. On the
   real network, faults are injected by hand (unplug an access point, block a client,
   disable an integration) and logged as ground truth. Metric: correct cause ranked
@@ -1437,7 +1436,7 @@ follows Nomos's pages the same way.
 | Topology is missing or wrong | Treat edges as beliefs with their own confidence; learn them from confirmed hypotheses. |
 | JEPA yields nothing useful | Planning against objectives over a fitted baseline is the product path; JEPA is used per target only where it beats it on held-out history. |
 | A search exploits a learned model's errors | A plan made with a learned model is re-scored by the baseline, and never accepted if the baseline finds it worse for a limit. |
-| The world model is wrong about a real house | Its held-out error and band coverage are reported, an overconfident band is widened, every plan needs approval, and each is scored against what happened. |
+| The world model is wrong about a real building | Its held-out error and band coverage are reported, an overconfident band is widened, every plan needs approval, and each is scored against what happened. |
 | Objectives are set badly | They are visible and editable, none is assumed, and each shows its live status, so a target that is never met or never threatened is obvious. |
 | Serving a stated objective harms an unstated one | Objectives rank but never permit: levers, caps, approval and rollback apply regardless. |
 | A budget is protected at the cost of something that matters more | Objectives are ranked, limits first, and a limit overrides every budget. |
@@ -1463,7 +1462,7 @@ data:
 5. Does ranking by class, then strictness, then remaining budget give the order a
    person would choose, or do sites end up setting an explicit order anyway?
 6. Should the order be allowed to change with circumstances, such as nobody being
-   home?
+   on the premises?
 
 For long history and context (sections 4.8 and 4.9):
 

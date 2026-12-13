@@ -4,7 +4,7 @@ Nomos is the platform's inventory: which systems exist, who owns them, and which
 devices and resources belong to each. Its `inventory-changes` feed says when any of
 that changes. This connector follows the feed and sends each change to Horae as a
 `change` event, so that when an anomaly opens, Horae's search for what changed before
-it ([Hypotheses](../hypotheses.md)) finds "laptop joined the home network" or "the NAS
+it ([Hypotheses](../hypotheses.md)) finds "laptop joined the office network" or "the NAS
 system's criticality changed" beside the deploys and setpoint changes it already sees.
 
 It keeps [the connector contract](README.md), and this page holds only what is

@@ -105,7 +105,7 @@ def build(tmp_path, mode="approve", extra_pack=None):
 
 
 @pytest.fixture
-def house(tmp_path):
+def building(tmp_path):
     world = build(tmp_path)
     yield world
     world[0].close()
@@ -142,8 +142,8 @@ def run(actions, events, action, now, outcome="succeeded", rng=None, load=None, 
     return actions.result(action["id"], outcome, "ha", now, **extra)
 
 
-def test_only_declared_actuated_levers_are_executable(house):
-    events, meta, beliefs, actions, set_id, rng = house
+def test_only_declared_actuated_levers_are_executable(building):
+    events, meta, beliefs, actions, set_id, rng = building
     assert rec(meta, set_id, "test", "fan.attic")["executable"] == 1
     assert rec(meta, set_id, "remedy", "pump")["executable"] == 1
     by_hand = beliefs.create_set(
@@ -210,8 +210,8 @@ def test_actions_are_off_unless_enabled(tmp_path):
     meta.close()
 
 
-def test_approved_test_runs_and_becomes_causal_evidence(house):
-    events, meta, beliefs, actions, set_id, rng = house
+def test_approved_test_runs_and_becomes_causal_evidence(building):
+    events, meta, beliefs, actions, set_id, rng = building
     pump = rec(meta, set_id, "test", "pump")
     plan = actions.approve(pump["id"], "me", NOW)
     assert plan["recommendation"]["status"] == "approved"
@@ -267,8 +267,8 @@ def test_approved_test_runs_and_becomes_causal_evidence(house):
     assert {e["actor"] for e in meta.list_audit()} == {"me", "ha", "horae"}
 
 
-def test_failure_stops_the_plan_and_puts_the_device_back(house):
-    events, meta, beliefs, actions, set_id, rng = house
+def test_failure_stops_the_plan_and_puts_the_device_back(building):
+    events, meta, beliefs, actions, set_id, rng = building
     fan = rec(meta, set_id, "test", "fan.attic")
     steps = actions.approve(fan["id"], "me", NOW, start=END + timedelta(hours=2))["actions"]
     assert steps[0]["not_before"] == (END + timedelta(hours=2)).isoformat()
@@ -291,8 +291,8 @@ def test_failure_stops_the_plan_and_puts_the_device_back(house):
     assert run(actions, events, undo[1], t + timedelta(hours=1))["status"] == "succeeded"
 
 
-def test_cancel_and_halt(house):
-    events, meta, beliefs, actions, set_id, rng = house
+def test_cancel_and_halt(building):
+    events, meta, beliefs, actions, set_id, rng = building
     fan, pump = rec(meta, set_id, "test", "fan.attic"), rec(meta, set_id, "test", "pump")
     fan_steps = actions.approve(fan["id"], "me", NOW)["actions"]
     actions.approve(pump["id"], "me", NOW)
@@ -329,8 +329,8 @@ def test_cancel_and_halt(house):
     assert [e["event"] for e in meta.list_audit(limit=1)] == ["actions.resumed"]
 
 
-def test_remedy_and_rollback(house):
-    events, meta, beliefs, actions, set_id, rng = house
+def test_remedy_and_rollback(building):
+    events, meta, beliefs, actions, set_id, rng = building
     events.insert([ev(NOW - timedelta(minutes=2), "fan.attic", state="on")], dedupe=False)
     remedy = rec(meta, set_id, "remedy", "fan.attic")
     (action,) = actions.approve(remedy["id"], "me", NOW)["actions"]

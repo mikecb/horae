@@ -68,7 +68,7 @@ def app(tmp_path, key, **settings):
             tokens=frozenset(),
             access_file=str(path),
             oidc_issuer=ISSUER,
-            oidc_person_clients="home",
+            oidc_person_clients="portal",
             people="mike=u-mike",
             **settings,
         )
@@ -93,15 +93,15 @@ def test_a_person_approves_with_their_own_token(tmp_path, key):
         assert c.post("/v1/actions/halt", headers=bearer(mike)).status_code == 200
         assert c.get("/v1/audit", headers=bearer(mike)).json()[0]["actor"] == "person:mike"
         # Signed in at a client people sign in at, as Pocket ID issues it.
-        at_home = token(key, sub="u-mike", aud="home")
-        assert c.post("/v1/actions/resume", headers=bearer(at_home)).status_code == 200
+        at_portal = token(key, sub="u-mike", aud="portal")
+        assert c.post("/v1/actions/resume", headers=bearer(at_portal)).status_code == 200
 
         refused = {
             "not declared": token(key, sub="u-someone", aud="horae"),
             "an agent acting for him": token(key, sub="u-mike", aud="horae", act={"sub": "agent"}),
             "made out elsewhere": token(key, sub="u-mike", aud="nomos"),
             "expired": token(key, sub="u-mike", aud="horae", exp=int(time.time()) - 3600),
-            "a service's own": token(key, sub="client-home", aud="home", client_id="home"),
+            "a service's own": token(key, sub="client-portal", aud="portal", client_id="portal"),
         }
         for why, tok in refused.items():
             assert c.get("/v1/whoami", headers=bearer(tok)).status_code == 401, why
