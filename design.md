@@ -554,6 +554,11 @@ expectations and failure modes. A learned model has a narrow place in it (below)
   | Never | A state or event must not occur | It occurs once |
   | No role | The signal is part of no behaviour | Nothing: it is kept and never alarmed |
 
+  Nomos looks at state and Horae at behaviour over time. Horae never evaluates state
+  against a norm, which is Nomos's work. It takes the state Nomos records as the
+  expectation that behaviour is judged against: traffic on a port recorded as closed
+  breaks a "never".
+
   A behaviour has a basis, as a Nomos attribute does: *declared* by a pack for a
   class of part, *derived* from Nomos's facts, *learned* from the site's history,
   *proposed* by the LLM once per signal and adopted only if history passes a test of
@@ -663,18 +668,21 @@ gives an agent no new power.
 | Projection | It answers | Comes from |
 |---|---|---|
 | Time to a limit | When will this cross a bound if nothing changes? | Drain, fill and envelope behaviours, with a band |
-| Precursor | A failure mode's early signature is showing. How often has that led to the failure? | Failure modes, scored on the site's own history |
+| Precursor | A failure mode's early signature is showing. How often has it been seen, and how often did the failure follow? | Failure modes, counted on the site's own history |
 | Reach | If this part fails, what else stops? | Structure alone |
 
 A projection is a record: the system and part, the event, the horizon, its basis, and
-every system it reaches. A kind of projection publishes a probability only while it
-is calibrated on held-out history; until then it publishes the event and its basis
-with no number. Reach is structural and never a forecast. A projection is not an
-anomaly. Precursors are the riskiest part: a calibrated chance of failure needs a
-history of failures that one estate may never have.
+every system it reaches. It is evidence, not a probability of failure. Horae
+publishes what it observed and counted: a time band to a limit, how many times a
+precursor was seen and how many times the failure followed, over how long a watch,
+and what failed together. Aletheia already turns observed counts into beliefs, so a
+probability from Horae would be counted twice. Reach is structural and never a
+forecast. A projection is not an anomaly. Counts stay small on one estate, where
+failures are rare; deliberate fault injection (8.5, 9) is the way to more of them.
 
 Projections are published as a `projections` feed (10.1), keyed by Nomos system.
-Horae says what may happen, by when and how likely. Aletheia says how bad. Neither
+Horae says what may happen, by when, and what it has seen that bears on it. Aletheia
+says how likely over a year and how bad. Neither
 world model reads the other (6.3); the feed is the only link.
 
 **The dependence model: how many independent things are moving.** Hundreds of
@@ -1710,7 +1718,7 @@ follows Nomos's pages the same way.
 
 | The ecosystem model adds weight without fixing the core | Its first three steps are judged on the first deployment before the rest is built (4.10). |
 | A signal with no role hides something real | It is still stored and can be a candidate cause; giving it a behaviour is one change, by a person, a pack or a tested proposal (4.10). |
-| A projected probability is not calibrated | A kind of projection publishes a number only while calibrated on held-out history (4.10). |
+| A projection is taken for more than it is | A projection is evidence with its counts and the length of the watch, never a probability of failure; Aletheia forms the belief (4.10). |
 
 ## 13. Open questions
 
