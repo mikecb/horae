@@ -52,6 +52,8 @@ from horae.models import (
     RelationBatch,
     ReplayJob,
     ReplayRequest,
+    Role,
+    RoleIn,
     SeriesData,
     SeriesInfo,
     SeriesPoint,
@@ -356,15 +358,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not await rt.write(rt.meta.delete_relation, subject, predicate, object):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such relation")
 
-    def _triaged(rt: Runtime, row: dict[str, Any]) -> Anomaly:
+    def _triaged(rt: Runtime, row: dict[str, Any], roles: dict[str, Any] | None = None) -> Anomaly:
         """An anomaly with the objectives it touches and what that makes it worth."""
         touched = rt.objectives.touching(row["series"])
+        role = roles.get(row["series"]) if roles is not None else rt.meta.get_role(row["series"])
         troubled = any(o["status"].get("status") in ("at_risk", "breached") for o in touched)
         return Anomaly.from_row(
             {
                 **row,
                 "objectives": [o["id"] for o in touched],
                 "importance": "urgent" if troubled else "relevant" if touched else "informational",
+                "behaviour": role["behaviour"] if role else None,
             }
         )
 
@@ -468,7 +472,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             until=to_utc(until).isoformat() if until else None,
             limit=limit,
         )
-        return [_triaged(rt, r) for r in rows]
+        roles = rt.meta.roles_of(r["series"] for r in rows)
+        return [_triaged(rt, r, roles) for r in rows]
 
     @v1.get("/anomalies/{anomaly_id}", response_model=Anomaly, tags=["detect"])
     def get_anomaly(anomaly_id: int, rt: Rt) -> Anomaly:
@@ -476,6 +481,58 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if row is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no such anomaly")
         return _triaged(rt, row)
+
+    # Placing: what each series is, and how it is expected to behave
+
+    @v1.get("/placing", tags=["place"])
+    def get_placing(rt: Rt) -> dict[str, Any]:
+        """How the site's signals are placed: how many under each behaviour and
+        on what basis, how many are unplaced or on an entity no connector has
+        declared, and how many recent anomalies and open questions are on series
+        that would not be investigated automatically with HORAE_PLACING=on."""
+        return rt.placer.summary()
+
+    @v1.get("/roles", response_model=list[Role], tags=["place"])
+    def get_roles(
+        rt: Rt,
+        behaviour: str | None = None,
+        basis: Annotated[str | None, Query(pattern="^(declared|learned|asserted)$")] = None,
+        limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
+        offset: Annotated[int, Query(ge=0)] = 0,
+    ) -> list[dict[str, Any]]:
+        """Every series' role, by series id."""
+        return rt.meta.list_roles(behaviour=behaviour, basis=basis, limit=limit, offset=offset)
+
+    @v1.get("/roles/{series:path}", response_model=Role, tags=["place"])
+    def get_role(series: str, rt: Rt) -> dict[str, Any]:
+        found = rt.meta.get_role(current_id(series, rt.pipeline.aliases))
+        if found is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "that series has not been placed")
+        return found
+
+    @v1.put("/roles/{series:path}", response_model=Role, tags=["place"])
+    async def put_role(series: str, body: RoleIn, rt: Rt, actor: Actor) -> dict[str, Any]:
+        """Say what a series is. A person's word outranks a pack's and the
+        history's, and stays until it is withdrawn. "none" says it was looked at
+        and is part of no behaviour."""
+        series = current_id(series, rt.pipeline.aliases)
+        try:
+            role = await rt.write(rt.placer.assert_role, series, body.behaviour, body.note, actor)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        await rt.write(
+            rt.meta.audit, actor, "role.asserted", detail={"series": series, "behaviour": body.behaviour}
+        )
+        return role
+
+    @v1.delete("/roles/{series:path}", status_code=status.HTTP_204_NO_CONTENT, tags=["place"])
+    async def delete_role(series: str, rt: Rt, actor: Actor) -> None:
+        """Withdraw what a person said of a series. It is placed afresh at the
+        next pass."""
+        series = current_id(series, rt.pipeline.aliases)
+        if not await rt.write(rt.placer.withdraw, series):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no person has said what that series is")
+        await rt.write(rt.meta.audit, actor, "role.withdrawn", detail={"series": series})
 
     # Hypotheses
 

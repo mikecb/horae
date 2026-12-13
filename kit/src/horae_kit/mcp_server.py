@@ -157,6 +157,26 @@ async def get_anomaly(ctx: Context, anomaly_id: int) -> dict[str, Any]:
     return _out(await _horae(ctx).get(_path("/v1/anomalies/{anomaly_id}", anomaly_id=anomaly_id)))
 
 
+@tool("read", "GET", "/v1/placing")
+async def placing(ctx: Context) -> dict[str, Any]:
+    """How the site's signals are placed: how many under each behaviour and on
+    what basis, how many are unplaced (nothing accounts for them yet) or on an
+    entity no connector declared, and how many recent anomalies and open
+    questions are on series that are not placed as an envelope."""
+    return _out(await _horae(ctx).get("/v1/placing"))
+
+
+@tool("read", "GET", "/v1/roles")
+async def list_roles(
+    ctx: Context, behaviour: str | None = None, basis: str | None = None, limit: int = 200
+) -> dict[str, Any]:
+    """What each series is placed as. behaviour is envelope, drain, fill, none
+    (looked at, part of no behaviour), unplaced and so on. basis is declared (a
+    pack), learned (the shape of its history) or asserted (a person). Each has
+    the shape its history showed. You cannot set a role."""
+    return _out(await _horae(ctx).get("/v1/roles", behaviour=behaviour, basis=basis, limit=limit))
+
+
 @tool("read", "GET", "/v1/rival-sets")
 async def list_questions(ctx: Context, status: str | None = "open") -> dict[str, Any]:
     """The questions Horae is working on. Each is an effect to explain and the

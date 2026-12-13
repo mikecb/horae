@@ -241,6 +241,25 @@ CREATE TABLE IF NOT EXISTS feed_lines (
 );
 CREATE INDEX IF NOT EXISTS feed_lines_key ON feed_lines (feed, key, seq);
 CREATE INDEX IF NOT EXISTS feed_lines_recorded ON feed_lines (recorded_at);
+CREATE TABLE IF NOT EXISTS roles (
+    series TEXT PRIMARY KEY,
+    behaviour TEXT NOT NULL,
+    basis TEXT,
+    pack TEXT,
+    rule TEXT,
+    provisional INTEGER NOT NULL DEFAULT 1,
+    shape TEXT NOT NULL DEFAULT '{}',
+    entity TEXT,
+    unit TEXT,
+    identified INTEGER NOT NULL DEFAULT 0,
+    entity_kind TEXT,
+    system TEXT,
+    note TEXT,
+    actor TEXT,
+    placed_at TEXT NOT NULL,
+    updated TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS roles_behaviour ON roles (behaviour);
 CREATE TABLE IF NOT EXISTS blobs (
     name TEXT PRIMARY KEY,
     data BLOB NOT NULL
@@ -1091,6 +1110,103 @@ class MetaStore:
         with self._reading() as conn:
             rows = conn.execute(sql, args).fetchall()
         return [self._feed_row(r) for r in rows]
+
+    # Roles: what each series is placed as (place.py).
+
+    _ROLE_FIELDS = (
+        "behaviour",
+        "basis",
+        "pack",
+        "rule",
+        "provisional",
+        "shape",
+        "entity",
+        "unit",
+        "identified",
+        "entity_kind",
+        "system",
+        "note",
+        "actor",
+    )
+
+    @staticmethod
+    def _role(row: sqlite3.Row) -> dict[str, Any]:
+        role = dict(row)
+        role["shape"] = json.loads(role["shape"])
+        role["provisional"], role["identified"] = bool(role["provisional"]), bool(role["identified"])
+        return role
+
+    def put_roles(self, roles: Iterable[dict[str, Any]], now: str, *, asserting: bool = False) -> int:
+        """Keep each series' role, and return how many changed behaviour or
+        basis. Unless ``asserting``, a role a person asserted is left alone.
+        ``placed_at`` moves only when the behaviour or its basis does."""
+        changed = 0
+        with self._lock, self._conn:
+            for role in roles:
+                row = [role.get(f) for f in self._ROLE_FIELDS]
+                row[self._ROLE_FIELDS.index("shape")] = json.dumps(role.get("shape") or {})
+                was = self._conn.execute(
+                    "SELECT behaviour, basis FROM roles WHERE series = ?", [role["series"]]
+                ).fetchone()
+                if was and was["basis"] == "asserted" and not asserting:
+                    continue
+                moved = was is None or (was["behaviour"], was["basis"]) != (
+                    role["behaviour"],
+                    role.get("basis"),
+                )
+                changed += moved
+                if was is None:
+                    self._conn.execute(
+                        f"INSERT INTO roles (series, {', '.join(self._ROLE_FIELDS)}, placed_at, updated) "
+                        f"VALUES (?, {', '.join('?' * len(row))}, ?, ?)",
+                        [role["series"], *row, now, now],
+                    )
+                else:
+                    self._conn.execute(
+                        f"UPDATE roles SET {', '.join(f'{f} = ?' for f in self._ROLE_FIELDS)}, updated = ?"
+                        f"{', placed_at = ?' if moved else ''} WHERE series = ?",
+                        [*row, now, *([now] if moved else []), role["series"]],
+                    )
+        return changed
+
+    def get_role(self, series: str) -> dict[str, Any] | None:
+        with self._reading() as conn:
+            row = conn.execute("SELECT * FROM roles WHERE series = ?", [series]).fetchone()
+        return self._role(row) if row else None
+
+    def list_roles(
+        self, *, behaviour: str | None = None, basis: str | None = None, limit: int = 1000, offset: int = 0
+    ) -> list[dict[str, Any]]:
+        where, params = [], []
+        if behaviour is not None:
+            where.append("behaviour = ?")
+            params.append(behaviour)
+        if basis is not None:
+            where.append("basis = ?")
+            params.append(basis)
+        clause = f"WHERE {' AND '.join(where)}" if where else ""
+        with self._reading() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM roles {clause} ORDER BY series LIMIT ? OFFSET ?", [*params, limit, offset]
+            ).fetchall()
+        return [self._role(r) for r in rows]
+
+    def roles_of(self, series: Iterable[str]) -> dict[str, dict[str, Any]]:
+        """The roles of these series, by series, for those that have one."""
+        wanted = sorted(set(series))
+        found: dict[str, dict[str, Any]] = {}
+        with self._reading() as conn:
+            for i in range(0, len(wanted), 500):
+                part = wanted[i : i + 500]
+                rows = conn.execute(
+                    f"SELECT * FROM roles WHERE series IN ({', '.join('?' * len(part))})", part
+                ).fetchall()
+                found.update((r["series"], self._role(r)) for r in rows)
+        return found
+
+    def delete_role(self, series: str) -> bool:
+        with self._lock, self._conn:
+            return self._conn.execute("DELETE FROM roles WHERE series = ?", [series]).rowcount > 0
 
     def get_value(self, key: str) -> str | None:
         with self._reading() as conn:

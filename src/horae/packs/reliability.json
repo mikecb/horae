@@ -20,5 +20,53 @@
     "service": "Something that serves requests.",
     "host": "A machine or device on the network.",
     "change": "A deploy, update or configuration change."
-  }
+  },
+  "behaviours": [
+    {
+      "id": "uptime",
+      "behaviour": "fill",
+      "match": {
+        "entity": [
+          "*uptime*"
+        ]
+      },
+      "says": "Time since the last restart counts up, and goes back only at a restart."
+    },
+    {
+      "id": "utilisation",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "%"
+        ],
+        "entity": [
+          "*cpu*",
+          "*memory*",
+          "*load*",
+          "*usage*",
+          "*util*"
+        ]
+      },
+      "says": "How busy a part is stays in the range its work allows."
+    },
+    {
+      "id": "traffic",
+      "behaviour": "envelope",
+      "match": {
+        "unit": [
+          "ms",
+          "bit/s",
+          "kbit/s",
+          "Mbit/s",
+          "Gbit/s",
+          "B/s",
+          "kB/s",
+          "MB/s",
+          "dBm",
+          "dB"
+        ]
+      },
+      "says": "Delay, throughput and signal strength stay in the range the traffic allows."
+    }
+  ]
 }

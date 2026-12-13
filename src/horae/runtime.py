@@ -11,7 +11,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
-from horae import llm, packs
+from horae import llm, packs, place
 from horae.act import Actions
 from horae.belief.service import Beliefs
 from horae.choose import DecisionError
@@ -30,6 +30,7 @@ from horae.models import EventIn, IngestResult
 from horae.normalize import Templater
 from horae.objectives import Objectives
 from horae.pipeline import Pipeline
+from horae.place import Placer
 from horae.propose import PROPOSAL_SCHEMA, SUGGEST_PROMPT, SYSTEM_PROMPT, Proposer
 from horae.replay import Injection, run_replay
 from horae.series import zone
@@ -40,6 +41,10 @@ from horae.world.remote import RemoteWorld
 from horae.world.service import REFIT_AFTER, Worlds
 
 log = logging.getLogger(__name__)
+
+# Placing: first a little after starting, then a few times a day.
+PLACE_FIRST = 120
+PLACE_EVERY = 6 * 3600
 T = TypeVar("T")
 
 
@@ -101,6 +106,14 @@ class Runtime:
         packs_dir = Path(settings.packs_dir) if settings.packs_dir else None
         self.levers = packs.load(packs_dir)
         self.entity_kinds = packs.kinds(packs_dir)
+        self.placer = Placer(
+            self.events,
+            self.meta,
+            place.behaviours(packs.read(packs_dir)),
+            mode=settings.placing,
+            history_days=settings.history_days,
+        )
+        self._place: asyncio.Task | None = None
         self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
         self.planner.zone = self.zone
         self.connectors = Connectors(self.meta)
@@ -191,6 +204,8 @@ class Runtime:
         self._retention = asyncio.create_task(self._history_loop())
         self._objectives = asyncio.create_task(self._objectives_loop())
         self._world = asyncio.create_task(self._world_loop())
+        if self.placer.mode != "off":
+            self._place = asyncio.create_task(self._place_loop())
         if self.decider.enabled:
             self._decide = asyncio.create_task(self._decide_loop())
         if self.actions.enabled:
@@ -217,6 +232,7 @@ class Runtime:
             self._act,
             self._objectives,
             self._world,
+            self._place,
             self._decide,
             self._replay_task,
             *self._llm_tasks,
@@ -339,6 +355,22 @@ class Runtime:
             except Exception:
                 log.exception("checking for overdue actions failed")
 
+    async def place(self, now: datetime | None = None) -> dict[str, int]:
+        """Place every series: read and judge off the loop, then write."""
+        found = await asyncio.to_thread(self.placer.survey, now)
+        return await self.write(self.placer.store, found, now)
+
+    async def _place_loop(self) -> None:
+        """Place the site's signals soon after starting, then a few times a day."""
+        delay = PLACE_FIRST
+        while True:
+            await asyncio.sleep(delay)
+            delay = PLACE_EVERY
+            try:
+                log.info("placing: %s", await self.place())
+            except Exception:
+                log.exception("placing the site's signals failed")
+
     def _enqueue(self, anomaly_id: int) -> None:
         try:
             self._investigations.put_nowait(anomaly_id)
@@ -349,6 +381,11 @@ class Runtime:
         while True:
             anomaly_id = await self._investigations.get()
             try:
+                anomaly = self.meta.get_anomaly(anomaly_id)
+                if anomaly and not self.placer.allows(anomaly["series"]):
+                    # Asking for it by hand still works; nothing is hidden.
+                    log.info("anomaly %d on %s: not investigated, by its role", anomaly_id, anomaly["series"])
+                    continue
                 await self.investigate(anomaly_id)
             except Exception:
                 log.exception("investigating anomaly %d failed", anomaly_id)

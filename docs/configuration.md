@@ -55,6 +55,7 @@ Set through environment variables.
 | `HORAE_NOMOS_SYSTEMS` | none | Which Nomos system an entity belongs to, without editing each: `entity:GLOB=sys_…;source:NAME=sys_…;kind:KIND=sys_…;area:NAME=sys_…`, first match wins ([feeds](feeds.md)). A site in the access file sets its own `nomos_systems`. |
 | `HORAE_ACTIONS` | `off` | `approve` lets a client carry out plans a person has approved. |
 | `HORAE_PACKS_DIR` | none | Directory of extra domain packs. A pack with a built-in pack's name replaces it. |
+| `HORAE_PLACING` | `shadow` | Placing signals: `off`, `shadow` (place and report) or `on` (also investigate unasked only anomalies on series placed as an envelope) ([placing](placing.md)). |
 
 The forecast server reads `HORAE_WORKER_TOKEN`, `HORAE_WORKER_HOST`,
 `HORAE_WORKER_PORT` (`8760`), `HORAE_WORKER_MODEL` (`google/timesfm-3.0-pytorch`),

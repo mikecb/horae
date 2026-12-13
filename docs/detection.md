@@ -22,6 +22,9 @@ Things to know:
   often jumps by far more than its usual change, it is widened to the baseline's.
 - A persistent shift is absorbed into the baseline's expectation after a few hours,
   so a long-running fault shows as an anomaly that closes, not one that stays open.
+- Every series is judged as an envelope, whatever it is. An anomaly carries the
+  `behaviour` its series is [placed](placing.md) as, so one on a battery or a meter
+  can be told from one on a temperature.
 - A sensor that stops reporting is not yet detected: its last value is carried
   forward for six hours and then the series is treated as missing.
 - Back-filled history is not scored live. Use a replay with `--record` to find the

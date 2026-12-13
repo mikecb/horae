@@ -68,6 +68,7 @@ adds TLS: the token travels in a header.
 | | `list_questions`, `get_question` | Effects being explained, with each rival hypothesis, its probability, status and basis. |
 | | `list_recommendations` | Tests, remedies and things to investigate, with reasons and effects on objectives. |
 | | `list_objectives` | Limits, service-level objectives and budgets, and their standing. |
+| | `placing`, `list_roles` | How the site's signals are placed, and what each series is placed as and why. An agent cannot set a role. |
 | | `list_series`, `read_series` | The series Horae holds, and one of them over a span. |
 | | `search_events` | Stored events. Log text is held back unless asked for (below). |
 | | `list_entities`, `list_relations`, `list_levers` | What exists, how it is connected, and what can be done to it. |
