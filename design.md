@@ -563,6 +563,39 @@ expectations and failure modes. A learned model has a narrow place in it (below)
   structure. Declared in packs, proposed by the LLM, and added to by the site's own
   confirmed causes, which is the learning of 5.5.
 
+**Placing a new signal.** A signal is never just watched or just ignored. When one
+first arrives, Horae works out which questions it can answer, from what the other
+systems already know, and no person is asked unless that fails.
+
+| Question a signal can answer | What says so |
+|---|---|
+| Is this part alive and doing its job? | Nomos: the class of the part. Packs: the heartbeat or rhythm that class should keep |
+| Is it heading for a limit? | The signal's own history: it moves one way. Nomos: the capacity or expiry it is heading for |
+| Does it explain trouble elsewhere? | Nomos: what depends on the part. History: what moves with it |
+| Is something happening that must not? | Nomos: the configured state. Pallas: the control that forbids it |
+| Is a required control working? | Pallas: the controls expected of the system. The signal is evidence that one operates, such as a backup that ran |
+| Is a risk becoming more likely? | Aletheia: the risks its `risk` feed holds for the system |
+| How much does it matter? | Pallas: the system's criticality tier |
+
+The steps, each a proposal that a test or a sibling's record must bear out:
+
+1. *Identify.* Tie the signal to a Nomos item by the keys it carries (an address, a
+   name, a serial, a resource id). One that matches nothing is offered to Nomos as a
+   lead: something is reporting that the inventory does not hold.
+2. *Classify.* The item's class, the signal's unit and the shape of its history (one
+   way with resets, periodic, two-level, a count) select the candidate behaviours.
+   Where they leave it open, the LLM proposes from the names. A behaviour is adopted
+   only if the history passes a test of it, and is marked provisional.
+3. *Give it a purpose.* The system's expected controls from Pallas and its risks in
+   Aletheia say which of the questions above someone needs answered, and the tier
+   says how much an anomaly on it matters.
+4. *Link.* Nomos's relationships say what it may drive or follow. Co-movement in the
+   history proposes links Nomos lacks, which go back to Nomos as leads.
+
+The siblings' feeds make this a join and not a search: each is keyed by Nomos's
+system and item ids. A signal that cannot be placed stays "no role", and the count of
+those is itself reported, so that a blind spot is visible.
+
 **How systems interact.** The links between systems are what no other tool models.
 
 | Interaction | It means | What Horae gets from it |
@@ -637,11 +670,14 @@ data or the fit.
 **What it asks of others.** Of Nomos: a feed of structure (items by class, the
 relationships among them and between systems, suppliers), and a stable way to tie a
 signal to an item, which today is a MAC address or an attribute set by hand. Of
-Aletheia: to read `projections`.
+Aletheia: to read `projections`. Horae would also read, through
+connectors, Pallas's expected controls and criticality tiers and Aletheia's
+`risk` feed, each already published.
 
 **Order, and the test for going on.**
 
-1. Behaviours in packs, and a role for every signal.
+1. Behaviours in packs, and placing every signal (identify and classify; purpose and
+   links follow in step 4).
 2. A detector for each kind of behaviour.
 3. End states for rival sets, and the "expected" rival, applied to the backlog.
 4. Structure from Nomos, priors from paths, anomalies grouped by common ancestor.
