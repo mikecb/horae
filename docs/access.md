@@ -6,7 +6,7 @@ Who may do what, and how unrelated systems are kept apart in one instance. Back 
 ## The simple case
 
 With nothing configured beyond `HORAE_TOKENS`, there is one site and every token may
-do everything. That is all a single home needs.
+do everything. That is all a single small site needs.
 
 ## Roles
 
@@ -37,8 +37,8 @@ until someone decides who it is for.
 ## Sites
 
 A site is a boundary of causation: things in different sites cannot cause each other.
-Your home's network and heating are one site. A second property is another. A work
-cloud account is another. If you would ever want one question to span two sites, make
+An organization's network and its buildings are one site: everything whose parts can
+affect one another. An estate with a different owner is another. If you would ever want one question to span two sites, make
 them one site.
 
 Each site has its own database files and its own everything else: log templates,

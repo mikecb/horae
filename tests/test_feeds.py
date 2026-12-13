@@ -63,7 +63,7 @@ def values(lines):
 
 def test_readings_are_published_when_they_change(meta):
     standing = Standing()
-    pub = feeds.Publisher(meta, standing, "home", detecting=True)
+    pub = feeds.Publisher(meta, standing, "main", detecting=True)
     slo = objective(meta)
     standing.statuses[slo] = {"status": "at_risk", "remaining_share": 0.25}
 
@@ -72,10 +72,10 @@ def test_readings_are_published_when_they_change(meta):
     trailer = {"feed": "readings", "v": 1, "trailer": True, "cursor": "4", "count": 4}
     assert first[-1] == trailer | {"more": False}
     assert values(first) == {
-        "horae:home:anomalies.open": 0,
-        "horae:home:anomalies.opened_24h": 0,
-        f"horae:home:objective.{slo}.standing": 1,
-        f"horae:home:objective.{slo}.remaining_share": 0.25,
+        "horae:main:anomalies.open": 0,
+        "horae:main:anomalies.opened_24h": 0,
+        f"horae:main:objective.{slo}.standing": 1,
+        f"horae:main:objective.{slo}.remaining_share": 0.25,
     }
     line = first[0]
     assert set(line) == {"feed", "v", "cursor", "op", "recorded_at", "effective_at", "key", "record"}
@@ -94,7 +94,7 @@ def test_readings_are_published_when_they_change(meta):
     assert pub.publish(later) == 4  # two readings, and the two anomalies open
     after = feeds.changes(meta, "readings", "4")
     assert [x["cursor"] for x in after] == ["5", "6"]
-    assert values(after) == {"horae:home:anomalies.open": 2, "horae:home:anomalies.opened_24h": 2}
+    assert values(after) == {"horae:main:anomalies.open": 2, "horae:main:anomalies.opened_24h": 2}
 
     # An objective that is removed is retired, not dropped.
     meta.delete_objective(slo)
@@ -116,9 +116,9 @@ def test_readings_are_published_when_they_change(meta):
 
 def test_a_publisher_restarted_carries_on(meta):
     standing = Standing()
-    assert feeds.Publisher(meta, standing, "home", detecting=True).publish(NOW) == 2
+    assert feeds.Publisher(meta, standing, "main", detecting=True).publish(NOW) == 2
     # A new process remembers what was last published.
-    assert feeds.Publisher(meta, standing, "home", detecting=True).publish(NOW) == 0
+    assert feeds.Publisher(meta, standing, "main", detecting=True).publish(NOW) == 0
 
 
 def test_absent_is_said(meta):
@@ -126,11 +126,11 @@ def test_absent_is_said(meta):
     an objective it cannot evaluate has no standing."""
     standing = Standing()
     limit = objective(meta, "cold", kind="limit")
-    feeds.Publisher(meta, standing, "home", detecting=False).publish(NOW)
+    feeds.Publisher(meta, standing, "main", detecting=False).publish(NOW)
     assert values(feeds.snapshot(meta, "readings")) == {
-        "horae:home:anomalies.open": None,
-        "horae:home:anomalies.opened_24h": None,
-        f"horae:home:objective.{limit}.standing": None,
+        "horae:main:anomalies.open": None,
+        "horae:main:anomalies.opened_24h": None,
+        f"horae:main:objective.{limit}.standing": None,
     }
 
 
@@ -214,9 +214,9 @@ def test_service_clients_read_their_own_sites_feeds(tmp_path, key):
         def read(tok, path="/feeds/v1/readings/snapshot"):
             return c.get(path, headers={"Authorization": f"Bearer {tok}"})
 
-        home = read(own(key, "aletheia"))
-        assert home.status_code == 200 and "horae:default:anomalies.open" in home.text
-        assert "horae:rental:" not in home.text
+        mine = read(own(key, "aletheia"))
+        assert mine.status_code == 200 and "horae:default:anomalies.open" in mine.text
+        assert "horae:rental:" not in mine.text
         rental = read(own(key, "aletheia-rental"))
         assert rental.status_code == 200 and "horae:rental:anomalies.open" in rental.text
         # A token made out to Horae itself is accepted once an audience is set.
@@ -265,7 +265,7 @@ def test_anomalies_are_published_when_they_open_and_retired_when_they_close(meta
             {"id": "sensor.y", "kind": "host", "attributes": {"nomos_system": "sys_OTHER"}},
         ]
     )
-    pub = feeds.Publisher(meta, Standing(), "home", detecting=True, system="sys_HOME")
+    pub = feeds.Publisher(meta, Standing(), "main", detecting=True, system="sys_MAIN")
     first = anomaly(meta, NOW - timedelta(hours=1))
     second = meta.insert_anomaly(
         {
@@ -284,10 +284,10 @@ def test_anomalies_are_published_when_they_open_and_retired_when_they_close(meta
     anomaly(meta, NOW - timedelta(hours=5), status="closed")  # closed before anyone published
     pub.publish(NOW)
     snap = [x for x in feeds.snapshot(meta, "anomalies") if not x.get("trailer")]
-    assert [x["key"]["id"] for x in snap] == [f"horae:home:anomaly:{first}", f"horae:home:anomaly:{second}"]
+    assert [x["key"]["id"] for x in snap] == [f"horae:main:anomaly:{first}", f"horae:main:anomaly:{second}"]
     one, two = (x["record"] for x in snap)
     # The site's system is not the anomaly's: not known is published as null.
-    assert one["system"] is None and one["site_system"] == "sys_HOME"
+    assert one["system"] is None and one["site_system"] == "sys_MAIN"
     assert one["mac"] == "aa:bb:cc:00:11:22" and one["entity_name"] == "NAS"
     assert two["system"] == "sys_OTHER" and two["mac"] is None and two["end_time"] is None
     assert one["nomos_events"] is None  # no events given to look in
@@ -301,7 +301,7 @@ def test_anomalies_are_published_when_they_open_and_retired_when_they_close(meta
     assert pub.publish(NOW + timedelta(minutes=1)) == 0
     end = (NOW + timedelta(minutes=30)).isoformat()
     meta.update_anomaly(first, {"status": "closed", "end_time": end})
-    later = feeds.Publisher(meta, Standing(), "home", detecting=True, system="sys_HOME")  # restarted
+    later = feeds.Publisher(meta, Standing(), "main", detecting=True, system="sys_MAIN")  # restarted
     later.publish(NOW + timedelta(minutes=31))
     (closed,) = [x for x in feeds.changes(meta, "anomalies", str(max(cursors)))]
     assert closed["op"] == "retire" and closed["record"]["status"] == "closed"
@@ -312,8 +312,8 @@ def test_anomalies_are_published_when_they_open_and_retired_when_they_close(meta
 
 def test_with_detection_off_no_anomaly_is_retired(meta):
     anomaly(meta, NOW)
-    feeds.Publisher(meta, Standing(), "home", detecting=True).publish(NOW)
-    feeds.Publisher(meta, Standing(), "home", detecting=False).publish(NOW + timedelta(minutes=1))
+    feeds.Publisher(meta, Standing(), "main", detecting=True).publish(NOW)
+    feeds.Publisher(meta, Standing(), "main", detecting=False).publish(NOW + timedelta(minutes=1))
     assert [x["op"] for x in feeds.changes(meta, "anomalies", "0")] == ["upsert"]
 
 
@@ -342,9 +342,9 @@ def test_entities_are_mapped_to_systems_by_the_site_s_rules(meta):
     pub = feeds.Publisher(
         meta,
         Standing(),
-        "home",
+        "main",
         detecting=True,
-        system="sys_HOME",
+        system="sys_MAIN",
         systems="entity:sensor.garage_*=sys_GARAGE; area:Kitchen=sys_KITCHEN; source:unifi=sys_NET",
     )
 
@@ -388,7 +388,7 @@ def test_an_anomaly_names_the_nomos_changes_it_may_follow(meta, tmp_path):
         dedupe=False,
     )
     meta.upsert_entities([{"id": "sensor.x", "kind": "host", "attributes": {}}])
-    pub = feeds.Publisher(meta, Standing(), "home", detecting=True, events=events, lookback=7200)
+    pub = feeds.Publisher(meta, Standing(), "main", detecting=True, events=events, lookback=7200)
     anomaly(meta, NOW)
     pub.publish(NOW)
     (line,) = [x for x in feeds.snapshot(meta, "anomalies") if not x.get("trailer")]

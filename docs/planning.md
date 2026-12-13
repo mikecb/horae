@@ -123,8 +123,8 @@ terms:
   themselves: only a caller that sends the same weights uses one, and a restart
   forgets them.
 
-On synthetic houses, which is all it has been tried on: where the house really is
-linear, the JEPA never beat the baseline. On a house with a heat pump that weakens in
+On synthetic buildings, which is all it has been tried on: where the building really is
+linear, the JEPA never beat the baseline. On a building with a heat pump that weakens in
 the cold and a wall that stores heat, it cut the error in room temperature by about
 half to two thirds, and was worse on the power reading, so each model kept one target.
 It also predicted poorly for long stretches with the heating off in the cold, which
@@ -141,4 +141,4 @@ its history rarely held. That is why limits are not left to it.
   always applied.
 - The check scores predictions under schedules like those in the history. It says
   little about schedules of a very different kind.
-- Nothing here has run on a real house.
+- Nothing here has run on a real building.

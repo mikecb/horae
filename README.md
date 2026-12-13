@@ -6,9 +6,9 @@ Horae watches a system, notices when something is off, works out the likely caus
 and tells you what is worth doing about it. It is named after the Greek goddesses
 of the seasons and natural order.
 
-It is built for a home first: heating and cooling, the network, and the automation
-platform that ties them together. The same engine is meant to serve other
-operations work.
+It watches a whole estate at once: the systems an organization runs, the network
+and buildings they sit in, and how each acts on the others. The engine is the same
+for every kind of system; what is particular to one lives in a connector.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
@@ -99,7 +99,7 @@ Everything in the list above is built and tested, with these caveats:
   Without it, Horae uses a simpler built-in forecaster.
 - Of the LLM backends, only Claude Code has been run against the real service.
 - Acting is off by default and limited to simple on/off devices.
-- Planning has only been run on synthetic houses, and the JEPA only on those.
+- Planning has only been run on synthetic buildings, and the JEPA only on those.
 - The learned decision model has only been run against a stand-in for Clef and Jev.
 
 ## Develop

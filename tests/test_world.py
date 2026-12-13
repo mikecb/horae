@@ -1,4 +1,4 @@
-"""World models and planning over them, on a house whose physics is known."""
+"""World models and planning over them, on a building whose physics is known."""
 
 import socket
 import threading
@@ -26,7 +26,7 @@ BASE, DRAW = 50.0, 1500.0  # watts
 NOW = datetime(2026, 11, 20, 12, tzinfo=UTC)
 
 
-def house(days=30, seed=0, outdoor_mean=2.0):
+def building(days=30, seed=0, outdoor_mean=2.0):
     """A room with a thermostat that is sometimes overridden, so that heating
     is not perfectly tied to the temperature. Targets: temperature, power."""
     rng = np.random.default_rng(seed)
@@ -49,7 +49,7 @@ def house(days=30, seed=0, outdoor_mean=2.0):
 
 
 def test_the_baseline_recovers_a_known_house():
-    data = house()
+    data = building()
     model = LinearWorld()
     report = model.fit(data)
     # The room: how fast it loses heat, and what the heater adds.
@@ -76,7 +76,7 @@ def test_the_baseline_recovers_a_known_house():
 def test_predictions_beat_assuming_no_change_and_their_spread_is_honest():
     coverage = []
     for seed in range(5):
-        found = backtest(LinearWorld(), house(seed=seed), horizon=48)
+        found = backtest(LinearWorld(), building(seed=seed), horizon=48)
         assert found["origins"] > 30
         # Twelve hours ahead, far better than assuming the room stays as it is.
         assert found["rmse"][0] < 0.5 * found["rmse_unchanged"][0]
@@ -86,7 +86,7 @@ def test_predictions_beat_assuming_no_change_and_their_spread_is_honest():
     assert 0.85 < np.mean(coverage) < 0.95
 
     # A model with gaps in its history is fitted on what is known, not on guesses.
-    gappy = house(seed=1)
+    gappy = building(seed=1)
     gappy.targets[500:560] = np.nan
     assert backtest(LinearWorld(), gappy, horizon=48)["fit"]["steps_used"] < gappy.n * 0.75 - 60
 
@@ -109,7 +109,7 @@ ENERGY = objective("budget", TARGETS[1], cap=300.0, period="month", rate=True, s
 
 
 def fitted():
-    data = house()
+    data = building()
     model = LinearWorld()
     model.fit(data)
     return model, data
@@ -235,7 +235,7 @@ def test_a_house_that_is_fine_is_left_alone():
 
 
 def events_of(data, end):
-    """The synthetic house as events ending at ``end``."""
+    """The synthetic building as events ending at ``end``."""
     # On the model's grid, so that the test does not depend on the minute it is run in.
     end = datetime.fromtimestamp(int(end.timestamp()) // STEP * STEP, UTC)
     first = end - timedelta(seconds=data.n * STEP)
@@ -259,7 +259,7 @@ def test_a_schedule_is_planned_approved_and_carried_out_like_any_other_plan(tmp_
     now = datetime.now(UTC)
     settings = make_settings(tmp_path, actions="approve", tokens=frozenset({"me:owner-token", "ha:ha-token"}))
     me, ha = {"Authorization": "Bearer owner-token"}, {"Authorization": "Bearer ha-token"}
-    data = house(days=20, seed=4, outdoor_mean=5.0)
+    data = building(days=20, seed=4, outdoor_mean=5.0)
     data.levers[-4:] = 0.0  # the heating has been off for an hour on a cold day
     for i in range(data.n - 4, data.n):
         data.targets[i, 0] = data.targets[i - 1, 0] + LOSS * (data.drivers[i, 0] - data.targets[i - 1, 0])
@@ -388,7 +388,7 @@ GAIN = 0.45  # degrees a step, at full output
 
 
 def heat_pump_house(days=30, seed=0):
-    """A house the baseline cannot fit: its heat pump gives less heat the colder it is outside."""
+    """A building the baseline cannot fit: its heat pump gives less heat the colder it is outside."""
     rng = np.random.default_rng(seed)
     n = days * 86400 // STEP
     k = np.arange(n)
@@ -491,7 +491,7 @@ def test_a_learned_model_is_used_only_for_what_it_predicts_better(tmp_path, monk
 
     # A site that asks for the learned model with no server configured keeps the baseline.
     with TestClient(create_app(make_settings(tmp_path / "b")), headers=AUTH) as c:
-        events = events_of(house(days=10), now - timedelta(seconds=STEP))
+        events = events_of(building(days=10), now - timedelta(seconds=STEP))
         for i in range(0, len(events), 5000):
             c.post("/v1/backfill", json={"events": events[i : i + 5000]})
         wm = c.post("/v1/world-models", json=spec).json()
@@ -503,7 +503,7 @@ def test_the_jepa_learns_a_house(monkeypatch):
     pytest.importorskip("torch")
     from horae.worker.jepa import Jepa, TooLittle
 
-    data = house(days=12)
+    data = building(days=12)
     jepa = Jepa(epochs=40)
     params, report = jepa.fit(data.targets, data.drivers, data.levers, context=8, horizon=16)
     assert report["windows_used"] > 500 and np.isfinite(report["final_loss"])

@@ -37,7 +37,7 @@ def flips(name, flags, start=0):
 
 
 @pytest.fixture
-def house(tmp_path):
+def building(tmp_path):
     """Power use rises when the attic fan runs (a real cause) and when some
     unobserved load runs. A pump happens to run with that hidden load, so it
     looks like a cause without being one."""
@@ -171,8 +171,8 @@ def test_levers_come_from_packs(tmp_path):
     assert any(lv.pack == "reliability" for lv in replaced)
 
 
-def test_recommends_tests_and_remedies_with_reasons(house):
-    events, meta, beliefs, planner, set_id, rng = house
+def test_recommends_tests_and_remedies_with_reasons(building):
+    events, meta, beliefs, planner, set_id, rng = building
     beliefs.evaluate(set_id, END)
     fan, pump = hyp(meta, set_id, "fan"), hyp(meta, set_id, "pump")
     # Watching alone supports both the real cause and the fellow traveller.
@@ -202,8 +202,8 @@ def test_recommends_tests_and_remedies_with_reasons(house):
     assert len(meta.list_recommendations(rival_set_id=set_id, status=None)) == 4
 
 
-def test_deliberate_tests_separate_cause_from_fellow_traveller(house):
-    events, meta, beliefs, planner, set_id, rng = house
+def test_deliberate_tests_separate_cause_from_fellow_traveller(building):
+    events, meta, beliefs, planner, set_id, rng = building
     beliefs.evaluate(set_id, END)
     fan, pump = hyp(meta, set_id, "fan"), hyp(meta, set_id, "pump")
 
@@ -252,8 +252,8 @@ def test_deliberate_tests_separate_cause_from_fellow_traveller(house):
     ) in withdrawn
 
 
-def test_decisions_are_respected(house):
-    events, meta, beliefs, planner, set_id, rng = house
+def test_decisions_are_respected(building):
+    events, meta, beliefs, planner, set_id, rng = building
     beliefs.evaluate(set_id, END)
     found = recs(meta, set_id)
     declined = found[("remedy", "Turn Pump off.")]
