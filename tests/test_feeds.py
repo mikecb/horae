@@ -85,7 +85,7 @@ def test_readings_are_published_when_they_change(meta):
         "feed": "anomalies",
         "status": ["open"],
         "started_within_hours": None,
-        "site": "home",
+        "site": "main",
         "system": None,
     }
     assert line["record"]["at"] == "2026-12-09T12:00:00.000000Z" == line["effective_at"]
@@ -409,27 +409,27 @@ def test_readings_count_anomalies_for_each_system(meta):
     well as for the site, each saying what it counts."""
     meta.upsert_entities([{"id": "sensor.x", "kind": "sensor", "attributes": {"nomos_system": "sys_NAS"}}])
     pub = feeds.Publisher(
-        meta, Standing(), "home", detecting=True, systems="entity:sensor.garage_*=sys_GARAGE"
+        meta, Standing(), "main", detecting=True, systems="entity:sensor.garage_*=sys_GARAGE"
     )
     pub.publish(NOW)
     got = values(feeds.snapshot(meta, "readings"))
     # A system the rules name is counted from the start; one no anomaly is on yet is not.
-    assert got["horae:home:system.sys_GARAGE.anomalies.open"] == 0
-    assert "horae:home:system.sys_NAS.anomalies.open" not in got
+    assert got["horae:main:system.sys_GARAGE.anomalies.open"] == 0
+    assert "horae:main:system.sys_NAS.anomalies.open" not in got
 
     anomaly(meta, NOW - timedelta(hours=1))
     anomaly(meta, NOW - timedelta(days=2))
     pub.publish(NOW + timedelta(minutes=1))
     got = values(feeds.snapshot(meta, "readings"))
-    assert got["horae:home:system.sys_NAS.anomalies.open"] == 2
-    assert got["horae:home:system.sys_NAS.anomalies.opened_24h"] == 1
-    assert got["horae:home:anomalies.open"] == 2
+    assert got["horae:main:system.sys_NAS.anomalies.open"] == 2
+    assert got["horae:main:system.sys_NAS.anomalies.opened_24h"] == 1
+    assert got["horae:main:anomalies.open"] == 2
     line = {x["key"]["indicator"]: x for x in feeds.snapshot(meta, "readings") if not x.get("trailer")}
-    assert line["horae:home:system.sys_NAS.anomalies.opened_24h"]["record"]["counts"] == {
+    assert line["horae:main:system.sys_NAS.anomalies.opened_24h"]["record"]["counts"] == {
         "feed": "anomalies",
         "status": None,
         "started_within_hours": 24,
-        "site": "home",
+        "site": "main",
         "system": "sys_NAS",
     }
 
@@ -437,9 +437,9 @@ def test_readings_count_anomalies_for_each_system(meta):
     for row in meta.list_anomalies(status="open"):
         meta.update_anomaly(row["id"], {"status": "closed"})
     later = feeds.Publisher(
-        meta, Standing(), "home", detecting=True, systems="entity:sensor.garage_*=sys_GARAGE"
+        meta, Standing(), "main", detecting=True, systems="entity:sensor.garage_*=sys_GARAGE"
     )
     later.publish(NOW + timedelta(days=3))
     got = values(feeds.snapshot(meta, "readings"))
-    assert got["horae:home:system.sys_NAS.anomalies.open"] == 0
-    assert got["horae:home:system.sys_NAS.anomalies.opened_24h"] == 0
+    assert got["horae:main:system.sys_NAS.anomalies.open"] == 0
+    assert got["horae:main:system.sys_NAS.anomalies.opened_24h"] == 0
