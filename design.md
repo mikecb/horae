@@ -596,6 +596,26 @@ The siblings' feeds make this a join and not a search: each is keyed by Nomos's
 system and item ids. A signal that cannot be placed stays "no role", and the count of
 those is itself reported, so that a blind spot is visible.
 
+**Agents that place and agents that check.** Placing spans several systems, so it is
+work for agents outside the core, each using the tools those systems already offer
+(7.2). Three roles, held by different tokens:
+
+- *A placer* takes signals that are not yet placed, looks the thing up in Nomos,
+  Pallas and Aletheia, and proposes: this signal is that item, it behaves like this,
+  it serves that control or risk. It also proposes links between systems.
+- *A checker* tries to refute each proposal. It never judges by its own reading: it
+  asks the system that owns the fact to test it. Horae tests a behaviour against
+  history and a link as a hypothesis; Nomos's records say whether the item was there
+  when the signal was. A check that the placement predicts is the strongest: if the
+  item was offline, the signal should have gone quiet.
+- *An auditor* re-checks adopted placements over time, withdraws those that stop
+  holding, and keeps each placer's record: how often its proposals survived.
+
+The rules for agents stand (7.2). An agent proposes and never sets a probability,
+reports a test or approves. No agent checks its own proposal. A placement that
+passes is used and marked provisional; a person sees the conflicts, the ones that
+would count as evidence for a control, and a sample of the rest.
+
 **How systems interact.** The links between systems are what no other tool models.
 
 | Interaction | It means | What Horae gets from it |
