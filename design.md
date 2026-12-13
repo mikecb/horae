@@ -677,7 +677,32 @@ Projections are published as a `projections` feed (10.1), keyed by Nomos system.
 Horae says what may happen, by when and how likely. Aletheia says how bad. Neither
 world model reads the other (6.3); the feed is the only link.
 
-**Where a learned model fits.** Only in fitting the envelope of a signal with real
+**The dependence model: how many independent things are moving.** Hundreds of
+signals are driven by far fewer independent causes. A model of which signals move
+together, and how many independent factors that leaves, serves four jobs at once:
+
+- *Grouping.* One factor moving is one event, however many signals show it.
+- *Noise.* A signal that loads on no factor, and neither predicts nor is predicted by
+  anything with a role, is noise. The label is re-tested, since a quiet signal can
+  become informative.
+- *Placing.* An unplaced signal that moves with the signals of one part probably
+  belongs near it, which is a proposal for the placer.
+- *Dependence for Aletheia.* Which systems move and fail together, published as
+  evidence. It is the input a risk model most needs for its tail and least often has.
+
+The baseline is a linear factor model over the hourly tier, which is cheap, readable
+and has a known error rate. A learned model (the JEPA, as a model of the whole
+ecosystem's signals and no longer of one room) is the challenger: its place is
+co-movement that is lagged, non-linear or holds only in some regimes, and it is used
+only where it beats the baseline at the same false-positive rate. Either one proposes;
+neither decides.
+
+Co-movement in ordinary times understates what fails together, because failures are
+rare. The structure covers that side: parts that share a host fail together even if
+their signals never correlated. Where the two disagree is itself a finding: a coupling
+nobody declared, or a declared link that does not matter.
+
+**Where else a learned model fits.** In fitting the envelope of a signal with real
 dynamics, and only where it beats the fitted baseline on held-out history, as now
 (6.5 step 3). The structure, the behaviours and the failure modes are data a person
 can read and correct.
@@ -701,7 +726,7 @@ connectors, Pallas's expected controls and criticality tiers and Aletheia's
 2. A detector for each kind of behaviour.
 3. End states for rival sets, and the "expected" rival, applied to the backlog.
 4. Structure from Nomos, priors from paths, anomalies grouped by common ancestor.
-5. Failure modes as rivals.
+5. Failure modes as rivals, and the dependence model's baseline.
 6. Projections and their feed, starting with time to a limit.
 7. The explanation record.
 
