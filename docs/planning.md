@@ -3,6 +3,9 @@
 Recommending a schedule, not just a single action: when to run the heating over the
 next twelve hours, say. Back to the [README](../README.md).
 
+> **Frozen.** This part of Horae stays as built and gets no new work
+> ([design 2.1](../design.md#21-purpose-and-scope-2026-12-12)).
+
 Two things are involved, and they are kept apart.
 
 - A **world model** predicts what the things you care about would do under a candidate

@@ -3,7 +3,9 @@
 Status: milestones 1 to 11 are built: stage 2 (approved actions) for switchable
 devices, with recommendations chosen against declared objectives, sites and roles,
 connectors, agents, and planning; see the README. Milestone 12 (long history) is
-built; milestone 13 (context) is a proposal.
+built; milestone 13 (context) is a proposal, and so is milestone 14, the ecosystem
+model (4.10). The planner, the JEPA, the learned decision model and approved actions
+are frozen (2.1).
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -19,7 +21,8 @@ Horae turns raw event streams into explained, tested beliefs about a system.
    ("X causes Y", "pattern P precedes failure F").
 4. **Test** each hypothesis with Bayesian models, updating a posterior as evidence
    arrives from observation or from deliberate experiments.
-5. **Decide** what to test, recommend or do next.
+5. **Decide** what to test or recommend next.
+6. **Project** what bad things can happen next, and tell the risk engine (4.10).
 
 The core is domain-agnostic. Site reliability, security operations and environmental
 management (such as HVAC efficiency) differ only in adapters, topology, priors and
@@ -32,6 +35,7 @@ allowed actions, which live in *domain packs*.
 - High-volume production telemetry. The first target is thousands of events per second
   on one machine.
 - Unsupervised action on the target system. See section 7.
+- Being a SIEM, an observability stack or a remediation tool (2.1).
 
 ## 2. Decisions so far
 
@@ -49,6 +53,32 @@ allowed actions, which live in *domain packs*.
 | Time-series model | TimesFM, behind a forecaster interface. |
 | World model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). It predicts; it does not choose. |
 | Decision model | Choosing against declared objectives (limits, service-level objectives and budgets, each in its own units), not a learned policy and not a single currency (section 6.5). |
+
+### 2.1 Purpose and scope (2026-12-12)
+
+Horae is about anomalies. An inventory says how a system is configured, and a SIEM
+holds a particular event; neither says why a bad thing happened or what bad thing can
+happen next. That is Horae's job: to explain, and to project, across a whole
+ecosystem of systems and how they interact. How bad a projected event would be is
+Aletheia's to say. An observability stack and a SIEM sit below Horae: it takes their
+alerts and summaries as signals and replaces neither.
+
+Horae was built wide before it was deep. Four parts sit on a core loop that does not
+yet work well on real data (4.10), none has run on real data, and none serves that
+purpose. They are **frozen**: the code and its tests stay, each stays off unless
+switched on, and none gets new work until the core has earned it.
+
+| Frozen | Where | Why | Kept from it |
+|---|---|---|---|
+| Schedule planner | `world/plan.py`, 6.5 step 3 | Planning what to do is not Horae's purpose | Nothing new |
+| JEPA world model | `worker/jepa.py`, 6.5 step 3 | Run only on synthetic buildings; beat the baseline on one target | The interface, so a learned model can be tried for one envelope (4.10) |
+| Learned decision model | `choose/`, 6.5 step 4 | Ranks recommendations nobody is yet acting on | The decision log |
+| Approved actions | `act.py`, `operations.py`, 7.1 | Changing the estate is remediation, which Nomos owns | Reporting a deliberate test, which is how a cause becomes interventional |
+
+In active use: ingest and long history, detection, the Bayesian core, the proposer,
+objectives as the way an anomaly's importance is ranked, sites, the feeds, and the
+agent tools for reading and proposing. The fitted linear model (`world/linear.py`)
+stays as one way to fit an envelope.
 
 ## 3. Core concepts
 
@@ -486,6 +516,234 @@ season fixed. It stays "associated with" for good.
   hourly windows over 240 days. It must be measured again for daily windows over
   years when the daily tier exists.
 
+### 4.10 The ecosystem model
+
+Status: a proposal (milestone 14). Nothing in this section is built. It takes up
+ideas 10 and 11 of section 13.
+
+Horae today knows nothing about what it watches. Every series gets the same forecast
+and the same threshold, a candidate cause is whatever changed nearby, and no question
+is ever closed. On the first deployment (2026-12-12) that gave 279 open rival sets:
+"a cause that has not been proposed" led 171, coincidence led 41, and a named cause
+was supported in 8. What is missing is a prior about the system. The ecosystem model
+is that prior.
+
+It is one model per site, and a site is one ecosystem (4.7): every system Nomos
+exposes and, above all, how those systems act on one another. A Nomos system is a
+named region of the model, used to say where something happened and whom to tell. It
+is never a wall. Most of the model is structured and readable: a graph, typed
+expectations and failure modes. A learned model has a narrow place in it (below).
+
+**What it holds.**
+
+- *Structure.* The systems, the parts of each, what each part depends on inside its
+  system and across systems, the suppliers they lean on, and which signals belong to
+  which part. Nomos is the source, read through its connector. A connector adds only
+  what Nomos cannot see.
+- *Behaviours.* What each part should and should not do: a typed, testable statement
+  about one signal or a relation between signals.
+
+  | Kind | It says | What breaks it |
+  |---|---|---|
+  | Envelope | The signal stays inside a range, given its drivers | Outside the range for its drivers |
+  | Rhythm | Something happens on a schedule | It does not happen |
+  | Heartbeat | The part reports at least this often | It goes quiet |
+  | Drain or fill | The signal moves one way at about this rate, then resets | Faster than expected, or no reset |
+  | Follows | B moves when A moves, within a lag | A moves and B does not, or B moves alone |
+  | Balance | What goes in comes out | A growing gap |
+  | Never | A state or event must not occur | It occurs once |
+  | No role | The signal is part of no behaviour | Nothing: it is kept and never alarmed |
+
+  Nomos looks at state and Horae at behaviour over time. Horae never evaluates state
+  against a norm, which is Nomos's work. It takes the state Nomos records as the
+  expectation that behaviour is judged against: traffic on a port recorded as closed
+  breaks a "never".
+
+  A behaviour has a basis, as a Nomos attribute does: *declared* by a pack for a
+  class of part, *derived* from Nomos's facts, *learned* from the site's history,
+  *proposed* by the LLM once per signal and adopted only if history passes a test of
+  it, or *asserted* by a person, which outranks the rest.
+- *Failure modes.* For each class of part, the ways it goes wrong: the signature each
+  leaves in the signals, the behaviours it breaks, and what it takes down along the
+  structure. Declared in packs, proposed by the LLM, and added to by the site's own
+  confirmed causes, which is the learning of 5.5.
+
+**Placing a new signal.** A signal is never just watched or just ignored. When one
+first arrives, Horae works out which questions it can answer, from what the other
+systems already know, and no person is asked unless that fails.
+
+| Question a signal can answer | What says so |
+|---|---|
+| Is this part alive and doing its job? | Nomos: the class of the part. Packs: the heartbeat or rhythm that class should keep |
+| Is it heading for a limit? | The signal's own history: it moves one way. Nomos: the capacity or expiry it is heading for |
+| Does it explain trouble elsewhere? | Nomos: what depends on the part. History: what moves with it |
+| Is something happening that must not? | Nomos: the configured state. Pallas: the control that forbids it |
+| Is a required control working? | Pallas: the controls expected of the system. The signal is evidence that one operates, such as a backup that ran |
+| Is a risk becoming more likely? | Aletheia: the risks its `risk` feed holds for the system |
+| How much does it matter? | Pallas: the system's criticality tier |
+
+The steps, each a proposal that a test or a sibling's record must bear out:
+
+1. *Identify.* Tie the signal to a Nomos item by the keys it carries (an address, a
+   name, a serial, a resource id). One that matches nothing is offered to Nomos as a
+   lead: something is reporting that the inventory does not hold.
+2. *Classify.* The item's class, the signal's unit and the shape of its history (one
+   way with resets, periodic, two-level, a count) select the candidate behaviours.
+   Where they leave it open, the LLM proposes from the names. A behaviour is adopted
+   only if the history passes a test of it, and is marked provisional.
+3. *Give it a purpose.* The system's expected controls from Pallas and its risks in
+   Aletheia say which of the questions above someone needs answered, and the tier
+   says how much an anomaly on it matters.
+4. *Link.* Nomos's relationships say what it may drive or follow. Co-movement in the
+   history proposes links Nomos lacks, which go back to Nomos as leads.
+
+The siblings' feeds make this a join and not a search: each is keyed by Nomos's
+system and item ids. A signal that cannot be placed stays "no role", and the count of
+those is itself reported, so that a blind spot is visible.
+
+**Agents that place and agents that check.** Placing spans several systems, so it is
+work for agents outside the core, each using the tools those systems already offer
+(7.2). Three roles, held by different tokens:
+
+- *A placer* takes signals that are not yet placed, looks the thing up in Nomos,
+  Pallas and Aletheia, and proposes: this signal is that item, it behaves like this,
+  it serves that control or risk. It also proposes links between systems.
+- *A checker* tries to refute each proposal. It never judges by its own reading: it
+  asks the system that owns the fact to test it. Horae tests a behaviour against
+  history and a link as a hypothesis; Nomos's records say whether the item was there
+  when the signal was. A check that the placement predicts is the strongest: if the
+  item was offline, the signal should have gone quiet.
+- *An auditor* re-checks adopted placements over time, withdraws those that stop
+  holding, and keeps each placer's record: how often its proposals survived.
+
+The rules for agents stand (7.2). An agent proposes and never sets a probability,
+reports a test or approves. No agent checks its own proposal. A placement that
+passes is used and marked provisional; a person sees the conflicts, the ones that
+would count as evidence for a control, and a sample of the rest.
+
+**How systems interact.** The links between systems are what no other tool models.
+
+| Interaction | It means | What Horae gets from it |
+|---|---|---|
+| Depends on | A needs B to work | A's failure is explained by B's; B's projected failure reaches A |
+| Shares | A and B rest on one thing: a host, a network, an identity provider, a supplier | Trouble in both at once is one question with one cause |
+| Drives | A's activity sets B's load | B's envelope takes A as a driver |
+| Changes together | One deploy, person or schedule touches both | A change in A is a candidate cause in B |
+| Hands over | Work or data leaves A and arrives in B | A balance across the boundary |
+
+A behaviour may name parts in two systems. Anomalies downstream of one cause are
+grouped into one question on their common ancestor. A link is a belief: a supported
+cross-system cause with no link behind it is offered to Nomos as a lead, and Nomos
+decides whether it is real.
+
+**Detect.** The model tells the forecaster what to look for. Only signals with a
+behaviour are watched; one with no role is stored and can be a candidate cause, and
+raises nothing. Each kind of behaviour has its own detector: a drain is judged on its
+rate and its time to empty, a rhythm or a heartbeat on absence (not detected today,
+4.4), a "never" on one occurrence. For an envelope the part the drivers explain is
+taken out before forecasting (4.9). An anomaly names the system, the part and the
+behaviour it broke.
+
+**Explain.** Candidates come from the failure modes of the part, the parts it depends
+on, and the changes Nomos reported nearby. A cause with a path to the effect starts
+with a larger prior; one without is not dropped. "Expected" is a rival: if the model,
+given its drivers, predicts what was seen, nothing went wrong. The Bayesian core
+(section 5) is unchanged: the model proposes rivals and sets priors, and the tests
+decide.
+
+A rival set gains an end state, which none has today: *explained* (a cause is
+supported and the anomaly has ended), *expected* (the model predicts what was seen),
+*unanswerable* (every rival is untestable or too slow, and nothing new has arrived
+for a set time), or *superseded* (the same part breaks the same behaviour again, and
+the one question is reopened). A closed set keeps its evidence, is no longer
+re-tested, and its recommendations are withdrawn.
+
+Each result is explained by one structured record: what was expected, what was seen,
+the windows compared, the prior and where it came from, the posterior, and the reason
+for the label. A client draws it for a person; an agent reads the same record. It
+gives an agent no new power.
+
+**Project.** Run forward, the model says what bad things can happen.
+
+| Projection | It answers | Comes from |
+|---|---|---|
+| Time to a limit | When will this cross a bound if nothing changes? | Drain, fill and envelope behaviours, with a band |
+| Precursor | A failure mode's early signature is showing. How often has it been seen, and how often did the failure follow? | Failure modes, counted on the site's own history |
+| Reach | If this part fails, what else stops? | Structure alone |
+
+A projection is a record: the system and part, the event, the horizon, its basis, and
+every system it reaches. It is evidence, not a probability of failure. Horae
+publishes what it observed and counted: a time band to a limit, how many times a
+precursor was seen and how many times the failure followed, over how long a watch,
+and what failed together. Aletheia already turns observed counts into beliefs, so a
+probability from Horae would be counted twice. Reach is structural and never a
+forecast. A projection is not an anomaly. Counts stay small on one estate, where
+failures are rare; deliberate fault injection (8.5, 9) is the way to more of them.
+
+Projections are published as a `projections` feed (10.1), keyed by Nomos system.
+Horae says what may happen, by when, and what it has seen that bears on it. Aletheia
+says how likely over a year and how bad. Neither
+world model reads the other (6.3); the feed is the only link.
+
+**The dependence model: how many independent things are moving.** Hundreds of
+signals are driven by far fewer independent causes. A model of which signals move
+together, and how many independent factors that leaves, serves four jobs at once:
+
+- *Grouping.* One factor moving is one event, however many signals show it.
+- *Noise.* A signal that loads on no factor, and neither predicts nor is predicted by
+  anything with a role, is noise. The label is re-tested, since a quiet signal can
+  become informative.
+- *Placing.* An unplaced signal that moves with the signals of one part probably
+  belongs near it, which is a proposal for the placer.
+- *Dependence for Aletheia.* Which systems move and fail together, published as
+  evidence. It is the input a risk model most needs for its tail and least often has.
+
+The baseline is a linear factor model over the hourly tier, which is cheap, readable
+and has a known error rate. A learned model (the JEPA, as a model of the whole
+ecosystem's signals and no longer of one room) is the challenger: its place is
+co-movement that is lagged, non-linear or holds only in some regimes, and it is used
+only where it beats the baseline at the same false-positive rate. Either one proposes;
+neither decides.
+
+Co-movement in ordinary times understates what fails together, because failures are
+rare. The structure covers that side: parts that share a host fail together even if
+their signals never correlated. Where the two disagree is itself a finding: a coupling
+nobody declared, or a declared link that does not matter.
+
+**Where else a learned model fits.** In fitting the envelope of a signal with real
+dynamics, and only where it beats the fitted baseline on held-out history, as now
+(6.5 step 3). The structure, the behaviours and the failure modes are data a person
+can read and correct.
+
+**Sites.** Behaviours and failure modes are shared between sites as pack code. What
+is fitted to them stays in the site. A behaviour confirmed at one site may be offered
+as a change to a pack, which a person reviews as code: the statement moves, never the
+data or the fit.
+
+**What it asks of others.** Of Nomos: a feed of structure (items by class, the
+relationships among them and between systems, suppliers), and a stable way to tie a
+signal to an item, which today is a MAC address or an attribute set by hand. Of
+Aletheia: to read `projections`. Horae would also read, through
+connectors, Pallas's expected controls and criticality tiers and Aletheia's
+`risk` feed, each already published.
+
+**Order, and the test for going on.**
+
+1. Behaviours in packs, and placing every signal (identify and classify; purpose and
+   links follow in step 4).
+2. A detector for each kind of behaviour.
+3. End states for rival sets, and the "expected" rival, applied to the backlog.
+4. Structure from Nomos, priors from paths, anomalies grouped by common ancestor.
+5. Failure modes as rivals, and the dependence model's baseline.
+6. Projections and their feed, starting with time to a limit.
+7. The explanation record.
+
+Steps 1 to 3 need nothing from Nomos or Aletheia. Steps 4 to 7 are built only if, on
+the first deployment, steps 1 to 3 clearly raise the share of questions that end
+explained or expected, from 8 supported in 279, with the faults injected in replay
+still found. Every detector and every projection is a statistical method and needs
+its known-answer test and measured false-positive rate.
+
 ## 5. Bayesian core
 
 ### 5.1 What a hypothesis is
@@ -627,7 +885,8 @@ outcomes and does not choose between them. Choosing is section 6.5.
 model" (its DESIGN 10.6): the company's beliefs about the conditions that drive risk,
 held as probabilities over years. Horae's predicts one site's readings over hours, for
 planning. They share a name and nothing else, and neither reads the other; what Horae
-sees reaches Aletheia only through its feeds (Aletheia #78).
+sees reaches Aletheia only through its feeds (Aletheia #78), which is where a
+projection would go too (4.10).
 
 The planner answers "what should be tested or done next". It is built in two steps:
 
@@ -835,6 +1094,8 @@ objective is in no hurry, is worth a test first.
 
 #### Step 3: planning over a world model
 
+Frozen (2.1). What follows is as built and gets no new work.
+
 For control (a setpoint schedule, say), the question is no longer which single action
 but which sequence. The planner searches candidate sequences, asks a world model what
 each would lead to, and carries out the first step of the best one, planning again as
@@ -911,6 +1172,8 @@ The guide is `docs/planning.md`.
   schedules unlike those in the history; anything on real data, or on a GPU.
 
 #### Step 4: a learned decision model beside the rules
+
+Frozen (2.1). What follows is as built and gets no new work.
 
 A *decision model* in the current sense (Cloudflare's Clef, TypeSafe's Jev, NVIDIA's
 Nemotron 3.5 Decision) reads a state once and returns a probability for each of a fixed
@@ -1005,6 +1268,9 @@ Design rules that apply from stage 1 so later stages need no rework:
   and restarting a database are not the same decision.
 
 ### 7.1 As built
+
+Frozen (2.1): changing the estate is remediation, which Nomos owns. What follows is
+as built and gets no new work. Reporting a deliberate test stays in use.
 
 Stage 2 is built for levers a pack marks as actuated, and is off unless
 `HORAE_ACTIONS=approve`.
@@ -1386,6 +1652,7 @@ follows Nomos's pages the same way.
   there is one and otherwise `nomos:<system>`, so the statistical candidates of an
   investigation include what Nomos saw join, leave or change. The snapshot goes in
   as back-fill, and members a system already had when confirmed are not sent.
+- *Proposed:* a `projections` feed (4.10).
 - *Not built:* a feed of hypotheses and their posteriors; Nomos assigning system
   ids back to Horae (they are set by hand or by a connector).
 
@@ -1400,7 +1667,7 @@ follows Nomos's pages the same way.
    hypothesis records.
 5. **Decide** (done): value-of-information planner, recommendations with reasons. Stage 1
    complete in both domains.
-6. **Act** (done for switchable devices): action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
+6. **Act** (done for switchable devices; frozen, 2.1): action catalogue, approval flow, audit and rollback. Stage 2 in HVAC first.
 7. **Objectives** (done): limits, service-level objectives and budgets declared per site;
    their live status and burn rate; anomalies triaged and remedies and tests chosen
    against them; predicted-against-realized effect logged for every remedy
@@ -1412,7 +1679,7 @@ follows Nomos's pages the same way.
    page under it (section 8.4).
 10. **Agents** (done): a model-context-protocol server over the API, with read, propose and
     execute tools and no approve tool (section 7.2).
-11. **Plan** (done, on synthetic data): the world-model interface with a fitted thermal baseline, planning over
+11. **Plan** (done, on synthetic data; frozen, 2.1): the world-model interface with a fitted thermal baseline, planning over
     it, and the JEPA experiment against that baseline, per site from the start
     (section 6.5, step 3).
 12. **Long history** (done): hourly and daily tiers kept after raw events go, a time
@@ -1424,6 +1691,9 @@ follows Nomos's pages the same way.
     as a control and a smooth yearly rival in hypothesis tests; detection with the
     context part taken out. Each statistical step needs its known-answer test and
     measured false-positive rate (section 4.9).
+14. **Ecosystem model** (proposal): one model per site of structure, behaviours and
+    failure modes, driving detection, explanation and projection, in the seven steps
+    of section 4.10. Steps 4 to 7 wait on the result of steps 1 to 3.
 
 ## 12. Risks
 
@@ -1445,6 +1715,10 @@ follows Nomos's pages the same way.
 | Moderate drift over years passes for a monthly cause | Measured at about 16% for counts (4.8); the smooth yearly rival and context as a control (4.9) are the remedy to try. |
 | Long history outgrows the NAS | Raw events age out; summaries are small and measured before defaults are fixed; the hourly tier's length is a setting (4.8). |
 | Summaries silently lose detail a test needs | A read names its tier; a condition finer than the tier is refused, not smeared (4.8). |
+
+| The ecosystem model adds weight without fixing the core | Its first three steps are judged on the first deployment before the rest is built (4.10). |
+| A signal with no role hides something real | It is still stored and can be a candidate cause; giving it a behaviour is one change, by a person, a pack or a tested proposal (4.10). |
+| A projection is taken for more than it is | A projection is evidence with its counts and the length of the watch, never a probability of failure; Aletheia forms the belief (4.10). |
 
 ## 13. Open questions
 
@@ -1478,14 +1752,8 @@ For long history and context (sections 4.8 and 4.9):
 
 Not decided; to be designed in detail when the work starts.
 
-10. **A wider world model.** Extend it to more domains than HVAC and SRE,
-    to longer horizons, and across sites (within the rule that no site's
-    data reaches another). The aim is more robust closing of hypotheses:
-    today some that a world model should rule out stay open.
-11. **Explaining hypothesis tests.** Show, for each test, what was compared,
-    the prior, how the evidence moved it, and why it passed or failed. For a
-    person, shown visually on the card that asks them to act; for agents, as
-    fuller context on the same result.
+10. **A wider world model.** Taken up: proposed in 4.10 (2026-12-12).
+11. **Explaining hypothesis tests.** Taken up: the explanation record of 4.10.
 
 ## 14. Prior work consulted
 

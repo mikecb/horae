@@ -101,6 +101,10 @@ Everything in the list above is built and tested, with these caveats:
 - Acting is off by default and limited to simple on/off devices.
 - Planning has only been run on synthetic buildings, and the JEPA only on those.
 - The learned decision model has only been run against a stand-in for Clef and Jev.
+- Acting, planning, the JEPA and the learned decision model are frozen: they stay as
+  built and get no new work. Horae's job is to explain anomalies and project what can
+  go wrong next. The [design](design.md) says why (2.1) and what is proposed in their
+  place (4.10).
 
 ## Develop
 

@@ -45,6 +45,11 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 
 ## Rules
 
+- Horae explains anomalies and projects what can go wrong next. The schedule planner
+  (`world/plan.py`), the JEPA (`worker/jepa.py`), the learned decision model
+  (`choose/`) and approved actions (`act.py`) are frozen: keep them working and
+  tested, and add nothing to them (`design.md` 2.1). The proposed direction is the
+  ecosystem model (`design.md` 4.10).
 - No Home Assistant code or dependency here. It talks to Horae through the API, and
   its integration is built elsewhere from `docs/connectors/home-assistant.md`.
 - Horae never touches the system it watches and holds no credentials for it. It may
