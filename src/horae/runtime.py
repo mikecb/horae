@@ -380,10 +380,12 @@ class Runtime:
         and between passes ask the LLM about those still unplaced, a batch at
         a time so that explaining anomalies keeps most of the LLM's hour."""
         await asyncio.sleep(PLACE_FIRST)
-        last = 0.0
+        # None, not zero: the monotonic clock counts from the machine's start, so
+        # on a machine up for less than PLACE_EVERY a zero would put off the first pass.
+        last: float | None = None
         while True:
             try:
-                if time.monotonic() - last >= PLACE_EVERY:
+                if last is None or time.monotonic() - last >= PLACE_EVERY:
                     last = time.monotonic()
                     log.info("placing: %s", await self.place())
                 asked = await self.propose_roles()

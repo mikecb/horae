@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -522,3 +523,35 @@ def test_an_llm_that_leaves_a_series_out_is_not_asked_again(stores):
     assert placer.admit(placer.pending(10), {"signals": unknown}, NOW)["proposed"] == 0
     assert placer.pending(10) == []
     assert meta.get_role("reading:sensor.share_index")["behaviour"] == "unplaced"
+
+
+def test_the_first_pass_does_not_wait_for_the_machine_to_have_been_up_long(tmp_path, monkeypatch):
+    """The loop once compared the monotonic clock with zero, so on a machine
+    started less than six hours ago nothing was placed until then."""
+    import asyncio
+
+    from horae import runtime
+    from horae.runtime import Runtime
+
+    monkeypatch.setattr(runtime, "PLACE_FIRST", 0)
+    # A clock for the runtime alone: the event loop keeps the real one.
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=lambda: 30.0))  # just booted
+
+    async def run():
+        rt = Runtime(make_settings(tmp_path))
+        placed = asyncio.Event()
+
+        async def place(now=None):
+            placed.set()
+            return {}
+
+        rt.place = place
+        task = asyncio.create_task(rt._place_loop())
+        try:
+            await asyncio.wait_for(placed.wait(), timeout=5)
+        finally:
+            task.cancel()
+            rt.events.close()
+            rt.meta.close()
+
+    asyncio.run(run())
