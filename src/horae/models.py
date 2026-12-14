@@ -320,3 +320,36 @@ class RolesIn(RoleIn):
         max_length=200,
         description="Series ids or entity ids, each of which may use * and ? as wildcards.",
     )
+
+
+class Rate(BaseModel):
+    """How one drain or fill stands: its rate, and when it reaches its limit."""
+
+    series: str
+    behaviour: Literal["drain", "fill"]
+    unit: str | None = None
+    status: Literal["learning", "ok", "fast", "slow"] = Field(
+        description="learning: under a week of earlier days. fast or slow: the latest day's movement is far "
+        "from the usual day's."
+    )
+    score: float | None = Field(
+        default=None, description="The latest day against the earlier ones, in robust standard deviations."
+    )
+    rate_now: float | None = Field(default=None, description="Movement over the latest day, in the unit.")
+    rate_usual: float | None = Field(default=None, description="The median day's movement.")
+    days: int = Field(description="Earlier days the latest is judged against.")
+    resets: int
+    level: float | None = None
+    limit_level: float | None = Field(
+        default=None, description="The level it is heading for, if one is known."
+    )
+    limit_basis: str | None = Field(
+        default=None,
+        description="percentage, resets (the level it was reset from before), "
+        "reset by the clock, or unknown.",
+    )
+    hours_soonest: float | None = Field(default=None, description="Hours to the limit at a fast day's rate.")
+    hours_expected: float | None = Field(default=None, description="Hours to the limit at the median rate.")
+    hours_latest: float | None = Field(default=None, description="Hours to the limit at a slow day's rate.")
+    since: datetime | None = Field(default=None, description="When it came to its present status.")
+    checked_at: datetime

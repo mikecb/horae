@@ -785,6 +785,20 @@ the `roles` table, in a pass every six hours ([placing](docs/placing.md)).
 - A person asserts or withdraws a role with the `approve` role. Agents read roles
   and set none; the placer and checker agents are not built.
 
+**As built: step 2, drains and fills (2026-12-14).** `rates.py` judges every series
+placed as a drain or a fill, every half hour ([rates](docs/rates.md)): movement in
+its own direction with resets left out, the rate of each whole day, the latest day
+against the earlier ones (fast or slow beyond six robust standard deviations, with
+the spread widened by each side's tail), and the hours to its limit as a band from
+the 90th, 50th and 10th percentile of daily rates. The limit is 0 or 100 for a
+percentage, else the level it was reset from at least twice; resets at the same hour
+each time are the clock's and give no limit. It is a report at `GET /v1/rates`: it
+opens no anomaly, and the projection is not yet published as a feed (step 6).
+Measured on synthetic tanks: a tripled day found in 98%, no use in 96%, 4 false
+alarms in 12,000 ordinary series; expected time to empty within 25% in 91% and
+inside the band in 94%. It knows no drivers, so weather-driven use reads as fast.
+Not built: anomalies from rates, and detectors for heartbeat, rhythm and "never".
+
 ## 5. Bayesian core
 
 ### 5.1 What a hypothesis is
