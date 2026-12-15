@@ -279,6 +279,20 @@ CREATE TABLE IF NOT EXISTS rates (
     since TEXT,
     checked_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS heartbeats (
+    series TEXT PRIMARY KEY,
+    status TEXT NOT NULL,
+    readings INTEGER NOT NULL,
+    days REAL NOT NULL,
+    usual_gap REAL,
+    longest_gap REAL,
+    expected_within REAL,
+    last TEXT NOT NULL,
+    silent_for REAL,
+    since TEXT,
+    learned_at TEXT NOT NULL,
+    checked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS blobs (
     name TEXT PRIMARY KEY,
     data BLOB NOT NULL
@@ -1291,6 +1305,47 @@ class MetaStore:
         with self._reading() as conn:
             row = conn.execute("SELECT * FROM rates WHERE series = ?", [series]).fetchone()
         return dict(row) if row else None
+
+    # Heartbeats: how often each series reports, and which have gone quiet (heartbeat.py).
+
+    _HEARTBEAT_FIELDS = (
+        "status",
+        "readings",
+        "days",
+        "usual_gap",
+        "longest_gap",
+        "expected_within",
+        "last",
+        "silent_for",
+        "learned_at",
+    )
+
+    def replace_heartbeats(self, rows: Iterable[dict[str, Any]], now: str) -> None:
+        """Keep these as every series' heartbeat, dropping any other.
+        ``since`` is when a series came to its present status."""
+        rows = list(rows)
+        with self._lock, self._conn:
+            was = {r["series"]: r for r in self._conn.execute("SELECT series, status, since FROM heartbeats")}
+            self._conn.execute("DELETE FROM heartbeats")
+            for row in rows:
+                before = was.get(row["series"])
+                since = before["since"] if before and before["status"] == row["status"] else now
+                self._conn.execute(
+                    f"INSERT INTO heartbeats (series, {', '.join(self._HEARTBEAT_FIELDS)}, since, "
+                    f"checked_at) VALUES (?, {', '.join('?' * len(self._HEARTBEAT_FIELDS))}, ?, ?)",
+                    [row["series"], *(row.get(f) for f in self._HEARTBEAT_FIELDS), since, now],
+                )
+
+    def list_heartbeats(self, *, status: str | None = None, limit: int = 1000) -> list[dict[str, Any]]:
+        """The silent first, longest silent at the top, then by series."""
+        where, params = ("WHERE status = ?", [status]) if status is not None else ("", [])
+        with self._reading() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM heartbeats {where} ORDER BY status = 'silent' DESC, "
+                "silent_for DESC, series LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     def get_value(self, key: str) -> str | None:
         with self._reading() as conn:

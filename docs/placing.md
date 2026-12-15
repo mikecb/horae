@@ -13,7 +13,7 @@ Every series gets one role: the behaviour it is expected to keep, and on what ba
 |---|---|
 | `envelope` | The signal stays inside a range |
 | `drain`, `fill` | It moves one way, and now and then jumps back: a battery, a disk, a meter, an uptime |
-| `rhythm`, `heartbeat`, `follows`, `balance`, `never` | The other behaviours of the design. A person can assert them; nothing detects them yet |
+| `rhythm`, `heartbeat`, `follows`, `balance`, `never` | The other behaviours of the design. A person can assert them; nothing detects them yet. Silence is looked for in every series whatever its role ([heartbeats](heartbeats.md)) |
 | `none` | It was looked at, and is part of no behaviour |
 | `unplaced` | Nothing accounts for it yet |
 
@@ -146,8 +146,8 @@ roles and cannot set one.
 
 ## Not built yet
 
-Detectors for the behaviours other than drain and fill, whose first one is in
-[rates](rates.md) (step 2);
+Detectors for rhythm, follows, balance and "never" (drains and fills are judged in
+[rates](rates.md) and silence in [heartbeats](heartbeats.md), step 2);
 closing questions (step 3); tying a signal to a Nomos item and what depends on it
 (step 4); and the agents outside the core that propose and check placements across
 the platform. The LLM step above is the part of that work Horae can do alone.

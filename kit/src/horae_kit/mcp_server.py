@@ -188,6 +188,16 @@ async def list_rates(ctx: Context, status: str | None = None, limit: int = 100) 
     return _out(await _horae(ctx).get("/v1/rates", status=status, limit=limit))
 
 
+@tool("read", "GET", "/v1/heartbeats")
+async def list_heartbeats(ctx: Context, status: str | None = "silent", limit: int = 100) -> dict[str, Any]:
+    """Which series have gone quiet: no reading for longer than their own
+    history of gaps makes ordinary. Each has its usual and longest gap, how
+    long it may stay quiet (expected_within) and how long it has been
+    (silent_for), in seconds. status is silent, reporting, learning or null
+    for all."""
+    return _out(await _horae(ctx).get("/v1/heartbeats", status=status, limit=limit))
+
+
 @tool("read", "GET", "/v1/rival-sets")
 async def list_questions(ctx: Context, status: str | None = "open") -> dict[str, Any]:
     """The questions Horae is working on. Each is an effect to explain and the

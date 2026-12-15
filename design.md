@@ -797,7 +797,22 @@ opens no anomaly, and the projection is not yet published as a feed (step 6).
 Measured on synthetic tanks: a tripled day found in 98%, no use in 96%, 4 false
 alarms in 12,000 ordinary series; expected time to empty within 25% in 91% and
 inside the band in 94%. It knows no drivers, so weather-driven use reads as fast.
-Not built: anomalies from rates, and detectors for heartbeat, rhythm and "never".
+Not built: anomalies from rates.
+
+**As built: step 2, silence (2026-12-15).** `heartbeat.py` learns how every series
+reports from the gaps between its readings, every six hours, and says every half
+hour which have gone quiet ([heartbeats](docs/heartbeats.md)). A series may stay
+quiet for the larger of twice its longest gap and the gap its upper tail (the median
+and 99th percentile of the log gaps, read as log-normal) would pass about 0.003
+times a week, capped at five times the longest gap, never under ten minutes, plus
+its usual delivery delay. Under 30 gaps or 14 days it is not judged. It covers every
+series but those placed as "none", not only ones a pack calls a heartbeat, since
+any series that reports as a rule can stop. It is a report at `GET /v1/heartbeats`
+and opens no anomaly. Measured on synthetic reporters learned over four weeks and
+watched for one: none of 1,000 called silent for random, timed with losses, quiet at
+night and quiet at weekends; 1% for bursty ones. The price is delay: twice
+its longest night for a series quiet every night. Not built: anomalies from silence, grouping
+silences by what the parts depend on (step 4), and detectors for rhythm and "never".
 
 ## 5. Bayesian core
 

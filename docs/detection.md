@@ -25,8 +25,9 @@ Things to know:
 - Every series is judged as an envelope, whatever it is. An anomaly carries the
   `behaviour` its series is [placed](placing.md) as, so one on a battery or a meter
   can be told from one on a temperature.
-- A sensor that stops reporting is not yet detected: its last value is carried
-  forward for six hours and then the series is treated as missing.
+- A sensor that stops reporting opens no anomaly: its last value is carried
+  forward for six hours and then the series is treated as missing. It is listed
+  as silent in the [heartbeats](heartbeats.md) report.
 - Back-filled history is not scored live. Use a replay with `--record` to find the
   anomalies in it.
 
