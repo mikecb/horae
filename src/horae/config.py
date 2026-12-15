@@ -99,6 +99,10 @@ class Settings:
     # automatic investigation of anomalies on series not placed as an envelope).
     placing: str = "shadow"
     place_llm_batch: int = 60  # unplaced series the LLM is asked about in one call; 0 never asks
+    # Settling (design 4.10, step 3): how a question ends. "off", "shadow" (say how
+    # each would end, and end none) or "on" (also close those with an outcome).
+    settling: str = "shadow"
+    settle_quiet_days: int = 7  # with nothing new for this long, a question can end unanswered
     # Whether Horae may ask a client to act: "off", or "approve" (each plan needs a
     # person's approval first).
     actions: str = "off"
@@ -180,6 +184,8 @@ class Settings:
             packs_dir=env.get("HORAE_PACKS_DIR", ""),
             placing=env.get("HORAE_PLACING", "shadow"),
             place_llm_batch=_int(env, "HORAE_PLACE_LLM_BATCH", 60),
+            settling=env.get("HORAE_SETTLING", "shadow"),
+            settle_quiet_days=_int(env, "HORAE_SETTLE_QUIET_DAYS", 7),
             actions=env.get("HORAE_ACTIONS", "off"),
             access_file=env.get("HORAE_ACCESS_FILE", ""),
             oidc_issuer=env.get("HORAE_OIDC_ISSUER", "").strip(),

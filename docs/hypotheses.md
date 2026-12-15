@@ -142,6 +142,12 @@ before.
 A hypothesis about an entity that has since been renamed reads its history under the
 new name ([aliases](history.md#renamed-entities)).
 
+## How a question ends
+
+A question opened for an anomaly is given an outcome (explained, expected,
+coincidence or unanswerable) once its evidence allows one, and with
+`HORAE_SETTLING=on` is closed. See [settling](settling.md).
+
 ## Proposing hypotheses
 
 When a live anomaly opens, Horae starts a rival set for the affected series and fills

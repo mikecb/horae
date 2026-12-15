@@ -148,6 +148,6 @@ roles and cannot set one.
 
 Detectors for rhythm, follows, balance and "never" (drains and fills are judged in
 [rates](rates.md) and silence in [heartbeats](heartbeats.md), step 2);
-closing questions (step 3); tying a signal to a Nomos item and what depends on it
+tying a signal to a Nomos item and what depends on it
 (step 4); and the agents outside the core that propose and check placements across
 the platform. The LLM step above is the part of that work Horae can do alone.

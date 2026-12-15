@@ -118,6 +118,12 @@ class RivalSet(BaseModel):
     )
     anomaly_id: int | None = None
     status: Literal["open", "closed"]
+    outcome: Literal["explained", "expected", "coincidence", "unanswerable"] | None = Field(
+        default=None,
+        description="How the question ended or, while it is open, how it would end. None: not answered yet.",
+    )
+    outcome_why: str | None = Field(default=None, description="Why that outcome, or why it stays open.")
+    outcome_at: datetime | None = None
     created: datetime
     evaluated_at: datetime | None = None
     hypotheses: list[Hypothesis] = Field(default_factory=list, description="Most probable first.")

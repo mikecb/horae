@@ -578,6 +578,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         left out. It is a report: it opens no anomaly."""
         return rt.meta.list_heartbeats(status=status_, limit=limit)
 
+    @v1.get("/settling", tags=["hypotheses"])
+    def get_settling(rt: Rt) -> dict[str, Any]:
+        """How the questions opened for anomalies stand: how many have ended
+        and how (explained, expected, coincidence, unanswerable), how many
+        would end with HORAE_SETTLING=on, why the rest stay open, and the share
+        that end explained or expected."""
+        return rt.settler.summary()
+
     # Hypotheses
 
     def _problem(exc: Exception) -> HTTPException:
@@ -623,7 +631,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Close a set to stop re-testing it, or reopen it."""
         if rt.meta.get_rival_set(set_id) is None:
             raise _problem(KeyError(set_id))
-        await rt.write(rt.meta.update_rival_set, set_id, {"status": body.status})
+        changes: dict[str, Any] = {"status": body.status}
+        if body.status == "open" and rt.meta.get_rival_set(set_id)["status"] == "closed":
+            # Settling leaves a set a person reopened alone for its quiet period.
+            changes.update(
+                outcome=None, outcome_why=None, outcome_at=None, held_since=datetime.now(UTC).isoformat()
+            )
+        await rt.write(rt.meta.update_rival_set, set_id, changes)
         return rt.beliefs.describe(set_id)
 
     @v1.post(

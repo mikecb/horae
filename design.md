@@ -814,6 +814,22 @@ night and quiet at weekends; 1% for bursty ones. The price is delay: twice
 its longest night for a series quiet every night. Not built: anomalies from silence, grouping
 silences by what the parts depend on (step 4), and detectors for rhythm and "never".
 
+**As built: step 3, settling (2026-12-15).** `settle.py` gives each question opened
+for an anomaly an outcome, hourly after the re-test ([settling](docs/settling.md)):
+*explained* (a cause supported and no anomaly open on the series), *expected* (the
+series is placed as "none", or as a drain or fill whose rate is ordinary),
+*coincidence* (the null supported, the anomaly ended, nothing new for
+`HORAE_SETTLE_QUIET_DAYS`) or *unanswerable* (no cause left that the data can speak
+to, and the same quiet). `HORAE_SETTLING` is `shadow` by default: the outcome is
+kept with the set and nothing closes. With `on` the set is closed, no longer
+re-tested, and its open recommendations withdrawn; a new anomaly on the series
+reopens it. `GET /v1/settling` gives the counts and the share explained or
+expected. Differences from the text above: "expected" rests on roles alone, since
+no model yet predicts a reading from its drivers, and is not a rival in the set;
+*coincidence* is added and kept out of the share; *superseded* is not a state,
+because a recurrence reopens the one question. It reads the hypotheses' standing
+and never sets it, so it adds no statistical method of its own.
+
 ## 5. Bayesian core
 
 ### 5.1 What a hypothesis is

@@ -198,6 +198,14 @@ async def list_heartbeats(ctx: Context, status: str | None = "silent", limit: in
     return _out(await _horae(ctx).get("/v1/heartbeats", status=status, limit=limit))
 
 
+@tool("read", "GET", "/v1/settling")
+async def settling(ctx: Context) -> dict[str, Any]:
+    """How the questions opened for anomalies stand: how many have ended and
+    how (explained, expected, coincidence, unanswerable), how many would end,
+    why the rest stay open, and the share that end explained or expected."""
+    return _out(await _horae(ctx).get("/v1/settling"))
+
+
 @tool("read", "GET", "/v1/rival-sets")
 async def list_questions(ctx: Context, status: str | None = "open") -> dict[str, Any]:
     """The questions Horae is working on. Each is an effect to explain and the

@@ -38,6 +38,7 @@ from horae.propose import PROPOSAL_SCHEMA, SUGGEST_PROMPT, SYSTEM_PROMPT, Propos
 from horae.rates import Rates
 from horae.replay import Injection, run_replay
 from horae.series import zone
+from horae.settle import Settler
 from horae.store import EventStore, MetaStore
 from horae.stream import Broker
 from horae.world import NotFitted
@@ -119,6 +120,12 @@ class Runtime:
             history_days=settings.history_days,
         )
         self.rates = Rates(self.events, self.meta, history_days=settings.history_days)
+        self.settler = Settler(
+            self.meta,
+            mode=settings.settling,
+            quiet_days=settings.settle_quiet_days,
+            roles=settings.placing != "off",
+        )
         self.heartbeats = Heartbeats(self.events, self.meta, history_days=settings.history_days)
         self._place: asyncio.Task | None = None
         self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
@@ -164,6 +171,7 @@ class Runtime:
         # Every test of a rival set is followed by a fresh look at what to recommend.
         self.beliefs.on_evaluated = self.planner.plan
         self.proposer = Proposer(self.events, self.meta, self.beliefs, settings.propose_lookback)
+        self.proposer.reopen = self.settler.reopen
         self.llm: llm.Limited | None = None
         self.llm_error: str | None = None
         try:
@@ -367,6 +375,13 @@ class Runtime:
         found = await asyncio.to_thread(self.placer.survey, now)
         return await self.write(self.placer.store, found, now)
 
+    async def settle(self, now: datetime | None = None) -> dict[str, int]:
+        """Say how each open question would end and, in mode "on", end it."""
+        if self.settler.mode == "off":
+            return {"open": 0}
+        found = await asyncio.to_thread(self.settler.survey, now)
+        return await self.write(self.settler.store, found, now)
+
     async def check_heartbeats(self, now: datetime | None = None, *, learn: bool = False) -> dict[str, int]:
         """Say which series have gone quiet. With ``learn``, first work out
         again how each reports as a rule, which is the heavy part."""
@@ -498,6 +513,9 @@ class Runtime:
             await asyncio.sleep(3600)
             try:
                 await self.write(self.beliefs.evaluate_open)
+                ended = await self.settle()
+                if len(ended) > 1:
+                    log.info("settling (%s): %s", self.settler.mode, ended)
             except Exception:
                 log.exception("re-testing hypotheses failed")
 

@@ -68,6 +68,7 @@ adds TLS: the token travels in a header.
 | | `list_questions`, `get_question` | Effects being explained, with each rival hypothesis, its probability, status and basis. |
 | | `list_recommendations` | Tests, remedies and things to investigate, with reasons and effects on objectives. |
 | | `list_objectives` | Limits, service-level objectives and budgets, and their standing. |
+| | `settling` | How many questions have ended and how, how many would, and why the rest stay open. |
 | | `placing`, `list_roles` | How the site's signals are placed, and what each series is placed as and why. An agent cannot set a role. |
 | | `list_rates` | Every drain and fill judged on its rate, with the hours until it reaches its limit. |
 | | `list_heartbeats` | The series that have gone quiet for longer than their own history of gaps makes ordinary. |
