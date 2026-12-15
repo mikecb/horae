@@ -14,6 +14,7 @@ candidates is left out of the tests.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -204,6 +205,8 @@ class Proposer:
         self.meta = meta
         self.beliefs = beliefs
         self.lookback = lookback
+        # Given an effect and an anomaly, reopens the question settling ended, if any.
+        self.reopen: Callable[[dict[str, Any], dict[str, Any]], int | None] | None = None
 
     # The rival set for an anomaly
 
@@ -213,6 +216,10 @@ class Proposer:
         for rs in self.meta.list_rival_sets(status="open"):
             if rs["effect"] == effect and rs["until"] is None:
                 return rs["id"]
+        if self.reopen is not None:
+            again = self.reopen(effect, anomaly)
+            if again is not None:
+                return again
         return self.beliefs.create_set(
             {
                 "title": f"What moves {anomaly['series']}?",

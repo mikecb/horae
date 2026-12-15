@@ -66,7 +66,11 @@ CREATE TABLE IF NOT EXISTS rival_sets (
     anomaly_id INTEGER,
     status TEXT NOT NULL DEFAULT 'open',
     created TEXT NOT NULL,
-    evaluated_at TEXT
+    evaluated_at TEXT,
+    outcome TEXT,
+    outcome_why TEXT,
+    outcome_at TEXT,
+    held_since TEXT
 );
 CREATE TABLE IF NOT EXISTS hypotheses (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -336,6 +340,10 @@ class MetaStore:
                 ("roles", "proposed", "TEXT"),
                 ("roles", "proposed_why", "TEXT"),
                 ("roles", "asked_at", "TEXT"),
+                ("rival_sets", "outcome", "TEXT"),
+                ("rival_sets", "outcome_why", "TEXT"),
+                ("rival_sets", "outcome_at", "TEXT"),
+                ("rival_sets", "held_since", "TEXT"),
             ):
                 present = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
                 if column not in present:

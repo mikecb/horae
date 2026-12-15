@@ -80,7 +80,10 @@ ids, so the entity keeps its history in Horae.
 
 - A binary sensor for whether Horae is reachable; a sensor counting open anomalies.
 - A sensor for the leading hypothesis of each open rival set, with probability,
-  status, basis, rivals and the set's `notes` as attributes.
+  status, basis, rivals and the set's `notes` as attributes. A set also carries
+  `outcome` and `outcome_why`: how it ended or would end, or why it stays open
+  ([settling](../settling.md)). With `HORAE_SETTLING=on` Horae closes sets itself
+  and withdraws their recommendations.
 - A sensor per objective whose state is its `status.status`, the rest as attributes.
 - Recommendations as repair issues, with title, reason, plan steps, effort, risk and
   `effects`, and accept and reject. For one that is `executable`, approve, shown only

@@ -29,6 +29,9 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
   limit (`design.md` 4.10, step 2). It reports and opens no anomaly.
 - `src/horae/heartbeat.py` – a series gone quiet for longer than its own history of
   gaps makes ordinary (`design.md` 4.10, step 2). It reports and opens no anomaly.
+- `src/horae/settle.py` – how a question ends: explained, expected, coincidence or
+  unanswerable (`design.md` 4.10, step 3). It reads the hypotheses' standing and never
+  sets it.
 - `src/horae/signals.py`, `belief/` – hypotheses and their Bayesian comparison.
 - `src/horae/propose.py`, `llm.py` – candidate causes, statistical and from an LLM.
 - `src/horae/decide.py`, `packs/` – recommendations, and what may be recommended.

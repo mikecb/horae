@@ -83,6 +83,7 @@ first; [the connector guide](docs/connectors/README.md) says how to build anothe
 | [Rates](docs/rates.md) | Drains and fills judged on how fast they move, and when each reaches its limit |
 | [Heartbeats](docs/heartbeats.md) | Signals that have gone quiet for longer than their own history of gaps makes ordinary |
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
+| [Settling](docs/settling.md) | How a question ends: explained, expected, coincidence or unanswerable |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
 | [Planning ahead](docs/planning.md) | World models, schedules chosen against objectives, and the JEPA experiment |
 | [Sites, tokens and roles](docs/access.md) | Keeping unrelated systems apart, and limiting what each client may do |
@@ -108,9 +109,10 @@ Everything in the list above is built and tested, with these caveats:
   built and get no new work. Horae's job is to explain anomalies and project what can
   go wrong next. The [design](design.md) says why (2.1) and what is proposed in their
   place (4.10).
-- Of that proposal, [placing](docs/placing.md), [rates](docs/rates.md) and
-  [heartbeats](docs/heartbeats.md) are built. Placing changes nothing until
-  `HORAE_PLACING=on`, and rates and heartbeats only report.
+- Of that proposal, [placing](docs/placing.md), [rates](docs/rates.md),
+  [heartbeats](docs/heartbeats.md) and [settling](docs/settling.md) are built.
+  Placing changes nothing until `HORAE_PLACING=on`, settling nothing until
+  `HORAE_SETTLING=on`, and rates and heartbeats only report.
 
 ## Develop
 
