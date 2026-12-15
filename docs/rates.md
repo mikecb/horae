@@ -28,7 +28,8 @@ by hour over `HORAE_HISTORY_DAYS`:
 - **The limit**, where one is known: 0 or 100 for a percentage; otherwise the level
   it was reset from before, if that happened at least twice and from about the same
   level. A series reset at the same hour each time is reset by the clock and is
-  heading for nothing.
+  heading for nothing. One that has gone past the level it was reset from, and was
+  not reset, has shown that level was no limit, and is given none.
 - **Hours to the limit**: the distance left, divided by a fast day's rate (the 90th
   percentile), the median day's and a slow day's (the 10th): soonest, expected,
   latest. It is a band from what was seen, not a probability.
@@ -62,6 +63,8 @@ What it does not do:
 - It knows no drivers. A tank that empties faster in cold weather is `fast` on the
   first cold day. Explaining that is the envelope's and the hypotheses' work.
 - A change that builds over many days moves the median with it and is not flagged.
+- A limit taken from two resets can be wrong: a glitch that looks like a reset counts
+  as one. It is dropped only once the series passes it.
 - A series must first be placed as a drain or a fill. One the LLM proposed as a
   drain but whose history does not yet show it is not judged.
 

@@ -143,15 +143,18 @@ def judge(values: np.ndarray, behaviour: str, unit: str | None = None) -> dict[s
     else:
         out["status"] = "ok"
     level, basis = limit(x, resets, behaviour, unit)
-    out["limit"], out["limit_basis"] = level, basis
+    left = None
     if level is not None and out["level"] is not None:
         left = (out["level"] - level) if behaviour == "drain" else (level - out["level"])
+    if left is not None and left <= 0 and basis == "resets":
+        # It has gone past the level it was reset from and was not reset: that
+        # level was no limit. Saying "there now" would be a false alarm.
+        level, basis, left = None, "unknown", None
+    out["limit"], out["limit_basis"] = level, basis
+    if left is not None:
         fast, mid, slow = (float(np.percentile(earlier, 100 - p)) for p in BAND)
-        if left <= 0:
-            out.update(hours_soonest=0.0, hours_expected=0.0, hours_latest=0.0)
-        else:
-            for name, rate in (("hours_soonest", fast), ("hours_expected", mid), ("hours_latest", slow)):
-                out[name] = round(left / rate * 24, 1) if rate > 0 else None
+        for name, rate in (("hours_soonest", fast), ("hours_expected", mid), ("hours_latest", slow)):
+            out[name] = 0.0 if left <= 0 else round(left / rate * 24, 1) if rate > 0 else None
     return out
 
 
