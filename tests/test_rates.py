@@ -188,3 +188,16 @@ def test_rates_are_kept_for_drains_and_fills_and_shown(tmp_path):
         assert c.portal.call(rt.check_rates, later) == {"series": 1}
         # It reports only: no anomaly was opened.
         assert c.get("/v1/anomalies").json() == []
+
+
+def test_a_level_past_the_one_it_was_reset_from_shows_that_was_no_limit():
+    # A countdown with two glitches upward near 400, read as resets, that has
+    # since run on to 300 without being put back.
+    level = 600.0 - 0.45 * np.arange(HOURS)
+    level[400:] += 30
+    level[450:] += 30
+    found = judge(level, "drain", "mi")
+    assert found["resets"] == 2 and found["status"] == "ok"
+    assert (found["limit"], found["limit_basis"], found["hours_expected"]) == (None, "unknown", None)
+    # A percentage at its limit is still there now.
+    assert judge(np.maximum(60.0 - 0.5 * np.arange(HOURS), 0.0), "drain", "%")["hours_expected"] == 0.0
