@@ -353,3 +353,25 @@ class Rate(BaseModel):
     hours_latest: float | None = Field(default=None, description="Hours to the limit at a slow day's rate.")
     since: datetime | None = Field(default=None, description="When it came to its present status.")
     checked_at: datetime
+
+
+class Heartbeat(BaseModel):
+    """How one series reports as a rule, and whether it has gone quiet."""
+
+    series: str
+    status: Literal["learning", "reporting", "silent"] = Field(
+        description="learning: under two weeks of history or under 30 gaps. silent: quiet for longer than "
+        "its own history makes ordinary."
+    )
+    readings: int
+    days: float = Field(description="Days between its first and last reading in the history window.")
+    usual_gap: float | None = Field(default=None, description="The median gap between readings, in seconds.")
+    longest_gap: float | None = Field(default=None, description="The longest gap seen, in seconds.")
+    expected_within: float | None = Field(
+        default=None, description="Seconds it may stay quiet before that is out of the ordinary."
+    )
+    last: datetime = Field(description="Its latest reading.")
+    silent_for: float | None = Field(default=None, description="Seconds since its latest reading, if silent.")
+    since: datetime | None = Field(default=None, description="When it came to its present status.")
+    learned_at: datetime
+    checked_at: datetime

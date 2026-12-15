@@ -284,6 +284,53 @@ class EventStore:
         )
         return dict(cur.fetchall())
 
+    def reporting(self, start: datetime, end: datetime) -> list[dict[str, Any]]:
+        """How each entity's readings have come in over the range: how many,
+        the first and last, the longest gap between two, the median and the
+        99th percentile of the log of the gaps, and the 99th percentile of how
+        long a reading took to arrive. Readings sent as history are left out."""
+        cur = self._conn.cursor()
+        cur.execute(
+            """WITH g AS (
+                 SELECT entity, time,
+                        epoch(time) - epoch(lag(time) OVER (PARTITION BY entity ORDER BY time)) AS gap,
+                        epoch(received) - epoch(time) AS delay
+                 FROM events
+                 WHERE kind = 'reading' AND entity IS NOT NULL AND NOT backfill AND time >= ? AND time < ?)
+               SELECT entity, count(*), min(time), max(time), max(gap),
+                      count(gap) FILTER (gap > 0),
+                      median(ln(gap)) FILTER (gap > 0),
+                      quantile_cont(ln(gap), 0.99) FILTER (gap > 0),
+                      quantile_cont(delay, 0.99)
+               FROM g GROUP BY entity ORDER BY entity""",
+            [_naive(start), _naive(end)],
+        )
+        return [
+            {
+                "entity": entity,
+                "readings": n,
+                "first": _aware(first),
+                "last": _aware(last),
+                "longest_gap": longest,
+                "gaps": gaps,
+                "log_gap_median": mid,
+                "log_gap_p99": high,
+                "delay": max(float(delay or 0.0), 0.0),
+            }
+            for entity, n, first, last, longest, gaps, mid, high, delay in cur.fetchall()
+        ]
+
+    def last_readings(self, since: datetime) -> dict[str, datetime]:
+        """When each entity that has reported since ``since`` last did."""
+        cur = self._conn.cursor()
+        cur.execute(
+            """SELECT entity, max(time) FROM events
+               WHERE kind = 'reading' AND entity IS NOT NULL AND NOT backfill AND time >= ?
+               GROUP BY entity""",
+            [_naive(since)],
+        )
+        return {entity: _aware(last) for entity, last in cur.fetchall()}
+
     def first_state_time(self, entity: str) -> datetime | None:
         """When the entity first reported a state, or None if it never has."""
         found = (

@@ -46,6 +46,7 @@ from horae.models import (
     Event,
     EventBatch,
     EventPage,
+    Heartbeat,
     IngestResult,
     Kind,
     Rate,
@@ -564,6 +565,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         latest). Those out of the ordinary come first, then the nearest to
         their limit. It is a report: it opens no anomaly."""
         return rt.meta.list_rates(status=status_, limit=limit)
+
+    @v1.get("/heartbeats", response_model=list[Heartbeat], tags=["place"])
+    def get_heartbeats(
+        rt: Rt,
+        status_: Annotated[str | None, Query(alias="status", pattern="^(learning|reporting|silent)$")] = None,
+        limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
+    ) -> list[dict[str, Any]]:
+        """How each series reports as a rule, and which have gone quiet: silent
+        for longer than their own history of gaps makes ordinary. The silent
+        come first, longest silent at the top. Series placed as "none" are
+        left out. It is a report: it opens no anomaly."""
+        return rt.meta.list_heartbeats(status=status_, limit=limit)
 
     # Hypotheses
 

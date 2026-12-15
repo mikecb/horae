@@ -68,5 +68,5 @@ What it does not do:
 ## Not built yet
 
 Opening an anomaly when a rate is out of the ordinary, publishing the time to a
-limit as a projection for Aletheia, and the detectors for the other behaviours:
-silence (heartbeat), rhythm and "never".
+limit as a projection for Aletheia, and the detectors for rhythm and "never".
+Silence is in [heartbeats](heartbeats.md).

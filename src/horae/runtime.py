@@ -26,6 +26,7 @@ from horae.decide import Planner
 from horae.detect import DetectConfig, Detector
 from horae.feeds import Publisher
 from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
+from horae.heartbeat import Heartbeats
 from horae.history import History
 from horae.ingest.syslog import SyslogServer
 from horae.models import EventIn, IngestResult
@@ -118,6 +119,7 @@ class Runtime:
             history_days=settings.history_days,
         )
         self.rates = Rates(self.events, self.meta, history_days=settings.history_days)
+        self.heartbeats = Heartbeats(self.events, self.meta, history_days=settings.history_days)
         self._place: asyncio.Task | None = None
         self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
         self.planner.zone = self.zone
@@ -365,6 +367,14 @@ class Runtime:
         found = await asyncio.to_thread(self.placer.survey, now)
         return await self.write(self.placer.store, found, now)
 
+    async def check_heartbeats(self, now: datetime | None = None, *, learn: bool = False) -> dict[str, int]:
+        """Say which series have gone quiet. With ``learn``, first work out
+        again how each reports as a rule, which is the heavy part."""
+        found = await asyncio.to_thread(self.heartbeats.learn if learn else self.heartbeats.check, now)
+        if not found and not learn:
+            return {"series": 0, "silent": 0}
+        return await self.write(self.heartbeats.store, found, now)
+
     async def check_rates(self, now: datetime | None = None) -> dict[str, int]:
         """Judge every drain and fill on its rate: read off the loop, then write."""
         found = await asyncio.to_thread(self.rates.survey, now)
@@ -393,9 +403,13 @@ class Runtime:
         last: float | None = None
         while True:
             try:
-                if last is None or time.monotonic() - last >= PLACE_EVERY:
+                learn = last is None or time.monotonic() - last >= PLACE_EVERY
+                if learn:
                     last = time.monotonic()
                     log.info("placing: %s", await self.place())
+                quiet = await self.check_heartbeats(learn=learn)
+                if quiet["silent"]:
+                    log.info("heartbeats: %s", quiet)
                 rates = await self.check_rates()
                 if len(rates) > 1:
                     log.info("rates out of the ordinary: %s", rates)
