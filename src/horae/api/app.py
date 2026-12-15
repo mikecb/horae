@@ -48,6 +48,7 @@ from horae.models import (
     EventPage,
     IngestResult,
     Kind,
+    Rate,
     Relation,
     RelationBatch,
     ReplayJob,
@@ -550,6 +551,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not await rt.write(rt.placer.withdraw, series):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "no person has said what that series is")
         await rt.write(rt.meta.audit, actor, "role.withdrawn", detail={"series": series})
+
+    @v1.get("/rates", response_model=list[Rate], tags=["place"])
+    def get_rates(
+        rt: Rt,
+        status_: Annotated[str | None, Query(alias="status", pattern="^(learning|ok|fast|slow)$")] = None,
+        limit: Annotated[int, Query(ge=1, le=10_000)] = 1000,
+    ) -> list[dict[str, Any]]:
+        """Every series placed as a drain or a fill, judged on how fast it
+        moves: its usual daily rate, its rate over the latest day, and, where
+        it has a limit, how many hours until it gets there (soonest, expected,
+        latest). Those out of the ordinary come first, then the nearest to
+        their limit. It is a report: it opens no anomaly."""
+        return rt.meta.list_rates(status=status_, limit=limit)
 
     # Hypotheses
 

@@ -178,6 +178,16 @@ async def list_roles(
     return _out(await _horae(ctx).get("/v1/roles", behaviour=behaviour, basis=basis, limit=limit))
 
 
+@tool("read", "GET", "/v1/rates")
+async def list_rates(ctx: Context, status: str | None = None, limit: int = 100) -> dict[str, Any]:
+    """Every drain and fill (a battery, a tank, a filter, a meter) judged on how
+    fast it moves: its usual daily rate, its rate over the latest day, a status
+    (learning, ok, fast, slow), and where it has a limit the hours until it
+    gets there: soonest, expected, latest. That band is what was seen before,
+    not a probability."""
+    return _out(await _horae(ctx).get("/v1/rates", status=status, limit=limit))
+
+
 @tool("read", "GET", "/v1/rival-sets")
 async def list_questions(ctx: Context, status: str | None = "open") -> dict[str, Any]:
     """The questions Horae is working on. Each is an effect to explain and the

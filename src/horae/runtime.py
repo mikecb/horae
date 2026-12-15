@@ -34,6 +34,7 @@ from horae.objectives import Objectives
 from horae.pipeline import Pipeline
 from horae.place import Placer
 from horae.propose import PROPOSAL_SCHEMA, SUGGEST_PROMPT, SYSTEM_PROMPT, Proposer
+from horae.rates import Rates
 from horae.replay import Injection, run_replay
 from horae.series import zone
 from horae.store import EventStore, MetaStore
@@ -116,6 +117,7 @@ class Runtime:
             mode=settings.placing,
             history_days=settings.history_days,
         )
+        self.rates = Rates(self.events, self.meta, history_days=settings.history_days)
         self._place: asyncio.Task | None = None
         self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
         self.planner.zone = self.zone
@@ -363,6 +365,11 @@ class Runtime:
         found = await asyncio.to_thread(self.placer.survey, now)
         return await self.write(self.placer.store, found, now)
 
+    async def check_rates(self, now: datetime | None = None) -> dict[str, int]:
+        """Judge every drain and fill on its rate: read off the loop, then write."""
+        found = await asyncio.to_thread(self.rates.survey, now)
+        return await self.write(self.rates.store, found, now)
+
     async def propose_roles(self, now: datetime | None = None) -> dict[str, int]:
         """Ask the LLM, once, what a batch of unplaced series are. It proposes;
         `Placer.admit` holds each proposal to the series' history."""
@@ -376,9 +383,10 @@ class Runtime:
         return await self.write(self.placer.admit, asked, output, now)
 
     async def _place_loop(self) -> None:
-        """Place the site's signals soon after starting and a few times a day,
-        and between passes ask the LLM about those still unplaced, a batch at
-        a time so that explaining anomalies keeps most of the LLM's hour."""
+        """Place the site's signals soon after starting and a few times a day.
+        Between passes, judge the drains and fills on their rates, and ask the
+        LLM about series still unplaced, a batch at a time so that explaining
+        anomalies keeps most of the LLM's hour."""
         await asyncio.sleep(PLACE_FIRST)
         # None, not zero: the monotonic clock counts from the machine's start, so
         # on a machine up for less than PLACE_EVERY a zero would put off the first pass.
@@ -388,6 +396,9 @@ class Runtime:
                 if last is None or time.monotonic() - last >= PLACE_EVERY:
                     last = time.monotonic()
                     log.info("placing: %s", await self.place())
+                rates = await self.check_rates()
+                if len(rates) > 1:
+                    log.info("rates out of the ordinary: %s", rates)
                 asked = await self.propose_roles()
                 if asked["asked"]:
                     log.info("placing, from the LLM: %s", asked)

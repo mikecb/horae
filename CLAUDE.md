@@ -25,6 +25,8 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `src/horae/series.py`, `forecast/`, `detect.py`, `replay.py` – detection.
 - `src/horae/place.py` – placing: the role of every series, from packs, the shape of
   its history, or a person (`design.md` 4.10, step 1).
+- `src/horae/rates.py` – a drain or a fill judged on its daily rate, and the time to its
+  limit (`design.md` 4.10, step 2). It reports and opens no anomaly.
 - `src/horae/signals.py`, `belief/` – hypotheses and their Bayesian comparison.
 - `src/horae/propose.py`, `llm.py` – candidate causes, statistical and from an LLM.
 - `src/horae/decide.py`, `packs/` – recommendations, and what may be recommended.

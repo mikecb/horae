@@ -260,6 +260,25 @@ CREATE TABLE IF NOT EXISTS roles (
     updated TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS roles_behaviour ON roles (behaviour);
+CREATE TABLE IF NOT EXISTS rates (
+    series TEXT PRIMARY KEY,
+    behaviour TEXT NOT NULL,
+    unit TEXT,
+    status TEXT NOT NULL,
+    score REAL,
+    rate_now REAL,
+    rate_usual REAL,
+    days INTEGER NOT NULL DEFAULT 0,
+    resets INTEGER NOT NULL DEFAULT 0,
+    level REAL,
+    limit_level REAL,
+    limit_basis TEXT,
+    hours_soonest REAL,
+    hours_expected REAL,
+    hours_latest REAL,
+    since TEXT,
+    checked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS blobs (
     name TEXT PRIMARY KEY,
     data BLOB NOT NULL
@@ -1220,6 +1239,58 @@ class MetaStore:
     def delete_role(self, series: str) -> bool:
         with self._lock, self._conn:
             return self._conn.execute("DELETE FROM roles WHERE series = ?", [series]).rowcount > 0
+
+    # Rates: how each drain and fill stands (rates.py).
+
+    _RATE_FIELDS = (
+        "behaviour",
+        "unit",
+        "status",
+        "score",
+        "rate_now",
+        "rate_usual",
+        "days",
+        "resets",
+        "level",
+        "limit_level",
+        "limit_basis",
+        "hours_soonest",
+        "hours_expected",
+        "hours_latest",
+    )
+
+    def replace_rates(self, rows: Iterable[dict[str, Any]], now: str) -> None:
+        """Keep these as the judgement of every drain and fill, dropping any
+        other. ``since`` is when a series came to its present status."""
+        rows = list(rows)
+        with self._lock, self._conn:
+            was = {r["series"]: r for r in self._conn.execute("SELECT series, status, since FROM rates")}
+            self._conn.execute("DELETE FROM rates")
+            for row in rows:
+                before = was.get(row["series"])
+                since = before["since"] if before and before["status"] == row["status"] else now
+                values = [row.get("limit" if f == "limit_level" else f) for f in self._RATE_FIELDS]
+                self._conn.execute(
+                    f"INSERT INTO rates (series, {', '.join(self._RATE_FIELDS)}, since, checked_at) "
+                    f"VALUES (?, {', '.join('?' * len(values))}, ?, ?)",
+                    [row["series"], *values, since, now],
+                )
+
+    def list_rates(self, *, status: str | None = None, limit: int = 1000) -> list[dict[str, Any]]:
+        """Out of the ordinary first, then by how soon the limit is reached."""
+        where, params = ("WHERE status = ?", [status]) if status is not None else ("", [])
+        with self._reading() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM rates {where} ORDER BY status IN ('fast', 'slow') DESC, "
+                "hours_expected IS NULL, hours_expected, series LIMIT ?",
+                [*params, limit],
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_rate(self, series: str) -> dict[str, Any] | None:
+        with self._reading() as conn:
+            row = conn.execute("SELECT * FROM rates WHERE series = ?", [series]).fetchone()
+        return dict(row) if row else None
 
     def get_value(self, key: str) -> str | None:
         with self._reading() as conn:

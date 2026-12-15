@@ -146,7 +146,8 @@ roles and cannot set one.
 
 ## Not built yet
 
-Detectors for each behaviour, so that a drain is judged on its rate (step 2);
+Detectors for the behaviours other than drain and fill, whose first one is in
+[rates](rates.md) (step 2);
 closing questions (step 3); tying a signal to a Nomos item and what depends on it
 (step 4); and the agents outside the core that propose and check placements across
 the platform. The LLM step above is the part of that work Horae can do alone.
