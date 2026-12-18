@@ -25,7 +25,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.8", "mcp>=2.3"]
+dev = ["pytest>=8", "ruff>=0.8", "mcp>=2.3", "mypy>=2.4.1"]
 # For the forecast server on the GPU machine.
 worker = ["timesfm[torch]>=3.0.2"]
 # For the Anthropic API as the LLM backend (Claude Code and Ollama need nothing extra).
@@ -62,3 +62,47 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["E731"]  # small lambdas keep test set-up short
+
+[tool.mypy]
+# CI runs `mypy` on Python 3.13 with the dev extra installed. Every module
+# is checked except the ones listed below, which had errors when type
+# checking was turned on (130 in 26 modules). A new module is checked from
+# the start. To finish one of the old ones, take it off the list and fix
+# what mypy then reports.
+python_version = "3.11"
+files = ["src/horae"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+module = [
+    "horae.act",
+    "horae.api.app",
+    "horae.belief.evaluate",
+    "horae.belief.service",
+    "horae.choose.service",
+    "horae.choose.systemone",
+    "horae.connectors",
+    "horae.decide",
+    "horae.detect",
+    "horae.feeds",
+    "horae.history",
+    "horae.objectives",
+    "horae.operations",
+    "horae.place",
+    "horae.propose",
+    "horae.replay",
+    "horae.runtime",
+    "horae.series",
+    "horae.settle",
+    "horae.signals",
+    "horae.store.events",
+    "horae.store.meta",
+    "horae.worker.jepa",
+    "horae.world.linear",
+    "horae.world.plan",
+    "horae.world.service",
+]
+ignore_errors = true
