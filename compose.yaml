@@ -1,6 +1,6 @@
 services:
   horae:
-    image: ghcr.io/mikecb/horae:latest
+    image: ${HORAE_IMAGE:-ghcr.io/mikecb/horae:latest}
     build: .
     restart: unless-stopped
     environment:

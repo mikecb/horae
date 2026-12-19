@@ -54,8 +54,42 @@ export HORAE_TOKENS=$(.venv/bin/horae token)
 
 Or with containers: put `HORAE_TOKENS=<token>` in `.env`, then `docker compose up -d`.
 
-Every push to `main` publishes the image as `ghcr.io/mikecb/horae:latest` (and
-`:sha-<commit>`), so `docker compose pull && docker compose up -d` updates without building.
+The image is published to `ghcr.io/mikecb/horae`, so nothing needs building.
+
+### Which image runs
+
+Every image is built from `main` by `.github/workflows/image.yml`, and carries
+signed build provenance and a signed bill of materials.
+
+| Tag | What it is |
+| --- | --- |
+| `edge` | The newest build of `main` |
+| `sha-<commit>` | The build of one commit |
+| `latest`, `0.2.0` | A release: the image already built for the tagged commit, not a rebuild |
+
+`compose.yaml` runs `latest` unless `HORAE_IMAGE` is set in `.env`.
+`scripts/verified-pull.sh` sets it. It pulls a tag, checks that the image's
+provenance says it was built in this repository, by that workflow, from
+`main`, and only then pins the image's digest in `.env`:
+
+```sh
+scripts/verified-pull.sh --up        # the latest release
+scripts/verified-pull.sh edge --up   # follow main
+```
+
+It needs `docker` and [`gh`](https://cli.github.com). To check an image by
+hand:
+
+```sh
+gh attestation verify oci://ghcr.io/mikecb/horae@sha256:<digest> \
+  --repo mikecb/horae \
+  --signer-workflow mikecb/horae/.github/workflows/image.yml \
+  --source-ref refs/heads/main
+```
+
+To release, raise `version` in `pyproject.toml` in a pull request, then tag
+the merged commit `v<version>` and push the tag. The tag must match the
+version and be on `main`, and the image for that commit must verify.
 
 Send it a reading:
 
