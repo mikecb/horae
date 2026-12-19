@@ -77,8 +77,22 @@ scripts/verified-pull.sh --up        # the latest release
 scripts/verified-pull.sh edge --up   # follow main
 ```
 
-It needs `docker` and [`gh`](https://cli.github.com). To check an image by
-hand:
+A TrueNAS custom app has no `.env`: TrueNAS keeps its compose configuration.
+Name the app and the script pins the digest there instead, for every service
+that runs this image, and TrueNAS redeploys the app:
+
+```sh
+sudo scripts/verified-pull.sh --truenas horae        # the app's name in TrueNAS
+sudo scripts/verified-pull.sh edge --truenas horae
+```
+
+The script is all the NAS needs, not the repository. An app pinned to a
+digest has no newer image for TrueNAS's own updates to find, so this is how
+it moves; run again on the same digest, it changes nothing.
+
+It needs `docker` and [`gh`](https://cli.github.com); TrueNAS does not ship
+`gh`, so unpack its Linux release into a dataset and put that on `PATH`. To
+check an image by hand:
 
 ```sh
 gh attestation verify oci://ghcr.io/mikecb/horae@sha256:<digest> \
