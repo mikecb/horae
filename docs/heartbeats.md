@@ -77,5 +77,5 @@ What it does not do:
 ## Not built yet
 
 Opening an anomaly for a silence, grouping silences that share a cause through the
-parts they depend on (step 4), a pack saying how often a class of part should
+parts they depend on (step 4; anomalies are [grouped](grouping.md), silences not yet), a pack saying how often a class of part should
 report, and the detectors for rhythm and "never".

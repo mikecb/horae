@@ -104,7 +104,12 @@ class EntityBatch(BaseModel):
 
 class Relation(BaseModel):
     subject: str = Field(min_length=1)
-    predicate: str = Field(min_length=1, description="e.g. feeds, contains, serves, connects_to, same_as.")
+    predicate: str = Field(
+        min_length=1,
+        description="What the subject is to the object. part_of, located_in, provided_by, connects_to, "
+        "runs_on, depends_on and member_of say the subject rests on the object; contains, feeds, serves "
+        "and owns say the object rests on the subject. Any other is kept and not read as dependence.",
+    )
     object: str = Field(min_length=1)
     source: str | None = None
     attributes: dict[str, Any] = Field(default_factory=dict)
@@ -355,6 +360,46 @@ class Rate(BaseModel):
     hours_latest: float | None = Field(default=None, description="Hours to the limit at a slow day's rate.")
     since: datetime | None = Field(default=None, description="When it came to its present status.")
     checked_at: datetime
+
+
+class GroupedAnomaly(BaseModel):
+    id: int | None = None
+    series: str
+
+
+class Group(BaseModel):
+    """Anomalies that began together under one part of the structure."""
+
+    part: str = Field(
+        description="The smallest part that accounts for them: an entity (a device, a room, whatever "
+        "collects them), source:<name> for everything one connector sends, or site."
+    )
+    part_kind: str | None = Field(
+        default=None, description="The part's kind: an entity kind, source or site."
+    )
+    part_name: str | None = None
+    start_time: datetime = Field(description="When the first of them began.")
+    end_time: datetime = Field(description="When the last of them began.")
+    series: int = Field(description="Series under the part that began an anomaly in the window.")
+    series_under_part: int = Field(description="Series under the part in all.")
+    expected: float = Field(description="How many would begin one in such a window, by their own records.")
+    chance: float = Field(description="The chance of this many or more, were each series acting alone.")
+    others_at_the_time: int = Field(description="Series outside the part that began one in the same window.")
+    anomalies: list[GroupedAnomaly]
+
+
+class Grouping(BaseModel):
+    since: datetime
+    until: datetime
+    anomalies: int = Field(description="Anomalies that began in the range.")
+    grouped: int = Field(description="How many of them are in a group.")
+    groups: list[Group]
+    questions_if_grouped: int = Field(
+        description="One for each group and one for each anomaly in none: what a person would face."
+    )
+    relations_not_read: int = Field(
+        description="Relations whose predicate says nothing of what rests on what, and were not followed."
+    )
 
 
 class Heartbeat(BaseModel):

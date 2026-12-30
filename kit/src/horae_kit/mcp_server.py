@@ -198,6 +198,18 @@ async def list_heartbeats(ctx: Context, status: str | None = "silent", limit: in
     return _out(await _horae(ctx).get("/v1/heartbeats", status=status, limit=limit))
 
 
+@tool("read", "GET", "/v1/groups")
+async def list_groups(ctx: Context, since: str | None = None, until: str | None = None) -> dict[str, Any]:
+    """Anomalies that began together under one part of the structure (a
+    device, a room, whatever collects them, one connector, or the site), over
+    the last day unless since and until (ISO 8601) say otherwise. Each group
+    names the smallest part that accounts for the burst, how many series
+    began an anomaly, how many their own records make likely (expected), and
+    the chance of that were each acting alone. Look for one cause on that
+    part before treating its anomalies one by one."""
+    return _out(await _horae(ctx).get("/v1/groups", since=since, until=until))
+
+
 @tool("read", "GET", "/v1/settling")
 async def settling(ctx: Context) -> dict[str, Any]:
     """How the questions opened for anomalies stand: how many have ended and

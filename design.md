@@ -5,7 +5,7 @@ devices, with recommendations chosen against declared objectives, sites and role
 connectors, agents, and planning; see the README. Milestone 12 (long history) is
 built; milestone 13 (context) is a proposal, and so is milestone 14, the ecosystem
 model (4.10), of which steps 1 to 3 (placing, the detectors for drains, fills and
-silence, and settling) are built. The planner, the JEPA, the learned decision model and approved actions
+silence, and settling) and the grouping of step 4 are built. The planner, the JEPA, the learned decision model and approved actions
 are frozen (2.1).
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
@@ -537,8 +537,8 @@ season fixed. It stays "associated with" for good.
 
 ### 4.10 The ecosystem model
 
-Status: a proposal (milestone 14). Step 1 of its order is built (see "As built"
-at the end of this section); nothing else is. It takes up
+Status: a proposal (milestone 14). Steps 1 to 3 of its order and part of step 4 are
+built (see "As built" at the end of this section); nothing else is. It takes up
 ideas 10 and 11 of section 13.
 
 Horae today knows nothing about what it watches. Every series gets the same forecast
@@ -848,6 +848,35 @@ no model yet predicts a reading from its drivers, and is not a rival in the set;
 *coincidence* is added and kept out of the share; *superseded* is not a state,
 because a recurrence reopens the one question. It reads the hypotheses' standing
 and never sets it, so it adds no statistical method of its own.
+
+**As built: step 4, grouping (2026-12-30).** `group.py` reports anomalies that began
+together under one part of the structure as one event on that part
+([grouping](docs/grouping.md)). The parts over a series are what connectors'
+relations say it rests on, read by what each predicate means, then the connector
+that sends it, then the site. Anomalies beginning within thirty minutes are judged
+at every part with three or more series among them: the chance of that many, were
+each series acting alone at its own rate and its own habit at that hour, must be
+under one in a million, and the group goes to the part where that chance is least.
+`GET /v1/groups` works it out when asked and keeps nothing. Measured on a synthetic
+estate of 300 series opening about 100 anomalies a day: 196 of 200 planted bursts
+found whole on the part they were planted under (a device, a room, an integration,
+the site), and no group in 560 days of series acting alone. On the first
+deployment's record (2,132 anomalies in two weeks) it put 441 into 31 groups, 16 of
+them on a device, which would leave 1,722 questions in place of 2,132; a car and a
+download client, which move several signals whenever they are used, account for 12
+of the groups. What is not built is most of the step:
+
+- *Structure from Nomos.* Nomos publishes no feed of items and relationships
+  (its `FEEDS.md` lists five, and "no others"), and no entity on the first
+  deployment carries a Nomos system. The structure Horae holds there is what Home
+  Assistant declares: 3,085 relations of device, room and integration, three deep,
+  with no host, network path or supplier in it. Until Nomos publishes structure,
+  "common ancestor" can only mean those.
+- *One question for a group.* Each anomaly still opens its own. The report says how
+  many questions there would be.
+- *Priors from paths.* A candidate cause is still weighted by how many relations
+  away it is in either direction (4.5), not by whether the effect rests on it.
+- Grouping silences, and tying a signal to a Nomos item.
 
 ## 5. Bayesian core
 
@@ -1803,7 +1832,8 @@ follows Nomos's pages the same way.
     the last in shadow by default. On the first deployment (2026-12-29, placing on,
     settling in shadow for a week) 125 of 363 questions would end explained or
     expected, against 8 supported in 279 before; faults injected in replay that
-    detection could see were found 391 times in 401.
+    detection could see were found 391 times in 401, and 995 times in 1,042 once
+    the injection was made fair. Of step 4, grouping is built as a report.
 
 ## 12. Risks
 

@@ -26,6 +26,7 @@ from horae.decide import Planner
 from horae.detect import DetectConfig, Detector
 from horae.feeds import Publisher
 from horae.forecast import FallbackForecaster, Forecaster, RemoteForecaster, SeasonalBaseline
+from horae.group import Groups
 from horae.heartbeat import Heartbeats
 from horae.history import History
 from horae.ingest.syslog import SyslogServer
@@ -127,6 +128,7 @@ class Runtime:
             roles=settings.placing != "off",
         )
         self.heartbeats = Heartbeats(self.events, self.meta, history_days=settings.history_days)
+        self.groups = Groups(self.meta, history_days=settings.history_days, zone=self.zone)
         self._place: asyncio.Task | None = None
         self.planner = Planner(self.meta, self.levers, actions_enabled=settings.actions == "approve")
         self.planner.zone = self.zone
