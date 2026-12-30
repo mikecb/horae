@@ -4,7 +4,8 @@ Status: milestones 1 to 11 are built: stage 2 (approved actions) for switchable
 devices, with recommendations chosen against declared objectives, sites and roles,
 connectors, agents, and planning; see the README. Milestone 12 (long history) is
 built; milestone 13 (context) is a proposal, and so is milestone 14, the ecosystem
-model (4.10), of which step 1 (placing) is built. The planner, the JEPA, the learned decision model and approved actions
+model (4.10), of which steps 1 to 3 (placing, the detectors for drains, fills and
+silence, and settling) are built. The planner, the JEPA, the learned decision model and approved actions
 are frozen (2.1).
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
@@ -173,6 +174,24 @@ As built:
 - Forecasts are made at fixed origins, one an hour, from data before the origin only.
   Live detection and replay use the same origins, so a replay shows what live
   detection would have done.
+- Each forecast is made `min_buckets - 1` buckets past its hour. A run that began
+  under one forecast and has not opened when the next takes over is judged by the
+  first until it opens or breaks. Found on the first real deployment (2026-12-29): the
+  next forecast is made from history that already holds the run's first buckets, and
+  TimesFM then follows the new level, so of injected shifts that began in the last two
+  buckets of an hour 8 in 89 were found, against 433 in 446 elsewhere. Known answer,
+  with a forecaster that follows the last two buckets: 28 of 80 such shifts found
+  before, 80 of 80 after, other positions unchanged. False positives on 300 series of
+  noise over 7 days: none at the threshold in use either way; at a threshold of 2,
+  0.193 per series-day with it and 0.198 without.
+- Replay's injected faults are put only where detection could see them: on buckets
+  that hold data, in an hour the series is scored, sized in spreads that are never
+  less than detection's own floor, and not on a reading that never changes. Before
+  this, on the first deployment, 501 of 604 misses in 1,078 faults were the injection
+  asking for what cannot be seen (a shift added to a gap, one log line more per bucket
+  against a floor that needs four, a shift below the sensor's resolution), and recall
+  read 0.44 where it was 0.97 for faults that were fair. The report lists every fault
+  and gives recall for counts and readings apart.
 - The baseline is a time-of-day shape (weekdays and weekends apart) plus the recent
   level. Each day's average is removed before the shape is learned, so slow drift is
   not mistaken for a daily or weekend pattern.
@@ -1779,8 +1798,12 @@ follows Nomos's pages the same way.
     measured false-positive rate (section 4.9).
 14. **Ecosystem model** (proposal): one model per site of structure, behaviours and
     failure modes, driving detection, explanation and projection, in the seven steps
-    of section 4.10. Steps 4 to 7 wait on the result of steps 1 to 3. Step 1
-    (placing every signal) is built, in shadow by default.
+    of section 4.10. Steps 4 to 7 wait on the result of steps 1 to 3. Steps 1 to
+    3 are built: placing, the detectors for drains, fills and silence, and settling,
+    the last in shadow by default. On the first deployment (2026-12-29, placing on,
+    settling in shadow for a week) 125 of 363 questions would end explained or
+    expected, against 8 supported in 279 before; faults injected in replay that
+    detection could see were found 391 times in 401.
 
 ## 12. Risks
 

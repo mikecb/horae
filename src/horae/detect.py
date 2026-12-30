@@ -41,16 +41,38 @@ class DetectConfig:
     def history_buckets(self) -> int:
         return self.history_days * 86400 // self.bucket
 
+    @property
+    def ahead(self) -> int:
+        """Buckets each forecast is made for: its own horizon, and far enough
+        past it to finish judging a run that began just before the next one."""
+        return self.horizon + self.min_buckets - 1
+
 
 @dataclass
 class OriginForecast:
-    """Forecasts for buckets [origin, origin + horizon), made only from data before origin."""
+    """Forecasts for buckets [origin, origin + horizon), made only from data before origin.
+
+    The arrays run a little past the horizon (``DetectConfig.ahead``). Those
+    last columns are used only by ``feed`` for a run that began under this
+    forecast and has not opened when the next one takes over.
+    """
 
     origin: int  # bucket number
     ids: list[str]
-    median: np.ndarray  # [S, H]
-    scale: np.ndarray  # [S, H] standard deviation used for scoring
+    median: np.ndarray  # [S, A]
+    scale: np.ndarray  # [S, A] standard deviation used for scoring
     model: str
+    horizon: int  # buckets this is the forecast of record for; A >= horizon
+
+
+def scored(frame: Frame, origin: int, cfg: DetectConfig) -> np.ndarray:
+    """Whether each series has enough history before ``origin`` to be forecast
+    and scored. [S] bool"""
+    col = origin - frame.b0
+    if col <= 0:
+        return np.zeros(len(frame.ids), dtype=bool)
+    history = frame.values[:, max(0, col - cfg.history_buckets) : col]
+    return (col - frame.first >= MIN_HISTORY) & (np.isfinite(history).sum(axis=1) >= MIN_HISTORY // 2)
 
 
 def forecast_origin(
@@ -61,14 +83,12 @@ def forecast_origin(
     lo = max(0, col - cfg.history_buckets)
     if col <= 0:
         return None
-    history = frame.values[:, lo:col]
-    eligible = (col - frame.first >= MIN_HISTORY) & (np.isfinite(history).sum(axis=1) >= MIN_HISTORY // 2)
-    rows = np.flatnonzero(eligible)
+    rows = np.flatnonzero(scored(frame, origin, cfg))
     if not len(rows):
         return None
-    history = history[rows]
-    times = local_times(frame.b0 + lo, origin + cfg.horizon, frame.bucket, cfg.zone)
-    fc = forecaster.forecast(history, times, cfg.horizon, frame.bucket)
+    history = frame.values[rows, lo:col]
+    times = local_times(frame.b0 + lo, origin + cfg.ahead, frame.bucket, cfg.zone)
+    fc = forecaster.forecast(history, times, cfg.ahead, frame.bucket)
 
     median = fc.median.copy()
     counts = frame.is_count[rows]
@@ -88,7 +108,7 @@ def forecast_origin(
         switching = _SWITCHING.switching_spread(history, times, cfg.horizon, frame.bucket)
         scale = np.maximum(scale, switching[:, None])
     scale = np.maximum(scale, 1e-9)
-    return OriginForecast(origin, [frame.ids[r] for r in rows], median, scale, fc.model)
+    return OriginForecast(origin, [frame.ids[r] for r in rows], median, scale, fc.model, cfg.horizon)
 
 
 @dataclass
@@ -179,12 +199,64 @@ def score(
     index = {sid: i for i, sid in enumerate(frame.ids)}
     rows = np.array([index.get(sid, -1) for sid in forecast.ids])
     present = rows >= 0
-    for b in range(max(lo, forecast.origin), min(hi, forecast.origin + forecast.median.shape[1])):
+    for b in range(max(lo, forecast.origin), min(hi, forecast.origin + forecast.horizon)):
         col, step = b - frame.b0, b - forecast.origin
         observed = np.full(len(rows), np.nan)
         observed[present] = frame.values[rows[present], col]
         expected = forecast.median[:, step]
         yield b, (observed - expected) / forecast.scale[:, step], observed, expected
+
+
+def feed(
+    tracker: RunTracker,
+    frame: Frame,
+    forecast: OriginForecast,
+    previous: OriginForecast | None,
+    b: int,
+    z: np.ndarray,
+    observed: np.ndarray,
+    expected: np.ndarray,
+) -> Iterator[tuple[str, Run]]:
+    """Give the tracker bucket ``b`` as ``score`` yielded it, and yield each
+    anomaly that changes.
+
+    A run that began under the previous forecast and has not opened yet is
+    judged by that forecast until it opens or breaks. The new forecast was
+    made from history that already holds the run's first buckets, and a
+    forecaster that follows the recent level would call the rest of a shift
+    ordinary: one that began in the last ``min_buckets - 1`` buckets of an
+    hour would never be seen.
+    """
+    threshold = tracker.cfg.threshold
+    active = tracker.active()
+    for i in np.flatnonzero(np.abs(z) >= threshold):
+        active.add(forecast.ids[i])
+    position = {sid: i for i, sid in enumerate(forecast.ids)}
+    held: dict[str, tuple[float, float, float]] = {}
+    step = b - previous.origin if previous is not None else -1
+    if previous is not None and previous.origin + previous.horizon == forecast.origin:
+        pending = [r.series for r in tracker.runs.values() if not r.opened and r.start < forecast.origin]
+        if pending and step < previous.median.shape[1]:
+            before = {sid: i for i, sid in enumerate(previous.ids)}
+            row = {sid: i for i, sid in enumerate(frame.ids)}
+            for sid in pending:
+                if sid in before and sid in row:
+                    i = before[sid]
+                    seen = float(frame.values[row[sid], b - frame.b0])
+                    mid = float(previous.median[i, step])
+                    held[sid] = ((seen - mid) / float(previous.scale[i, step]), seen, mid)
+    for sid in active:
+        i = position.get(sid)
+        if sid in held:
+            values = held[sid]
+        elif i is not None:
+            values = (float(z[i]), float(observed[i]), float(expected[i]))
+        else:
+            # A series with no forecast this hour counts as quiet.
+            values = (float("nan"),) * 3
+        change = tracker.feed(sid, b, *values, forecast.model)
+        if change:
+            yield change
 
 
 class Detector:
@@ -200,6 +272,7 @@ class Detector:
         self.cfg = cfg
         self.tracker = RunTracker(cfg)
         self._forecast: OriginForecast | None = None
+        self._previous: OriginForecast | None = None
         self._lock = threading.Lock()
         # Called with the anomaly id when one opens. May be called from any thread.
         self.on_open: Callable[[int], None] | None = None
@@ -265,22 +338,14 @@ class Detector:
         frame = load_frame(self.events, end - cfg.history_buckets, end, cfg.bucket)
         for origin in range(start - start % cfg.horizon, end, cfg.horizon):
             if self._forecast is None or self._forecast.origin != origin:
+                self._previous = self._forecast
                 self._forecast = forecast_origin(frame, origin, self.forecaster, cfg)
             if self._forecast is None:
                 continue
             forecast = self._forecast
             for b, z, observed, expected in score(frame, forecast, start, end):
-                active = self.tracker.active()
-                for i in np.flatnonzero(np.abs(z) >= cfg.threshold):
-                    active.add(forecast.ids[i])
-                position = {sid: i for i, sid in enumerate(forecast.ids)}
-                for sid in active:
-                    i = position.get(sid)
-                    # A series with no forecast this hour counts as quiet.
-                    values = (z[i], observed[i], expected[i]) if i is not None else (np.nan,) * 3
-                    change = self.tracker.feed(sid, b, *map(float, values), forecast.model)
-                    if change:
-                        self._apply(*change)
+                for change in feed(self.tracker, frame, forecast, self._previous, b, z, observed, expected):
+                    self._apply(*change)
             self.status["series"] = len(forecast.ids)
             self.status["model"] = forecast.model
 
