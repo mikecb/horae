@@ -88,6 +88,7 @@ def _replay(args: argparse.Namespace) -> int:
     report = job["report"]
     if not args.list:
         report.pop("anomaly_list", None)
+        report.pop("fault_list", None)
     print(json.dumps(report, indent=2))
     return 0
 

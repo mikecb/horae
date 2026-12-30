@@ -396,7 +396,7 @@ def _alarmed(y, history, forecaster, horizon=12):
         np.array([0]),
     )
     fc = forecast_origin(frame, b0 + history, forecaster, DetectConfig(bucket=BUCKET, horizon=horizon))
-    z = (y[history : history + horizon] - fc.median[0]) / fc.scale[0]
+    z = (y[history : history + horizon] - fc.median[0, :horizon]) / fc.scale[0, :horizon]
     return int((np.abs(z) >= 4).sum()) >= 3
 
 
@@ -571,3 +571,123 @@ def test_worker_runs_series_through_timesfm_together(monkeypatch):
         assert http.get("/v1/health").json()["batch"] == 64
         body = {"histories": [[float(i) for i in range(40)]], "horizon": 3}
         assert http.post("/v1/forecast", json=body).json()["median"] == [[44.0, 44.0, 44.0]]
+
+
+class Follower:
+    """A learned forecaster as it behaves after a change of level: it expects
+    the level of the last two buckets, with an interval as wide as the noise."""
+
+    name = "follower-model"
+
+    def forecast(self, histories, times, horizon, bucket):
+        from horae.forecast.base import DECILE_SPAN, Forecast
+
+        level = histories[:, -2:].mean(axis=1, keepdims=True) * np.ones((1, horizon))
+        step = np.diff(histories, axis=1)
+        centre = np.nanmedian(step, axis=1, keepdims=True)
+        sigma = 1.4826 * np.nanmedian(np.abs(step - centre), axis=1, keepdims=True) / np.sqrt(2)
+        half = 0.5 * DECILE_SPAN * np.sqrt(1.5) * sigma * np.ones((1, horizon))
+        return Forecast(level, level - half, level + half, self.name)
+
+
+def _opened(values, cfg, lo, hi, carry=True):
+    """The (row, bucket) at which each anomaly starts when [lo, hi) is scored
+    as live detection scores it. Without ``carry`` each forecast judges alone."""
+    from horae.detect import feed, score
+
+    b0 = 1764547200 // BUCKET  # a Monday, 00:00 UTC, and the start of an hour
+    ids = [f"reading:sensor.s{i}" for i in range(len(values))]
+    frame = Frame(b0, BUCKET, ids, values, np.zeros(len(values), bool), np.zeros(len(values), int))
+    tracker, previous, out = RunTracker(cfg), None, []
+    for origin in range(b0 + lo - lo % cfg.horizon, b0 + hi, cfg.horizon):
+        forecast = forecast_origin(frame, origin, Follower(), cfg)
+        for b, z, observed, expected in score(frame, forecast, b0 + lo, b0 + hi):
+            changes = feed(tracker, frame, forecast, previous if carry else None, b, z, observed, expected)
+            out += [(ids.index(run.series), run.start - b0) for change, run in changes if change == "open"]
+        previous = forecast
+    return out
+
+
+def test_a_shift_just_before_a_new_forecast_is_still_found():
+    """A forecast made from history that already holds a shift's first buckets
+    follows it, so a shift beginning in the last two buckets of an hour used
+    to be called ordinary by the next forecast before it had run for three.
+    Measured here: found in 28 of 80 series without the carry-over, 80 of 80
+    with it, and every other position in the hour is unchanged."""
+    cfg, history, series = DetectConfig(bucket=BUCKET), 2 * 288, 40
+    rng = np.random.default_rng(0)
+    found = {True: {}, False: {}}
+    for carry in (True, False):
+        for position in range(cfg.horizon):
+            values = rng.normal(20, 0.1, (series, history + 48))
+            start = history + position
+            values[:, start : start + 12] += 1.0  # ten standard deviations
+            opened = _opened(values, cfg, history, history + 36, carry)
+            found[carry][position] = len({row for row, at in opened if start <= at < start + 12})
+    assert all(n == series for n in found[True].values())
+    assert all(found[False][position] == series for position in range(10))
+    assert found[False][10] + found[False][11] < series  # the blind spot this closes
+
+
+def test_the_carry_over_raises_no_more_false_alarms():
+    """False-positive rate, on 300 series of plain noise over 7 days. At the
+    threshold in use (4) there are none either way. At 2, where noise alone
+    opens anomalies, the rate is 0.193 per series-day with the carry-over and
+    0.198 without: a run is judged by one forecast, not given a second chance."""
+    history, days = 2 * 288, 7
+    values = np.random.default_rng(1).normal(20, 0.1, (300, history + days * 288))
+    hi = values.shape[1]
+    assert _opened(values.copy(), DetectConfig(bucket=BUCKET), history, hi) == []
+    loose = DetectConfig(bucket=BUCKET, threshold=2.0)
+    with_carry = len(_opened(values.copy(), loose, history, hi))
+    without = len(_opened(values.copy(), loose, history, hi, carry=False))
+    assert 0 < with_carry <= without
+    assert with_carry / (300 * days) < 0.25
+
+
+def test_injected_faults_go_only_where_detection_can_see_them(stores):
+    events, meta = stores
+    n = DAYS * 288
+    fill(events, entities=("sensor.a",))
+    # Reports for four days, is silent for five, and comes back for the last.
+    gappy = temperature(n, seed=1)
+    add(events, "sensor.gappy", 0, gappy[: 4 * 288])
+    add(events, "sensor.gappy", 9 * 288, gappy[9 * 288 :])
+    # Appears half a day before the end: not scored until it has a day of history.
+    add(events, "sensor.young", n - 144, temperature(144, seed=2))
+    add(events, "sensor.flat", 0, np.full(n, 5.0))
+    # A log line seen a few times a day: most buckets hold none.
+    rng = np.random.default_rng(3)
+    lines = [
+        row(T0 + timedelta(seconds=BUCKET * int(b) + 5), message="m", template_id=1)
+        for b in rng.choice(n, 60, replace=False)
+    ]
+    events.insert(lines, dedupe=False)
+
+    report = run_replay(
+        events,
+        meta,
+        SeasonalBaseline(),
+        CFG,
+        since=T0 + timedelta(days=4),
+        until=NOW,
+        inject=Injection(per_series=3, magnitude=5.0, duration=12, seed=0),
+    )
+    inj, faults = report["injection"], report["fault_list"]
+    assert inj["faults"] == len(faults)
+    assert inj["series_without_faults"] == {"flat": 1, "nowhere_to_put_one": 1}
+    by_series: dict[str, list] = {}
+    for f in faults:
+        by_series.setdefault(f["series"], []).append(f)
+    assert "reading:sensor.flat" not in by_series and "reading:sensor.young" not in by_series
+    # No fault falls in the silence, past the six hours a reading is carried forward.
+    silent_from = T0 + timedelta(days=4, hours=6)
+    for f in by_series["reading:sensor.gappy"]:
+        start = datetime.fromisoformat(f["start_time"])
+        assert not silent_from - timedelta(hours=1) <= start < T0 + timedelta(days=9)
+    # A count that is mostly zero gets a burst the Poisson floor cannot hide.
+    assert all(f["shift"] == 5.0 for f in by_series["template:1"])
+    assert inj["by_kind"]["count"]["recall"] == 1.0
+    assert inj["by_kind"]["reading"]["faults"] + inj["by_kind"]["count"]["faults"] == inj["faults"]
+    assert inj["recall"] >= 0.9
+    assert {"bucket_of_hour", "detected", "delay_seconds"} <= set(faults[0])

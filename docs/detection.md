@@ -20,6 +20,12 @@ Things to know:
   has never reached still is. This holds whichever forecaster is used: TimesFM's own
   interval is narrow at whichever level such a series is on, so for a series that
   often jumps by far more than its usual change, it is widened to the baseline's.
+- Each forecast is made a little past its hour, and an excursion that has begun but
+  not yet run for three buckets when the next forecast takes over is judged to its
+  opening by the forecast it began under. The next one is made from history that
+  already holds the excursion's first buckets, so a forecaster that follows the
+  recent level would call the rest ordinary, and a shift beginning in the last two
+  buckets of an hour would go unseen.
 - A persistent shift is absorbed into the baseline's expectation after a few hours,
   so a long-running fault shows as an anomaly that closes, not one that stays open.
 - Every series is judged as an envelope, whatever it is. An anomaly carries the
@@ -46,6 +52,30 @@ were found, how quickly, and how many other anomalies were raised. Use it to com
 forecasters (`--forecaster baseline` against `--forecaster timesfm`) and thresholds
 before changing live settings. `--record` stores what a replay finds, marked as
 replay so it is kept apart from live anomalies.
+
+An injected fault is a shift held for `--duration` buckets. So that a miss says
+something about detection, a fault is only put where detection could see it:
+
+- **On data, in a scored hour.** Every bucket of the fault holds data (a shift added
+  to a gap vanishes), and the series already has the day of history it needs to be
+  scored.
+- **Sized against detection's own floor.** `--magnitude` is in spreads of the series:
+  its robust spread over the replayed range, and never less than the spread detection
+  gives it (Poisson noise for a count, the sensor's resolution for a reading, and the
+  spread its switches need for a reading that moves between levels). A log line
+  that is rare therefore gets a burst of several lines, not one.
+- **Not on a reading that never changes.** Nothing says what size of shift would be a
+  fault there.
+
+The report's `injection` gives the recall overall and `by_kind` (counts and
+readings), and `series_without_faults` says how many series got none and why
+(`flat`, `nowhere_to_put_one`). With `--list`, `fault_list` has one entry per fault:
+its series, start, shift, where in the forecast's hour it began (`bucket_of_hour`),
+whether it was found, and how soon.
+
+A replay runs inside the running Horae and shares its memory and its forecast
+server with live detection. Start with a week, or a `--series` glob, on a small
+machine.
 
 ## Forecast server
 

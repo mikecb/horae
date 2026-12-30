@@ -232,7 +232,9 @@ class SeriesData(BaseModel):
 class InjectionSpec(BaseModel):
     per_series: int = Field(default=3, ge=1, le=100, description="Faults added to each series.")
     magnitude: float = Field(
-        default=5.0, gt=0, description="Shift, in robust standard deviations of the series."
+        default=5.0,
+        gt=0,
+        description="Shift, in spreads of the series: its robust spread, or detection's floor if larger.",
     )
     duration: int = Field(default=12, ge=1, description="Length of each fault, in buckets.")
     seed: int = 0
