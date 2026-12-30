@@ -25,7 +25,7 @@ for it, and a short message:
 |---|---|---|
 | `system.confirmed`, `system.retired` | `system sys_… confirmed in Nomos` | `nomos:sys_…` |
 | `system.owner_changed`, `system.attribute_changed`, `system.composition_changed`, `system.operator_evidence_changed` | what changed | `nomos:sys_…` |
-| `asset.added`, `asset.removed` | `laptop joined sys_…` | the Horae entity with the same `mac` attribute, else `nomos:sys_…` |
+| `asset.added`, `asset.removed` | `laptop joined sys_…` | the Horae entity with the same `mac` attribute (the device, where several share it), else `nomos:sys_…` |
 | anything else | the type and the system | `nomos:sys_…` |
 
 Each event's attributes carry `nomos_event`, `nomos_type`, `nomos_system`, and for an
@@ -54,7 +54,9 @@ One relation per relationship in Nomos's `structure` feed, with `source` `nomos`
 | a relationship that has ended | the relation is deleted |
 
 Each end is the Horae entity that carries the same `mac` attribute, where there is
-one; that entity is left as its own connector declared it. Any other end is declared
+one; that entity is left as its own connector declared it. A device's sensors often
+carry its MAC as well, so where several entities share one, the device is the one
+used. Any other end is declared
 as an entity of this connector's, `nomos:<item>`, with the item's class as its kind,
 its label as its name, and `nomos_item`, `nomos_type`, `mac` and `nomos_system` in its
 attributes. So a Home Assistant device and the switch Nomos says it connects through

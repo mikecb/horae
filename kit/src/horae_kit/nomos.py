@@ -259,22 +259,27 @@ def to_topology(
 
 async def macs(horae: HoraeClient) -> dict[str, str]:
     """{MAC: Horae entity} for every entity that carries a `mac` attribute.
-    Empty when the token may not read entities."""
-    out: dict[str, str] = {}
+    A device's sensors carry its MAC too, so where several entities share
+    one, the device is the one named. Empty when the token may not read
+    entities."""
+    found: dict[str, tuple[bool, str]] = {}
     offset = 0
     while True:
         try:
             page = await horae.get("/v1/entities", limit=1000, offset=offset)
         except HoraeError as e:
             if e.status == 403:
-                return out
+                return {}
             raise
         for e in page:
             mac = (e.get("attributes") or {}).get("mac")
             if isinstance(mac, str) and mac:
-                out.setdefault(mac.lower(), e["id"])
+                # A device before anything else, then the lowest id, so the
+                # answer does not depend on the order entities come in.
+                rank = (e.get("kind") not in ("device", "host"), e["id"])
+                found[mac.lower()] = min(found.get(mac.lower(), rank), rank)
         if len(page) < 1000:
-            return out
+            return {mac: id_ for mac, (_, id_) in found.items()}
         offset += 1000
 
 

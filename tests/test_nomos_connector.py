@@ -218,8 +218,12 @@ def test_the_follower_declares_structure_and_takes_away_what_ends(tmp_path):
 
     async def run(base):
         async with HoraeClient(base, "connector-token") as horae, HoraeClient(base, "owner-token") as me:
-            await me.entities([{"id": "device.hub", "kind": "device", "source": "ha",
-                                "attributes": {"mac": "aa:bb:cc:00:11:22"}}])  # fmt: skip
+            # A device's sensors carry its MAC too: the device is the one meant.
+            await me.entities(
+                [{"id": id_, "kind": kind, "source": "ha", "attributes": {"mac": "aa:bb:cc:00:11:22"}}
+                 for id_, kind in (("a.sensor", "sensor"), ("device.hub", "device"),
+                                   ("binary_sensor.hub_door", "opening"))]
+            )  # fmt: skip
             follower = Follower(horae, "http://nomos", lambda: "nomos-token", state, http=http)
             # A Nomos that does not grant the feed is said so, and nothing is kept.
             with pytest.raises(NotGranted):
