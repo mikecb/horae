@@ -1,4 +1,5 @@
-"""The Nomos connector: Nomos's inventory changes, sent to Horae as change events."""
+"""The Nomos connector: Nomos's inventory changes, sent to Horae as change
+events, and its structure, declared as entities and relations."""
 
 import asyncio
 import json
@@ -9,7 +10,7 @@ import pytest
 
 from conftest import make_settings
 from horae_kit import HoraeClient
-from horae_kit.nomos import Follower, NomosError, fetch, to_events
+from horae_kit.nomos import Follower, NomosError, NotGranted, fetch, to_events, to_topology
 from test_connectors import serving
 
 NOW = datetime.now(UTC).replace(microsecond=0)
@@ -42,9 +43,27 @@ class Nomos:
         self.seen: list[str] = []
         self.page = 10_000
 
+    structure: list[dict] | None = None  # None: this Nomos grants no structure feed
+
+    def structure_feed(self, request: httpx.Request) -> httpx.Response:
+        if self.structure is None:
+            return httpx.Response(403)
+        after = int(request.url.params.get("after", 0))
+        if request.url.path.endswith("/snapshot"):
+            latest = {json.dumps(x["key"]): x for x in self.structure}
+            lines = sorted(latest.values(), key=lambda x: int(x["cursor"]))
+        else:
+            lines = [x for x in self.structure if int(x["cursor"]) > after]
+        last = max([after, *(int(x["cursor"]) for x in self.structure)])
+        tail = {"feed": "structure", "v": 1, "trailer": True, "cursor": str(last),
+                "count": len(lines), "more": False}  # fmt: skip
+        return httpx.Response(200, text="".join(json.dumps(x) + "\n" for x in [*lines, tail]))
+
     def __call__(self, request: httpx.Request) -> httpx.Response:
         if request.headers.get("authorization") != "Bearer nomos-token":
             return httpx.Response(401)
+        if "/structure/" in request.url.path:
+            return self.structure_feed(request)
         self.seen.append(f"{request.url.path}?{request.url.query.decode()}")
         if request.url.path.endswith("/snapshot"):
             lines = [*self.snapshot, trailer(5, len(self.snapshot))]
@@ -55,6 +74,52 @@ class Nomos:
             last = int(lines[-1]["cursor"]) if lines else after
             lines.append(trailer(last, len(lines)) | {"more": len(rest) > len(lines)})
         return httpx.Response(200, text="".join(json.dumps(x) + "\n" for x in lines))
+
+
+HUB = {"item": "unifi:client:default/aa:bb:cc:00:11:22", "class": "Host", "type": "unifi_client",
+       "label": "hub", "mac": "AA:BB:CC:00:11:22", "systems": ["sys_01JE6Z3K8Q"]}  # fmt: skip
+SWITCH = {"item": "unifi:device:default/aa:bb:cc:00:99:01", "class": "Host", "type": "unifi_device",
+          "label": "switch", "mac": "aa:bb:cc:00:99:01", "systems": []}  # fmt: skip
+UPLINK = SWITCH | {"item": "unifi:device:default/aa:bb:cc:00:99:02", "label": "core", "mac": None}
+
+
+def edge(cursor, subject, verb, object_, *, rests_on="object", op="upsert"):
+    at = NOW.isoformat().replace("+00:00", "Z")
+    return {"feed": "structure", "v": 1, "cursor": str(cursor), "op": op,
+            "recorded_at": at, "effective_at": at,
+            "key": {"subject": subject["item"], "verb": verb, "object": object_["item"]},
+            "record": {"verb": verb, "rests_on": rests_on, "subject": subject, "object": object_,
+                       "sources": ["unifi"], "since": at,
+                       "ended": at if op == "retire" else None}}  # fmt: skip
+
+
+def test_structure_becomes_entities_and_relations():
+    lines = [
+        edge(1, HUB, "connects_to", SWITCH),
+        edge(2, SWITCH, "connects_to", UPLINK, rests_on=None),  # peers: neither rests on the other
+        edge(3, UPLINK, "contains", SWITCH, rests_on="subject"),
+        edge(4, SWITCH, "part_of", UPLINK, op="retire"),
+        {"feed": "structure", "v": 1, "trailer": True, "cursor": "4", "count": 4},
+    ]
+    entities, relations, cursor = to_topology(
+        lines, entity_for=lambda end: "device.hub" if end["label"] == "hub" else None
+    )
+    switch, core = f"nomos:{SWITCH['item']}", f"nomos:{UPLINK['item']}"
+    assert cursor == "4"
+    # The hub is Horae's own entity and is not declared again.
+    assert {e["id"]: (e["kind"], e["name"], e["source"]) for e in entities} == {
+        switch: ("host", "switch", "nomos"), core: ("host", "core", "nomos"),
+    }  # fmt: skip
+    assert entities[0]["attributes"] == {"nomos_item": SWITCH["item"], "nomos_type": "unifi_device",
+                                         "mac": "aa:bb:cc:00:99:01"}  # fmt: skip
+    assert list(relations.values()) == [
+        ["device.hub", "connects_to", switch],
+        [switch, "peer_of", core],
+        [core, "contains", switch],
+        None,
+    ]
+    with pytest.raises(NomosError):
+        to_topology([edge(1, HUB, "connects_to", SWITCH) | {"key": {"event": "evt_1"}}])
 
 
 def test_events_name_the_device_by_its_mac_or_else_the_system():
@@ -138,6 +203,68 @@ def test_the_follower_sends_history_then_changes_and_keeps_its_place(tmp_path):
             # The device Horae knows by its MAC is what the change is about.
             assert by_event["evt_0007"]["entity"] == "device_tracker.laptop"
             assert by_event["evt_0008"]["entity"] == "nomos:sys_01JE6Z3K8Q"
+
+    with serving(settings) as base:
+        asyncio.run(run(base))
+
+
+def test_the_follower_declares_structure_and_takes_away_what_ends(tmp_path):
+    tokens = frozenset({"nomos:connector-token", "me:owner-token"})
+    settings = make_settings(tmp_path, tokens=tokens)
+    nomos = Nomos()
+    http = httpx.Client(transport=httpx.MockTransport(nomos))
+    state = tmp_path / "horae-nomos.json"
+    switch, core = f"nomos:{SWITCH['item']}", f"nomos:{UPLINK['item']}"
+
+    async def run(base):
+        async with HoraeClient(base, "connector-token") as horae, HoraeClient(base, "owner-token") as me:
+            await me.entities([{"id": "device.hub", "kind": "device", "source": "ha",
+                                "attributes": {"mac": "aa:bb:cc:00:11:22"}}])  # fmt: skip
+            follower = Follower(horae, "http://nomos", lambda: "nomos-token", state, http=http)
+            # A Nomos that does not grant the feed is said so, and nothing is kept.
+            with pytest.raises(NotGranted):
+                await follower.structure()
+            await follower.once()
+
+            nomos.structure = [edge(11, HUB, "connects_to", SWITCH), edge(12, SWITCH, "connects_to", UPLINK)]
+            first = await follower.structure()
+            assert first == {"read": "snapshot", "declared": 2, "removed": 0, "cursor": "12"}
+
+            async def relations():
+                rows = await me.get("/v1/relations", limit=100)
+                return {(r["subject"], r["predicate"], r["object"], r["source"]) for r in rows}
+
+            # The hub is the entity Horae already has, by its MAC; it is left as it was.
+            assert await relations() == {
+                ("device.hub", "connects_to", switch, "nomos"),
+                (switch, "connects_to", core, "nomos"),
+            }
+            assert (await me.get("/v1/entities/device.hub"))["source"] == "ha"
+            assert (await me.get(f"/v1/entities/{switch}"))["name"] == "switch"
+            # The cursor of the changes is kept beside it, untouched.
+            kept = json.loads(state.read_text())
+            assert kept["cursor"] == "5" and kept["structure_cursor"] == "12"
+
+            # The hub moves to the core switch: one relation ends and one begins.
+            nomos.structure += [
+                edge(13, HUB, "connects_to", SWITCH, op="retire"),
+                edge(14, HUB, "connects_to", UPLINK),
+            ]
+            second = await follower.structure()
+            assert second == {"read": "changes", "declared": 1, "removed": 1, "cursor": "14"}
+            assert await relations() == {
+                ("device.hub", "connects_to", core, "nomos"),
+                (switch, "connects_to", core, "nomos"),
+            }
+            again = await follower.structure()
+            assert again == {"read": "changes", "declared": 0, "removed": 0, "cursor": "14"}
+            # Horae reads it as what the hub rests on.
+            from horae.group import Structure
+
+            structure = Structure.build(
+                await me.get("/v1/entities", limit=100), await me.get("/v1/relations", limit=100)
+            )
+            assert core in structure.over("reading:device.hub")
 
     with serving(settings) as base:
         asyncio.run(run(base))

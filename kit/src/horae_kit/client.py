@@ -55,7 +55,8 @@ class HoraeClient:
             except ValueError:
                 detail = response.text
             raise HoraeError(f"{method} {path}: {response.status_code} {detail}", response.status_code)
-        return response.json()
+        # A delete answers with nothing.
+        return response.json() if response.content else None
 
     async def get(self, path: str, **params: Any) -> Any:
         return await self.request("GET", path, params={k: v for k, v in params.items() if v is not None})

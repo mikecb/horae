@@ -18,7 +18,7 @@ declared:
 | Part | From |
 |---|---|
 | The device, the room, the thing that collects it, and so on upward | The [relations](connectors/README.md#declaring-entities) connectors send, followed by what each predicate means |
-| `source:<name>` | The connector that sends the entity's readings, where the site has more than one |
+| `source:<name>` | The connector that sends the entity's readings. One that sends nine in ten of the site's series is the site, and is not named |
 | `site` | Everything |
 
 Anomalies that begin within thirty minutes of each other are looked at together. For
@@ -88,9 +88,12 @@ is 1,722 questions in place of 2,132. It took half a second.
 - A group on an integration says the signals arrive the same way, which is a cause
   when the integration or the service behind it fails, and only a label otherwise.
 
-- It knows only the structure it was told. Today that is what the Home Assistant
-  connector declares: devices, rooms and integrations. It has nothing from Nomos, so
-  it cannot name a shared host, network path or supplier ([design](../design.md), 4.10).
+- It knows only the structure it was told. The Home Assistant connector declares
+  devices, rooms and integrations. The [Nomos connector](connectors/nomos.md)
+  declares what Nomos's structure feed says a device runs on, connects through or
+  depends on, and joins it to Home Assistant's devices by MAC address. That has not
+  been run against a live Nomos, so on the first deployment the structure is still
+  Home Assistant's alone.
 - A part needs three series beginning an anomaly together. A device with two sensors
   never forms a group of its own.
 - The record it judges by includes earlier bursts, which makes a series look busier
@@ -103,5 +106,5 @@ is 1,722 questions in place of 2,132. It took half a second.
 ## Not built yet
 
 Opening one question for a group in place of one for each anomaly, giving a cause on
-the group's part a larger prior, grouping silences, structure read from Nomos, and
-tying a signal to a Nomos item.
+the group's part a larger prior, grouping silences, and tying a signal that has no
+MAC address to a Nomos item.

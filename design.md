@@ -853,7 +853,8 @@ and never sets it, so it adds no statistical method of its own.
 together under one part of the structure as one event on that part
 ([grouping](docs/grouping.md)). The parts over a series are what connectors'
 relations say it rests on, read by what each predicate means, then the connector
-that sends it, then the site. Anomalies beginning within thirty minutes are judged
+that sends it, then the site; a connector that sends nine in ten of the site's
+series is the site, and is not named. Anomalies beginning within thirty minutes are judged
 at every part with three or more series among them: the chance of that many, were
 each series acting alone at its own rate and its own habit at that hour, must be
 under one in a million, and the group goes to the part where that chance is least.
@@ -866,12 +867,15 @@ them on a device, which would leave 1,722 questions in place of 2,132; a car and
 download client, which move several signals whenever they are used, account for 12
 of the groups. What is not built is most of the step:
 
-- *Structure from Nomos.* Nomos publishes no feed of items and relationships
-  (its `FEEDS.md` lists five, and "no others"), and no entity on the first
-  deployment carries a Nomos system. The structure Horae holds there is what Home
-  Assistant declares: 3,085 relations of device, room and integration, three deep,
-  with no host, network path or supplier in it. Until Nomos publishes structure,
-  "common ancestor" can only mean those.
+- *Structure from Nomos.* Built on both sides on 2026-12-30 and not yet run
+  together. Nomos publishes a `structure` feed (its FEEDS 6b): one line per
+  relationship, saying which end rests on the other. The Nomos connector reads
+  it and declares each as a relation, joined to the entities Horae has by MAC
+  address, and as entities of its own (`nomos:<item>`) otherwise
+  ([Nomos connector](docs/connectors/nomos.md)). On the first deployment the
+  structure is still Home Assistant's: 3,085 relations of device, room and
+  integration, three deep. A signal reaches a Nomos item only through a device
+  with a MAC address.
 - *One question for a group.* Each anomaly still opens its own. The report says how
   many questions there would be.
 - *Priors from paths.* A candidate cause is still weighted by how many relations

@@ -76,9 +76,6 @@ def test_structure_follows_relations_by_what_they_mean():
     assert structure.over("reading:tank") == {"pump", "panel", "room", "source:s", SITE}
     assert structure.over("reading:twin") == {"source:s", SITE}
     assert structure.over("template:7") == {SITE} and structure.unread == 1
-    # One connector is the whole site, and is not a part of its own.
-    alone = Structure.build(entities[:-1], relations)
-    assert alone.over("reading:twin") == {SITE} and alone.over("reading:pump") == {"panel", "room", SITE}
 
 
 def test_bursts_are_found_on_the_part_that_accounts_for_them():
@@ -188,3 +185,22 @@ def test_groups_are_reported_and_nothing_is_opened(tmp_path):
         assert c.get(f"/v1/groups?since={day_before}&until={earlier}").status_code == 422
         # It reports only: no question was opened.
         assert c.get("/v1/rival-sets").json() == []
+
+
+def test_a_connector_that_sends_nearly_everything_is_the_site():
+    """One connector sends every reading and another only declares structure.
+    A burst across the first is the site's, and is not named for the connector."""
+    entities = ENTITIES + [{"id": "nomos:switch", "kind": "host", "source": "nomos"}]
+    structure = Structure.build(entities, RELATIONS)
+    assert "source:ha" in structure.over(SERIES[0])
+    rng = np.random.default_rng(9)
+    anomalies = background(rng)
+    at = T0 + timedelta(days=20, hours=3)
+    for j, series in enumerate(rng.choice(SERIES, 60, replace=False)):
+        start = at + timedelta(seconds=float(rng.uniform(0, 900)))
+        anomalies.append({"id": 10**6 + j, "series": str(series), "start_time": start.isoformat()})
+    found = find_groups(
+        anomalies, structure, SERIES, since=T0, until=T0 + timedelta(days=DAYS), history_since=T0
+    )
+    (group,) = [g for g in found if any(a["id"] >= 10**6 for a in g["anomalies"])]
+    assert group["part"] == SITE

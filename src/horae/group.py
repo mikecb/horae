@@ -24,6 +24,7 @@ MIN_SERIES = 3  # fewer than this is a pair, which chance makes too often to nam
 # How unlikely a burst must be, were every series acting alone. It is tested at
 # every part of the structure and every window, a few thousand times a day.
 ALPHA = 1e-6
+WHOLE = 0.9  # a part holding this share of the site's series is the site
 MAX_DEPTH = 6  # relations followed upward from an entity
 
 # Which end of a relation the other rests on. A predicate in neither set says
@@ -74,9 +75,6 @@ class Structure:
             else:
                 unread += 1
         above: dict[str, frozenset[str]] = {}
-        entities = list(entities)
-        # With one connector, what it sends is the site, and is not named twice.
-        several = len({e.get("source") for e in entities if e.get("source")}) > 1
         for e in entities:
             found: set[str] = set()
             frontier = {e["id"]}
@@ -86,7 +84,7 @@ class Structure:
                     break
                 found |= frontier
             # Whatever sends an entity's readings is something all of them share.
-            if several and e.get("source"):
+            if e.get("source"):
                 found.add(f"source:{e['source']}")
             above[e["id"]] = frozenset(found)
         return cls(above, unread)
@@ -146,6 +144,13 @@ def find_groups(
         for part in parts:
             usual[part] = usual.get(part, 0.0) + rate[s]
             size[part] = size.get(part, 0) + 1
+    # A part that holds nearly every series is the site under another name:
+    # the one connector that sends almost everything, above all.
+    whole = {p for p, n in size.items() if p != SITE and n >= WHOLE * size[SITE]}
+    if whole:
+        over = {s: parts - whole for s, parts in over.items()}
+        for part in whole:
+            del usual[part], size[part]
 
     def expected_at(t: datetime) -> dict[str, float]:
         """What each part expects in the window opening at ``t``."""
