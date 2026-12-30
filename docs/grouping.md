@@ -18,7 +18,7 @@ declared:
 | Part | From |
 |---|---|
 | The device, the room, the thing that collects it, and so on upward | The [relations](connectors/README.md#declaring-entities) connectors send, followed by what each predicate means |
-| `source:<name>` | The connector that sends the entity's readings |
+| `source:<name>` | The connector that sends the entity's readings, where the site has more than one |
 | `site` | Everything |
 
 Anomalies that begin within thirty minutes of each other are looked at together. For
@@ -73,7 +73,20 @@ integrations, opening about 100 anomalies a day between them by themselves:
 | A burst planted under a device (5 of 5 series), a room (12 of 25), an integration (20 of 50) and the site (60 of 300) | 196 of 200 found as one group on the part it was planted under |
 | Groups found when every series acts alone | None in 560 days |
 
+On the first deployment's own record (2,132 anomalies over two weeks, read
+2026-12-30, with the structure Home Assistant declares) it put 441 of them into 31
+groups: 16 on a device, 9 on an integration, 2 on a room and 4 across the site. That
+is 1,722 questions in place of 2,132. It took half a second.
+
 ## Limits
+
+- Things that move several signals when they are used look like groups. On the first
+  deployment a car and a download client each formed six: driving and downloading,
+  at no fixed hour. They are one event each, and not a fault.
+- An event wider than any one part can come out as two groups side by side, each
+  counting the other in `others_at_the_time`.
+- A group on an integration says the signals arrive the same way, which is a cause
+  when the integration or the service behind it fails, and only a label otherwise.
 
 - It knows only the structure it was told. Today that is what the Home Assistant
   connector declares: devices, rooms and integrations. It has nothing from Nomos, so

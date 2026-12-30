@@ -74,6 +74,9 @@ class Structure:
             else:
                 unread += 1
         above: dict[str, frozenset[str]] = {}
+        entities = list(entities)
+        # With one connector, what it sends is the site, and is not named twice.
+        several = len({e.get("source") for e in entities if e.get("source")}) > 1
         for e in entities:
             found: set[str] = set()
             frontier = {e["id"]}
@@ -83,7 +86,7 @@ class Structure:
                     break
                 found |= frontier
             # Whatever sends an entity's readings is something all of them share.
-            if e.get("source"):
+            if several and e.get("source"):
                 found.add(f"source:{e['source']}")
             above[e["id"]] = frozenset(found)
         return cls(above, unread)

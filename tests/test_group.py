@@ -63,6 +63,7 @@ def test_poisson_tail():
 
 def test_structure_follows_relations_by_what_they_mean():
     entities = [{"id": i, "source": "s"} for i in ("pump", "panel", "room", "tank", "twin")]
+    entities.append({"id": "meter", "source": "other"})
     relations = [
         {"subject": "pump", "predicate": "part_of", "object": "panel"},
         {"subject": "panel", "predicate": "located_in", "object": "room"},
@@ -75,6 +76,9 @@ def test_structure_follows_relations_by_what_they_mean():
     assert structure.over("reading:tank") == {"pump", "panel", "room", "source:s", SITE}
     assert structure.over("reading:twin") == {"source:s", SITE}
     assert structure.over("template:7") == {SITE} and structure.unread == 1
+    # One connector is the whole site, and is not a part of its own.
+    alone = Structure.build(entities[:-1], relations)
+    assert alone.over("reading:twin") == {SITE} and alone.over("reading:pump") == {"panel", "room", SITE}
 
 
 def test_bursts_are_found_on_the_part_that_accounts_for_them():

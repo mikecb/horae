@@ -860,8 +860,11 @@ under one in a million, and the group goes to the part where that chance is leas
 `GET /v1/groups` works it out when asked and keeps nothing. Measured on a synthetic
 estate of 300 series opening about 100 anomalies a day: 196 of 200 planted bursts
 found whole on the part they were planted under (a device, a room, an integration,
-the site), and no group in 560 days of series acting alone. What is not built is
-most of the step:
+the site), and no group in 560 days of series acting alone. On the first
+deployment's record (2,132 anomalies in two weeks) it put 441 into 31 groups, 16 of
+them on a device, which would leave 1,722 questions in place of 2,132; a car and a
+download client, which move several signals whenever they are used, account for 12
+of the groups. What is not built is most of the step:
 
 - *Structure from Nomos.* Nomos publishes no feed of items and relationships
   (its `FEEDS.md` lists five, and "no others"), and no entity on the first
