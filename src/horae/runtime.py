@@ -509,12 +509,29 @@ class Runtime:
         except Exception:
             log.exception("handling a suggestion for rival set %d failed", set_id)
 
+    async def retest(self) -> int:
+        """Re-test every open set that is still taking in new data, one set
+        to a turn of the write thread. A test reads weeks of history and
+        there are hundreds of sets; taken in one turn they held up every
+        event that arrived meanwhile, for minutes. Taken one at a time,
+        ingest waits for one set at most."""
+        done = 0
+        for set_id in await asyncio.to_thread(self.beliefs.open_sets):
+            try:
+                await self.write(self.beliefs.evaluate, set_id)
+                done += 1
+            except (ValueError, KeyError):
+                pass  # nothing to test yet, or the set went while this ran
+            except Exception:
+                log.exception("re-testing rival set %d failed", set_id)
+        return done
+
     async def _believe_loop(self) -> None:
         """Re-test open rival sets as new data arrives."""
         while True:
             await asyncio.sleep(3600)
             try:
-                await self.write(self.beliefs.evaluate_open)
+                await self.retest()
                 ended = await self.settle()
                 if len(ended) > 1:
                     log.info("settling (%s): %s", self.settler.mode, ended)

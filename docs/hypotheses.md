@@ -20,7 +20,8 @@ curl -H "Authorization: Bearer $HORAE_TOKENS" -H 'Content-Type: application/json
 ```
 
 The reply gives each rival a probability, most likely first, with the evidence
-behind it. Open sets are re-tested every hour as data arrives.
+behind it. Open sets are re-tested every hour as data arrives,
+one at a time, so that events arriving meanwhile wait for one set and not for all of them.
 
 Effects and conditions are built from the same signals:
 

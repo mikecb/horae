@@ -444,16 +444,21 @@ class Beliefs:
             }
         )
 
+    def open_sets(self) -> list[int]:
+        """The open sets that are still taking in new data."""
+        return [rs["id"] for rs in self.meta.list_rival_sets(status="open") if rs["until"] is None]
+
     def evaluate_open(self, now: datetime | None = None) -> int:
-        """Re-test every open set that is still taking in new data."""
+        """Re-test every open set that is still taking in new data. All of
+        them in one go: the runtime re-tests them one at a time instead
+        (`Runtime.retest`), so that nothing else waits for the whole pass."""
         done = 0
-        for rs in self.meta.list_rival_sets(status="open"):
-            if rs["until"] is None:
-                try:
-                    self.evaluate(rs["id"], now)
-                    done += 1
-                except ValueError:
-                    pass  # nothing to test yet
+        for set_id in self.open_sets():
+            try:
+                self.evaluate(set_id, now)
+                done += 1
+            except ValueError:
+                pass  # nothing to test yet
         return done
 
 
