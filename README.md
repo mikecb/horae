@@ -116,6 +116,7 @@ first; [the connector guide](docs/connectors/README.md) says how to build anothe
 | [Placing](docs/placing.md) | What each signal is and how it should behave: roles from packs, from the shape of its history, or from a person |
 | [Rates](docs/rates.md) | Drains and fills judged on how fast they move, and when each reaches its limit |
 | [Heartbeats](docs/heartbeats.md) | Signals that have gone quiet for longer than their own history of gaps makes ordinary |
+| [Grouping](docs/grouping.md) | Anomalies that began together under one part of the system, reported as one event on that part |
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
 | [Settling](docs/settling.md) | How a question ends: explained, expected, coincidence or unanswerable |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
@@ -144,9 +145,10 @@ Everything in the list above is built and tested, with these caveats:
   go wrong next. The [design](design.md) says why (2.1) and what is proposed in their
   place (4.10).
 - Of that proposal, [placing](docs/placing.md), [rates](docs/rates.md),
-  [heartbeats](docs/heartbeats.md) and [settling](docs/settling.md) are built.
-  Placing changes nothing until `HORAE_PLACING=on`, settling nothing until
-  `HORAE_SETTLING=on`, and rates and heartbeats only report.
+  [heartbeats](docs/heartbeats.md), [settling](docs/settling.md) and
+  [grouping](docs/grouping.md) are built. Placing changes nothing until
+  `HORAE_PLACING=on`, settling nothing until `HORAE_SETTLING=on`, and rates,
+  heartbeats and grouping only report.
 
 ## Develop
 

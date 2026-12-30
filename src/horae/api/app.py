@@ -46,6 +46,7 @@ from horae.models import (
     Event,
     EventBatch,
     EventPage,
+    Grouping,
     Heartbeat,
     IngestResult,
     Kind,
@@ -577,6 +578,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         come first, longest silent at the top. Series placed as "none" are
         left out. It is a report: it opens no anomaly."""
         return rt.meta.list_heartbeats(status=status_, limit=limit)
+
+    @v1.get("/groups", response_model=Grouping, tags=["place"])
+    def get_groups(
+        rt: Rt,
+        since: Annotated[datetime | None, Query(description="Defaults to a day before until.")] = None,
+        until: Annotated[datetime | None, Query(description="Defaults to now.")] = None,
+    ) -> dict[str, Any]:
+        """Anomalies that began together under one part of the structure: a
+        device, a room, whatever collects them, one connector, or the whole
+        site. A group is named for the smallest part that accounts for the
+        burst, with how many series began an anomaly, how many their own
+        records make likely, and the chance of that were each acting alone.
+        It is a report: it opens no question and closes none."""
+        end = to_utc(until) if until else datetime.now(UTC)
+        start = to_utc(since) if since else end - timedelta(days=1)
+        if start >= end:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "until must be after since")
+        return rt.groups.report(start, end)
 
     @v1.get("/settling", tags=["hypotheses"])
     def get_settling(rt: Rt) -> dict[str, Any]:

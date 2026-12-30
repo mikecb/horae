@@ -114,6 +114,18 @@ one again replaces it.
                 "object": "area.hallway", "source": "home_assistant"}]}
 ```
 
+A relation's `predicate` says what the subject is to the object, and Horae reads
+these as what rests on what ([grouping](../grouping.md)):
+
+| Predicate | The subject | Rests on |
+|---|---|---|
+| `part_of`, `located_in`, `provided_by`, `connects_to`, `runs_on`, `depends_on`, `member_of` | a sensor, a device, a client | the object: its device, its room, what collects it, what it connects through |
+| `contains`, `feeds`, `serves`, `owns` | a room, a pump, a server | nothing: the object rests on the subject |
+
+Any other predicate is kept and shown, and is not read as dependence. Say what a
+thing connects through and what it needs to work wherever the system knows it: that
+is what lets Horae see one cause behind many anomalies.
+
 Two attributes travel further: `mac` and `nomos_system` (the Nomos system the thing
 belongs to, where the connector knows it) are carried on each of the entity's
 anomalies in the [feeds](../feeds.md), so the platform's other systems can attach
