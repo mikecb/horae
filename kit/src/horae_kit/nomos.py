@@ -1,4 +1,5 @@
-"""The Nomos connector: Nomos's inventory changes, as Horae change events.
+"""The Nomos connector: Nomos's inventory changes as Horae change events, and
+Nomos's structure as Horae entities and relations.
 
 Nomos is the platform's inventory. Its `inventory-changes` feed says when a
 system is confirmed, retired or changed, and when a device or resource joins
@@ -6,12 +7,18 @@ or leaves one. Each is a deliberate change that can explain an anomaly, so
 this connector follows the feed and sends each event to Horae as a `change`:
 Horae's search for what changed before an anomaly then finds it.
 
-It plays `changes` only, and needs a Horae token with `ingest` (and `read`
-too, to name the Horae entity a device event is about, by its MAC). It reads
+Its `structure` feed says what rests on what: what runs on, is part of,
+connects through or depends on what. The connector declares each as a
+relation, between the Horae entities that carry the same MAC address where
+there are any and entities of its own otherwise, so that Horae can see one
+host, switch or supplier behind many anomalies.
+
+It plays `changes` and `topology`, and needs a Horae token with `ingest`
+(and `read` too, to name the Horae entity a device is, by its MAC). It reads
 Nomos as a service client of the identity provider, or with a static token,
-and keeps the cursor it has read up to in a small file, so a restart goes on
-from there. Horae skips an event it already has, so sending again after a
-crash is harmless.
+and keeps the cursors it has read up to in a small file, so a restart goes
+on from there. Horae skips an event it already has, and declaring a relation
+again replaces it, so sending again after a crash is harmless.
 
 The page for it is docs/connectors/nomos.md.
 """
@@ -37,7 +44,8 @@ log = logging.getLogger(__name__)
 
 SOURCE = "nomos"
 FEED = "inventory-changes"
-VERSION = "0.1.0"
+STRUCTURE = "structure"
+VERSION = "0.2.0"
 INTERVAL = 300.0  # seconds between reads
 MAX_BYTES = 64 * 1024 * 1024  # never trust a size the sender states
 
@@ -69,14 +77,22 @@ def client_token(http: httpx.Client, issuer: str, client_id: str, secret: str) -
     return token
 
 
-def fetch(http: httpx.Client, base: str, token: str | None, after: str | None) -> list[dict[str, Any]]:
+class NotGranted(NomosError):
+    """Nomos does not let this reader have the feed, or does not serve it."""
+
+
+def fetch(
+    http: httpx.Client, base: str, token: str | None, after: str | None, feed: str = FEED
+) -> list[dict[str, Any]]:
     """The feed's snapshot when nothing has been read, otherwise the changes
     after the cursor, as parsed lines."""
-    path = f"/feeds/v1/{FEED}/" + ("snapshot" if after is None else "changes")
+    path = f"/feeds/v1/{feed}/" + ("snapshot" if after is None else "changes")
     params = {} if after is None else {"after": after}
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         with http.stream("GET", base.rstrip("/") + path, params=params, headers=headers) as response:
+            if response.status_code in (403, 404):
+                raise NotGranted(f"GET {path}: {response.status_code}")
             if response.status_code != 200:
                 raise NomosError(f"GET {path}: {response.status_code}")
             body = b""
@@ -94,8 +110,8 @@ def fetch(http: httpx.Client, base: str, token: str | None, after: str | None) -
             line = json.loads(text)
         except json.JSONDecodeError as e:
             raise NomosError(f"line {number}: {e.msg}") from None
-        if not isinstance(line, dict) or line.get("feed") != FEED or line.get("v") != 1:
-            raise NomosError(f"line {number}: not a line of {FEED}, version 1")
+        if not isinstance(line, dict) or line.get("feed") != feed or line.get("v") != 1:
+            raise NomosError(f"line {number}: not a line of {feed}, version 1")
         lines.append(line)
     what = "snapshot" if after is None else "page of changes"
     if not lines or not lines[-1].get("trailer"):
@@ -176,24 +192,94 @@ def to_events(
     return out, cursor
 
 
+# How Horae reads a relation's predicate: which end the other rests on
+# (docs/connectors/README.md). A line whose `rests_on` says otherwise, two
+# peers above all, is declared under a predicate Horae does not read so.
+_RESTS_ON = {
+    "runs_on": "object",
+    "part_of": "object",
+    "connects_to": "object",
+    "depends_on": "object",
+    "contains": "subject",
+}
+PEERS = "peer_of"
+
+
+def to_topology(
+    lines: list[dict[str, Any]],
+    *,
+    entity_for: Callable[[dict[str, Any]], str | None] = lambda end: None,
+) -> tuple[list[dict[str, Any]], dict[str, list[str] | None], str | None]:
+    """What the lines of the structure feed declare: the entities to declare,
+    then for each relationship's key the relation it is (subject, predicate,
+    object), or None where it has ended, and the last cursor.
+
+    An end is the Horae entity `entity_for` names (the one with its MAC), or
+    else an entity of the connector's own, `nomos:<item>`."""
+    entities: dict[str, dict[str, Any]] = {}
+    relations: dict[str, list[str] | None] = {}
+    cursor = None
+
+    def entity(end: dict[str, Any]) -> str:
+        known = entity_for(end)
+        if known:
+            return known
+        id_ = f"nomos:{end['item']}"
+        systems = end.get("systems") or []
+        attributes = {"nomos_item": end["item"], "nomos_type": end.get("type"),
+                      "mac": end.get("mac"), "nomos_system": systems[0] if systems else None}  # fmt: skip
+        entities[id_] = {
+            "id": id_,
+            "kind": str(end.get("class") or "unknown").lower(),
+            "name": end.get("label"),
+            "source": SOURCE,
+            "attributes": {k: v for k, v in attributes.items() if v is not None},
+        }
+        return id_
+
+    for line in lines:
+        if line.get("cursor") is not None:
+            cursor = str(line["cursor"])
+        if line.get("trailer"):
+            continue
+        record = line.get("record") or {}
+        key = line.get("key") or {}
+        verb, subject, object_ = record.get("verb"), record.get("subject"), record.get("object")
+        ends_named = all(isinstance(e, dict) and e.get("item") for e in (subject, object_))
+        if not isinstance(verb, str) or not ends_named or set(key) != {"subject", "verb", "object"}:
+            raise NomosError(f"cursor {cursor}: a relationship needs a key, a verb and two ends")
+        ident = json.dumps([key["subject"], key["verb"], key["object"]])
+        if line.get("op") == "retire":
+            relations[ident] = None
+            continue
+        read_as = verb if _RESTS_ON.get(verb) == record.get("rests_on") else PEERS
+        relations[ident] = [entity(subject), read_as, entity(object_)]
+    return list(entities.values()), relations, cursor
+
+
 async def macs(horae: HoraeClient) -> dict[str, str]:
     """{MAC: Horae entity} for every entity that carries a `mac` attribute.
-    Empty when the token may not read entities."""
-    out: dict[str, str] = {}
+    A device's sensors carry its MAC too, so where several entities share
+    one, the device is the one named. Empty when the token may not read
+    entities."""
+    found: dict[str, tuple[bool, str]] = {}
     offset = 0
     while True:
         try:
             page = await horae.get("/v1/entities", limit=1000, offset=offset)
         except HoraeError as e:
             if e.status == 403:
-                return out
+                return {}
             raise
         for e in page:
             mac = (e.get("attributes") or {}).get("mac")
             if isinstance(mac, str) and mac:
-                out.setdefault(mac.lower(), e["id"])
+                # A device before anything else, then the lowest id, so the
+                # answer does not depend on the order entities come in.
+                rank = (e.get("kind") not in ("device", "host"), e["id"])
+                found[mac.lower()] = min(found.get(mac.lower(), rank), rank)
         if len(page) < 1000:
-            return out
+            return {mac: id_ for mac, (_, id_) in found.items()}
         offset += 1000
 
 
@@ -212,7 +298,9 @@ class Follower:
         *,
         types: tuple[str, ...] = ("*",),
         http: httpx.Client | None = None,
+        with_structure: bool = True,
     ):
+        self.with_structure = with_structure
         self.horae = horae
         self.nomos_url = nomos_url
         self.token = token
@@ -220,15 +308,18 @@ class Follower:
         self.types = types
         self.http = http or httpx.Client(timeout=60.0)
 
-    def cursor(self) -> str | None:
+    def _kept(self) -> dict[str, Any]:
         try:
-            return json.loads(self.state.read_text()).get("cursor")
+            return json.loads(self.state.read_text())
         except FileNotFoundError:
-            return None
+            return {}
 
-    def _keep(self, cursor: str) -> None:
+    def cursor(self) -> str | None:
+        return self._kept().get("cursor")
+
+    def _keep(self, **what: Any) -> None:
         tmp = self.state.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"cursor": cursor}))
+        tmp.write_text(json.dumps(self._kept() | what))
         tmp.replace(self.state)
 
     async def once(self) -> dict[str, Any]:
@@ -256,7 +347,7 @@ class Follower:
             sent += len(events)
             more = after is not None and bool(lines[-1].get("more"))
             if cursor is not None and cursor != after:
-                self._keep(cursor)
+                self._keep(cursor=cursor)
             else:
                 more = False  # a page that moves nothing on is never asked again
             after = cursor or after
@@ -265,21 +356,87 @@ class Follower:
         return {"read": "snapshot" if first is None else "changes", "sent": sent, "stored": stored,
                 "cursor": after}  # fmt: skip
 
+    async def structure(self) -> dict[str, Any]:
+        """One read of the structure feed: the snapshot first, then the
+        changes after it. What a relationship was declared as is kept beside
+        the cursor, so that when it ends, or its ends come to be known to
+        Horae by another name, the relation declared for it is the one
+        taken away."""
+        kept = self._kept()
+        first = after = kept.get("structure_cursor")
+        declared: dict[str, list[str]] = kept.get("structure") or {}
+        known = await macs(self.horae)
+
+        def entity_for(end: dict[str, Any]) -> str | None:
+            mac = end.get("mac")
+            return known.get(mac.lower()) if isinstance(mac, str) else None
+
+        added = removed = 0
+        while True:
+            lines = await asyncio.to_thread(fetch, self.http, self.nomos_url, self.token(), after, STRUCTURE)
+            entities, relations, cursor = to_topology(lines, entity_for=entity_for)
+            for i in range(0, len(entities), 1000):
+                await self.horae.entities(entities[i : i + 1000])
+            new = [
+                {"subject": r[0], "predicate": r[1], "object": r[2], "source": SOURCE}
+                for ident, r in relations.items()
+                if r is not None and declared.get(ident) != r
+            ]
+            for i in range(0, len(new), 1000):
+                await self.horae.relations(new[i : i + 1000])
+            for ident, r in relations.items():
+                was = declared.get(ident)
+                if was is not None and was != r:
+                    try:
+                        await self.horae.request(
+                            "DELETE",
+                            "/v1/relations",
+                            params={"subject": was[0], "predicate": was[1], "object": was[2]},
+                        )
+                    except HoraeError as e:
+                        if e.status != 404:  # already gone is gone
+                            raise
+                    removed += 1
+                if r is None:
+                    declared.pop(ident, None)
+                else:
+                    declared[ident] = r
+            added += len(new)
+            more = after is not None and bool(lines[-1].get("more"))
+            if cursor is not None and cursor != after:
+                self._keep(structure_cursor=cursor, structure=declared)
+            else:
+                more = False
+            after = cursor or after
+            if not more:
+                break
+        return {"read": "snapshot" if first is None else "changes", "declared": added,
+                "removed": removed, "cursor": after}  # fmt: skip
+
     async def run(self, interval: float = INTERVAL) -> None:
-        spec = {"system": SOURCE, "version": VERSION, "parts": ["changes"], "capabilities": []}
+        parts = ["changes", "topology"] if self.with_structure else ["changes"]
+        spec = {"system": SOURCE, "version": VERSION, "parts": parts, "capabilities": []}
         while True:
             try:
                 await self.horae.register(spec)
                 log.info("nomos: %s", await self.once())
             except (HoraeError, NomosError) as e:
                 log.warning("nomos: %s", e)
+            if self.with_structure:
+                try:
+                    log.info("nomos structure: %s", await self.structure())
+                except NotGranted as e:
+                    # Not every Nomos serves it, or grants it to this reader.
+                    log.info("nomos structure: not read (%s)", e)
+                except (HoraeError, NomosError) as e:
+                    log.warning("nomos structure: %s", e)
             await asyncio.sleep(interval)
 
 
 def main(argv: list[str] | None = None) -> None:
     env = os.environ.get
     parser = argparse.ArgumentParser(
-        prog="horae-nomos", description="Send Nomos's inventory changes to Horae."
+        prog="horae-nomos", description="Send Nomos's inventory changes and structure to Horae."
     )
     parser.add_argument("--horae-url", default=env("HORAE_URL"), help="Horae's base URL, or HORAE_URL")
     parser.add_argument("--nomos-url", default=env("NOMOS_URL"), help="Nomos's feed URL, or NOMOS_URL")
@@ -294,6 +451,12 @@ def main(argv: list[str] | None = None) -> None:
         help="comma-separated event types to send, as shell patterns, or HORAE_NOMOS_TYPES (default: all)",
     )
     parser.add_argument("--interval", type=float, default=float(env("HORAE_NOMOS_INTERVAL", INTERVAL)))
+    parser.add_argument(
+        "--no-structure",
+        action="store_true",
+        default=env("HORAE_NOMOS_STRUCTURE", "on").lower() in ("off", "0", "false", "no"),
+        help="do not read Nomos's structure feed, or HORAE_NOMOS_STRUCTURE=off",
+    )
     parser.add_argument("--once", action="store_true", help="read once and stop")
     args = parser.parse_args(argv)
     horae_token = env("HORAE_TOKEN")
@@ -313,9 +476,18 @@ def main(argv: list[str] | None = None) -> None:
 
     async def go() -> None:
         async with HoraeClient(args.horae_url, horae_token) as horae:
-            follower = Follower(horae, args.nomos_url, token, Path(args.state), types=types, http=http)
+            follower = Follower(
+                horae, args.nomos_url, token, Path(args.state), types=types, http=http,
+                with_structure=not args.no_structure,
+            )  # fmt: skip
             if args.once:
-                print(json.dumps(await follower.once()))
+                out = {"changes": await follower.once()}
+                if follower.with_structure:
+                    try:
+                        out["structure"] = await follower.structure()
+                    except NotGranted as e:
+                        out["structure"] = {"read": None, "why": str(e)}
+                print(json.dumps(out))
             else:
                 await follower.run(args.interval)
 
