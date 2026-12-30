@@ -849,6 +849,14 @@ no model yet predicts a reading from its drivers, and is not a rival in the set;
 because a recurrence reopens the one question. It reads the hypotheses' standing
 and never sets it, so it adds no statistical method of its own.
 
+**As built: the hourly re-test (2026-12-30).** Re-testing every open question was
+one turn of the single write thread. With some hundreds of questions open on the
+first deployment it took about six minutes, and no event was stored meanwhile:
+ingestion stopped each hour and caught up after. Each question is now a turn of
+its own (`Runtime.retest`), so an event waits for one question at most. The test
+itself still reads and writes in one turn; splitting the reading from the writing,
+so that it holds the write thread only to store its result, is not done.
+
 **As built: step 4, grouping (2026-12-30).** `group.py` reports anomalies that began
 together under one part of the structure as one event on that part
 ([grouping](docs/grouping.md)). The parts over a series are what connectors'

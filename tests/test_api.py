@@ -363,3 +363,37 @@ def test_when_an_entity_first_reported_a_state(tmp_path):
     assert events.first_state_time("switch.heater") == at(5)
     assert events.first_state_time("sensor.x") is None  # readings are not states
     events.close()
+
+
+def test_events_are_not_held_up_by_the_hourly_re_test(tmp_path):
+    """Re-testing every open question took one turn of the write thread, and
+    for minutes no event got in. Now each question is a turn of its own."""
+    import asyncio
+    import time
+
+    with TestClient(create_app(make_settings(tmp_path)), headers=AUTH) as c:
+        rt = c.app.state.runtime
+        tested: list[int] = []
+
+        def slow(set_id):
+            time.sleep(0.2)
+            tested.append(set_id)
+            if set_id == 3:
+                raise ValueError("nothing to test yet")  # one set failing stops nothing
+
+        rt.beliefs.open_sets = lambda: [1, 2, 3, 4, 5, 6]
+        rt.beliefs.evaluate = slow
+        before = {}
+
+        async def event():
+            await asyncio.sleep(0.05)  # arrives while the first set is being tested
+            await rt.write(lambda: before.update(tested=len(tested)))
+
+        async def both():
+            done, _ = await asyncio.gather(rt.retest(), event())
+            return done
+
+        assert c.portal.call(both) == 5
+        assert tested == [1, 2, 3, 4, 5, 6]
+        # The event waited for the set in hand, not for all six.
+        assert before["tested"] == 1
