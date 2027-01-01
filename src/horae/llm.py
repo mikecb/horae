@@ -25,12 +25,48 @@ class LLMError(RuntimeError):
     """The provider could not produce a usable answer."""
 
 
+class LLMLimit(LLMError):
+    """The hour's calls are used up: no call was made."""
+
+
 class LLMProvider(Protocol):
     name: str
 
     def complete(self, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
         """Return an object matching ``schema``. Raises LLMError on any failure."""
         ...
+
+
+USAGE = (
+    "requests",
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+
+
+def count(value: Any) -> int | None:
+    """A count a provider reported, or None when it reported none."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def used(requests: int | None, reported: Any) -> dict[str, int | None]:
+    """The five counts of a call (AGENTS-CONVENTION 2), from what a provider
+    reported under Anthropic's names. One it did not report is None."""
+    get = reported.get if isinstance(reported, dict) else lambda k: getattr(reported, k, None)
+    return {"requests": count(requests)} | {k: count(get(k)) for k in USAGE[1:]}
+
+
+def ask(
+    provider: Any, system: str, prompt: str, schema: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A provider's answer and what it reported of the call: `model`, `usage`
+    and `cost_usd`, each left out when it said nothing. A provider that only
+    has `complete` reports nothing."""
+    if hasattr(provider, "ask"):
+        return provider.ask(system, prompt, schema)
+    return provider.complete(system, prompt, schema), {}
 
 
 class ClaudeCode:
@@ -48,6 +84,9 @@ class ClaudeCode:
         self.timeout = timeout
 
     def complete(self, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+        return self.ask(system, prompt, schema)[0]
+
+    def ask(self, system: str, prompt: str, schema: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         command = [
             self.binary,
             "--print",
@@ -95,7 +134,16 @@ class ClaudeCode:
         if result.get("is_error") or "structured_output" not in result:
             detail = str(result.get("result") or result.get("subtype") or "no structured output")[:300]
             raise LLMError(f"Claude Code failed: {detail}")
-        return result["structured_output"]
+        told: dict[str, Any] = {}
+        if isinstance(result.get("usage"), dict):
+            told["usage"] = used(result.get("num_turns"), result["usage"])
+        models = result.get("modelUsage")
+        if isinstance(models, dict) and len(models) == 1:
+            told["model"] = next(iter(models))
+        cost = result.get("total_cost_usd")
+        if isinstance(cost, int | float) and not isinstance(cost, bool):
+            told["cost_usd"] = float(cost)
+        return result["structured_output"], told
 
 
 class AnthropicAPI:
@@ -113,6 +161,9 @@ class AnthropicAPI:
         self._client = anthropic.Anthropic(timeout=timeout)  # credentials come from the environment
 
     def complete(self, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+        return self.ask(system, prompt, schema)[0]
+
+    def ask(self, system: str, prompt: str, schema: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         anthropic = self._anthropic
         try:
             response = self._client.beta.messages.create(
@@ -141,9 +192,13 @@ class AnthropicAPI:
         if text is None:
             raise LLMError("the model returned no text")
         try:
-            return json.loads(text)
+            answer = json.loads(text)
         except json.JSONDecodeError as exc:
             raise LLMError("the model returned text that is not JSON") from exc
+        told: dict[str, Any] = {"usage": used(1, getattr(response, "usage", None))}
+        if isinstance(getattr(response, "model", None), str):
+            told["model"] = response.model  # the fallback model, when the API used it
+        return answer, told
 
 
 class Ollama:
@@ -159,6 +214,9 @@ class Ollama:
         self._client = httpx.Client(timeout=timeout)
 
     def complete(self, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+        return self.ask(system, prompt, schema)[0]
+
+    def ask(self, system: str, prompt: str, schema: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         try:
             response = self._client.post(
                 f"{self.url}/api/chat",
@@ -174,7 +232,10 @@ class Ollama:
                 },
             )
             response.raise_for_status()
-            return json.loads(response.json()["message"]["content"])
+            body = response.json()
+            answer = json.loads(body["message"]["content"])
+            usage = {"input_tokens": body.get("prompt_eval_count"), "output_tokens": body.get("eval_count")}
+            return answer, {"usage": used(1, usage)}
         except httpx.HTTPStatusError as exc:
             raise LLMError(f"Ollama returned {exc.response.status_code}: {exc.response.text[:200]}") from exc
         except httpx.HTTPError as exc:
@@ -202,12 +263,16 @@ class Limited:
             return len(self._calls)
 
     def complete(self, system: str, prompt: str, schema: dict[str, Any]) -> dict[str, Any]:
+        return self.ask(system, prompt, schema)[0]
+
+    def ask(self, system: str, prompt: str, schema: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The answer, and what the provider reported of the call."""
         if self.calls_last_hour() >= self.max_per_hour:
-            raise LLMError(f"the limit of {self.max_per_hour} LLM calls an hour was reached")
+            raise LLMLimit(f"the limit of {self.max_per_hour} LLM calls an hour was reached")
         with self._lock:
             self._calls.append(time.monotonic())
         try:
-            result = self.provider.complete(system, prompt, schema)
+            result = ask(self.provider, system, prompt, schema)
             self.last_error = None
             return result
         except LLMError as exc:

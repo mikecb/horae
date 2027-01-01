@@ -13,7 +13,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, TypeVar
 
-from horae import llm, packs, place
+from horae import agentwork, llm, packs, place
 from horae.act import Actions
 from horae.belief.service import Beliefs
 from horae.choose import DecisionError
@@ -52,6 +52,16 @@ PLACE_FIRST = 120
 PLACE_EVERY = 6 * 3600
 PLACE_ASK_EVERY = 1800  # one call to the LLM about unplaced series, while any wait
 T = TypeVar("T")
+
+
+def _earlier(decisions: list[dict[str, Any]]) -> str:
+    """Earlier decisions as the causes prompt carries them: one line of JSON,
+    marked as data like everything else the model is given."""
+    return (
+        "<earlier_decisions>  (how hypotheses you proposed before for this site fared when tested)\n"
+        + json.dumps(decisions, ensure_ascii=False)
+        + "\n</earlier_decisions>"
+    )
 
 
 class Runtime:
@@ -400,9 +410,57 @@ class Runtime:
         asked = await asyncio.to_thread(self.placer.pending, self.settings.place_llm_batch)
         if not asked:
             return {"asked": 0}
-        prompt = json.dumps({"signals": asked}, ensure_ascii=False)
-        output = await asyncio.to_thread(self.llm.complete, place.PLACE_PROMPT, prompt, place.PLACE_SCHEMA)
-        return await self.write(self.placer.admit, asked, output, now)
+        earlier = await asyncio.to_thread(agentwork.earlier_decisions, self.meta, "placing")
+        prompt = json.dumps({"signals": asked, "earlier_decisions": earlier}, ensure_ascii=False)
+        output, run_id = await self._ask("placing", place.PLACE_PROMPT, prompt, place.PLACE_SCHEMA)
+        return await self.write(self._admit_roles, run_id, asked, output, now)
+
+    async def _ask(
+        self, role: str, system: str, prompt: str, schema: dict[str, Any], subject: str | None = None
+    ) -> tuple[dict[str, Any], int]:
+        """Ask the LLM as one of its roles, and keep what the call was and
+        used (`agentwork.py`): the answer, and the run it was. A call that
+        fails is kept too; one the hour's limit refused was never made."""
+        started = datetime.now(UTC)
+        provider = getattr(self.llm, "provider", self.llm)
+
+        def kept(state: str, told: dict[str, Any]) -> dict[str, Any]:
+            return agentwork.run(
+                role,
+                state,
+                getattr(self.llm, "name", None),
+                getattr(provider, "model", None),
+                system,
+                started,
+                datetime.now(UTC),
+                told,
+                subject,
+            )
+
+        try:
+            output, told = await asyncio.to_thread(llm.ask, self.llm, system, prompt, schema)
+        except llm.LLMLimit:
+            raise
+        except llm.LLMError:
+            await self.write(self.meta.add_llm_run, kept("failed", {}))
+            raise
+        return output, await self.write(self.meta.add_llm_run, kept("completed", told))
+
+    def _admit_roles(self, run_id: int, asked: list[dict[str, Any]], output: dict[str, Any], now) -> dict:
+        """On the write thread: admit the roles, and say which series the run spoke of."""
+        outcome = self.placer.admit(asked, output, now)
+        self.meta.set_llm_run_made(run_id, sorted(a["series"] for a in asked))
+        return outcome
+
+    def _admit_hypotheses(self, run_id: int, admit: Callable[..., dict], *args: Any) -> dict:
+        """On the write thread, so nothing else adds a hypothesis meanwhile:
+        admit them, and say which the run added."""
+        before = self.meta.last_hypothesis_id()
+        outcome = admit(*args)
+        set_id = outcome["rival_set_id"]
+        added = [h["id"] for h in self.meta.list_hypotheses(rival_set_id=set_id) if h["id"] > before]
+        self.meta.set_llm_run_made(run_id, added)
+        return outcome
 
     async def _place_loop(self) -> None:
         """Place the site's signals soon after starting and a few times a day.
@@ -473,8 +531,12 @@ class Runtime:
     async def _consult_llm(self, set_id: int, anomaly: dict[str, Any]) -> None:
         try:
             prompt = await asyncio.to_thread(self.proposer.context, set_id, anomaly)
-            output = await asyncio.to_thread(self.llm.complete, SYSTEM_PROMPT, prompt, PROPOSAL_SCHEMA)
-            outcome = await self.write(self.proposer.admit, set_id, anomaly, output)
+            earlier = await asyncio.to_thread(agentwork.earlier_decisions, self.meta, "causes")
+            prompt += "\n" + _earlier(earlier)
+            output, run = await self._ask("causes", SYSTEM_PROMPT, prompt, PROPOSAL_SCHEMA, f"set_{set_id}")
+            outcome = await self.write(
+                self._admit_hypotheses, run, self.proposer.admit, set_id, anomaly, output
+            )
             log.info("LLM proposals for rival set %d: %s", set_id, outcome)
         except llm.LLMError as exc:
             log.warning("LLM could not be consulted for rival set %d: %s", set_id, exc)
@@ -496,8 +558,14 @@ class Runtime:
     async def _formalize(self, set_id: int, text: str) -> None:
         try:
             prompt = await asyncio.to_thread(self.proposer.suggestion_context, set_id, text)
-            output = await asyncio.to_thread(self.llm.complete, SUGGEST_PROMPT, prompt, PROPOSAL_SCHEMA)
-            outcome = await self.write(self.proposer.admit_suggestion, set_id, text, output)
+            earlier = await asyncio.to_thread(agentwork.earlier_decisions, self.meta, "suggestion")
+            prompt += "\n" + _earlier(earlier)
+            output, run = await self._ask(
+                "suggestion", SUGGEST_PROMPT, prompt, PROPOSAL_SCHEMA, f"set_{set_id}"
+            )
+            outcome = await self.write(
+                self._admit_hypotheses, run, self.proposer.admit_suggestion, set_id, text, output
+            )
             log.info("a suggestion for rival set %d became: %s", set_id, outcome)
         except llm.LLMError as exc:
             log.warning("LLM could not be consulted on a suggestion for rival set %d: %s", set_id, exc)

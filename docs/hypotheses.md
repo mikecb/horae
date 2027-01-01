@@ -212,3 +212,11 @@ With `claude-code`, Horae removes `ANTHROPIC_API_KEY` from the CLI's environment
 the subscription is used even if a key is set. With `anthropic`, a request the model
 declines on safety grounds is retried on the API's default fallback model. Calls are
 capped at `HORAE_LLM_MAX_PER_HOUR`; `GET /v1/health` reports the count and last error.
+
+Every call is kept: its role, how it ended, the backend and model, a digest of its
+instructions and the tokens the provider reported. Horae publishes them, with what
+came of each call, as the [`agent-work` feed](feeds.md#agent-work). Before the model
+proposes causes it is also shown how the last few hypotheses it proposed for the site
+fared when tested (`earlier_decisions`). They are there to show what kind of cause
+holds up at this site. They are not evidence about the anomaly, and the tests still
+decide.
