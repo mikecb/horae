@@ -184,7 +184,7 @@ Eighth, three recommendations should be added. The per-site rule is a decision w
 
 ## Two questions the owner asked after reading
 
-These answers draw on the same four notes files. Where a point is the reviewer's reasoning and not a finding, it says so. The owner's response to both was favourable; neither has been written into `design.md`.
+These answers draw on the same four notes files. Where a point is the reviewer's reasoning and not a finding, it says so. The owner's response to both was favourable, and both were then written into `design.md` (4.7, 4.10 and 6.3) the same day.
 
 ### Would federated learning make pooling across owners safe?
 

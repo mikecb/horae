@@ -5,8 +5,10 @@ devices, with recommendations chosen against declared objectives, sites and role
 connectors, agents, and planning; see the README. Milestone 12 (long history) is
 built; milestone 13 (context) is a proposal, and so is milestone 14, the ecosystem
 model (4.10), of which steps 1 to 3 (placing, the detectors for drains, fills and
-silence, and settling) and the grouping of step 4 are built. The planner, the JEPA, the learned decision model and approved actions
-are frozen (2.1).
+silence, and settling) and the grouping of step 4 are built. The planner, the JEPA,
+the learned decision model and approved actions are frozen (2.1).
+
+Revised 2027-01-01 after two literature reviews (2.2).
 
 Horae is named after the Greek goddesses of the seasons and natural order. It is an
 eventing engine that watches a system, works out what is normal, and explains
@@ -29,20 +31,29 @@ The core is domain-agnostic. Site reliability, security operations and environme
 management (such as HVAC efficiency) differ only in adapters, topology, priors and
 allowed actions, which live in *domain packs*.
 
+**Scale.** The first deployment is one household's estate: about 600 series and a few
+months of history. It is where the core is proved, and it is not the aim. Horae is
+meant for estates far larger and more complex, with many systems acting on one
+another, watched over years. So nothing in the design may rest on the estate being
+small: a method is chosen and tested for how its cost, its power and its
+false-positive rate change as the signals and the history grow (9), and a model that
+needs scale to pay is given a test that can show it (4.10).
+
 ### Non-goals for the first version
 
 - Replacing a log store or observability stack. Horae keeps what it needs to reason,
   not a full archive.
 - High-volume production telemetry. The first target is thousands of events per second
   on one machine.
-- Unsupervised action on the target system. See section 7.
+- Acting on the target system without a person's approval. Not planned at any
+  version (2.1, 7).
 - Being a SIEM, an observability stack or a remediation tool (2.1).
 
 ## 2. Decisions so far
 
 | Question | Decision |
 |---|---|
-| Autonomy | Staged. Advise first; the action interface is designed now so approved and then closed-loop actions can be added. |
+| Autonomy | Advise. Approved actions are built for switchable devices and frozen; acting without approval is not planned (2.1, 7). |
 | First domains | HVAC and SRE, built together to keep the core honest. |
 | First targets | HVAC as seen by Home Assistant; for SRE, the UniFi network and the Home Assistant instance with its integrations. |
 | Deployment | Single node, self-hosted, embedded storage. Must be able to grow later. |
@@ -51,8 +62,8 @@ allowed actions, which live in *domain packs*.
 | LLM providers | Anthropic for hosted models, preferably on a subscription by running through Claude Code, otherwise by API key. Ollama is supported as a local option. Event data may leave the site. |
 | Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/connectors/home-assistant.md`; this repository has no Home Assistant dependency. |
 | Language | Python, with a rewrite of hot paths later if performance requires. |
-| Time-series model | TimesFM, behind a forecaster interface. |
-| World model | JEPA-style latent world model, behind a planner interface, with a simpler baseline first (section 6.3). It predicts; it does not choose. |
+| Time-series model | A pretrained forecaster behind a forecaster interface, beside a seasonal baseline. TimesFM today; its licence makes the choice open again (6.2). |
+| Learned models | Each proposes and a test decides. Which signals move together is a linear factor model's job first, with a learned model as its challenger, tried offline before anything is built into Horae (4.10, 6.3). The JEPA built for planning a room's schedule is frozen (2.1). |
 | Decision model | Choosing against declared objectives (limits, service-level objectives and budgets, each in its own units), not a learned policy and not a single currency (section 6.5). |
 
 ### 2.1 Purpose and scope (2026-12-12)
@@ -72,7 +83,7 @@ switched on, and none gets new work until the core has earned it.
 | Frozen | Where | Why | Kept from it |
 |---|---|---|---|
 | Schedule planner | `world/plan.py`, 6.5 step 3 | Planning what to do is not Horae's purpose | Nothing new |
-| JEPA world model | `worker/jepa.py`, 6.5 step 3 | Run only on synthetic buildings; beat the baseline on one target | The interface, so a learned model can be tried for one envelope (4.10) |
+| JEPA world model | `worker/jepa.py`, 6.5 step 3 | Run only on synthetic buildings; beat the baseline on one target | Nothing new. The learned model of 4.10 is a different model for a different job (6.3) |
 | Learned decision model | `choose/`, 6.5 step 4 | Ranks recommendations nobody is yet acting on | The decision log |
 | Approved actions | `act.py`, `operations.py`, 7.1 | Changing the estate is remediation, which Nomos owns | Reporting a deliberate test, which is how a cause becomes interventional |
 
@@ -80,6 +91,41 @@ In active use: ingest and long history, detection, the Bayesian core, the propos
 objectives as the way an anomaly's importance is ranked, sites, the feeds, and the
 agent tools for reading and proposing. The fitted linear model (`world/linear.py`)
 stays as one way to fit an envelope.
+
+**Proposed, not decided (2027-01-01): delete what has no place in the direction.**
+Frozen code still costs. About 2,100 of some 14,900 lines under `src/horae`, and
+1,400 lines of tests, are kept working for parts that serve no purpose Horae now has,
+and several of the project's rules exist only for them.
+
+| Part | Proposal | Why |
+|---|---|---|
+| Schedule planner, with the world-model service and its routes | Delete | Planning what to do is not Horae's purpose, and nothing in 4.10 uses it |
+| JEPA in the worker, and its client | Delete | It is shaped for one room under levers (6.3). The challenger of 4.10 would be written afresh, offline, and git keeps this one |
+| Learned decision model | Delete, keeping the decision log | It ranks recommendations nobody acts on, and the first review lists defects in its gate |
+| Approved actions | Keep frozen | An approved, randomized test is how a cause becomes interventional on no one's word (7.1), and the connector contract and the Home Assistant integration depend on it |
+
+The first three come to about 1,700 lines of code and 800 of tests. Until this is
+decided the rule stands: the frozen parts are kept working and tested.
+
+### 2.2 Revision of 2027-01-01
+
+Two literature reviews (`reports/`) were read against this design. The aim at scale
+is now stated (1, 9). Each job names its plain model first and its learned challenger
+second, and the challenger is tried offline before anything is built into Horae
+(4.10, 6.3). Learning across sites stays closed (4.7).
+
+Taken out, because it was never built and the direction no longer needs it:
+
+| Was planned | Where it was | Why it went |
+|---|---|---|
+| Causal discovery on the window before an anomaly | 4.5, 10, 12 | The first review found it recovers graphs poorly even on synthetic data, and a plain correlation baseline strong. Lagged dependence between residuals, tested as hypotheses, does the job (4.10) |
+| Bayesian network fragments in the model library | 5.1, 5.4 | One form, "the effect differs when a condition holds", has covered every case |
+| A probabilistic programming library for models that are not conjugate | 5.2, 10 | Every likelihood in use is closed-form, which is what lets the core run without a GPU |
+| Acting without approval (stage 3), and the track record kept for it | 2, 6.5, 7 | Changing the estate is Nomos's (2.1) |
+| Setpoint, schedule and restart actions as later work | 8.1, 8.2 | The same |
+| A learned fit for one envelope | 2.1, 4.10 | The reviews found no advantage for a latent objective at forecasting a signal |
+| Context series used first as world-model drivers | 4.9, 11 | The planner is frozen. Context is wanted first as a control and in detection |
+| MQTT ingest | 4.1 | No source needs it |
 
 ## 3. Core concepts
 
@@ -100,40 +146,40 @@ stays as one way to fit an envelope.
 ## 4. Architecture
 
 ```
- sources                  core pipeline                               outputs
-┌──────────┐   ┌────────┐   ┌───────────┐   ┌────────┐   ┌───────────┐
-│ OTLP     │   │        │   │ normalize │   │        │   │ detect    │
-│ HTTP API │──▶│ ingest │──▶│ + template│──▶│ store  │──▶│ anomalies │
-│ syslog   │   │        │   │ mining    │   │        │   │ (TimesFM) │
-│ MQTT     │   └────────┘   └───────────┘   └───┬────┘   └─────┬─────┘
-└──────────┘                                    │              │
+ sources                  core pipeline
+┌──────────┐   ┌────────┐   ┌───────────┐   ┌────────┐   ┌────────────┐
+│ HTTP API │   │        │   │ normalize │   │        │   │ place, and │
+│ syslog   │──▶│ ingest │──▶│ + template│──▶│ store  │──▶│ detect by  │
+│          │   │        │   │ mining    │   │        │   │ behaviour  │
+└──────────┘   └────────┘   └───────────┘   └───┬────┘   └─────┬──────┘
+                                                │              │
                                                 ▼              ▼
-┌──────────┐   ┌────────┐   ┌───────────┐   ┌────────────────────────┐
-│ report   │   │ decide │   │ infer     │   │ correlate              │
-│ notify   │◀──│(planner│◀──│ (Bayesian │◀──│ + propose hypotheses   │
-│ act      │   │  /JEPA)│   │  engine)  │   │ (statistics, LLM)      │
-└────┬─────┘   └───┬────┘   └─────▲─────┘   └────────────────────────┘
-     │             │ tests        │ evidence
-     │             └──────────────┘
-     ▼
- target system (stage 2+ only), whose response returns as new events
+┌──────────┐   ┌────────┐   ┌───────────┐   ┌──────────────────────────┐
+│ report   │   │ decide │   │ infer     │   │ propose causes           │
+│ project  │◀──│ against│◀──│ (Bayesian │◀──│ (changes, structure,     │
+│ feeds    │   │ object-│   │  engine)  │   │  dependence model, LLM)  │
+└──────────┘   │ ives   │   └─────▲─────┘   └──────────────────────────┘
+               └───┬────┘         │ evidence
+                   │ tests        │
+                   └──────────────┘
 ```
 
 Every stage reads from and writes to the store, so each can be run, replayed and
 evaluated on its own. The loop from *decide* back to *infer* is the heart of the
-system: the planner chooses the test expected to separate the live hypotheses best,
-and the result updates their posteriors.
+system: the recommender (6.3) chooses the test expected to separate the live
+hypotheses best, and the result updates their posteriors. Placing, detection by
+behaviour, the dependence model and projection belong to the ecosystem model, and
+4.10 says how much of each is built. Approved actions (7.1, frozen) are left off.
 
 ### 4.1 Ingest
 
-- OpenTelemetry (OTLP) is the primary wire format for logs, metrics and traces.
-- A generic HTTP ingest API for events and readings. This is how Home Assistant data
-  arrives: the external integration pushes state changes to it. Horae never calls
-  Home Assistant itself.
+- An HTTP ingest API for events and readings. This is how a connector's data
+  arrives: the external Home Assistant integration pushes state changes to it, and
+  Horae never calls Home Assistant itself.
 - A syslog listener, needed from the start for UniFi devices.
 - A back-fill path on the HTTP API for loading history in bulk, marked so it does not
   trigger live anomaly alerts.
-- MQTT later.
+- OpenTelemetry (OTLP) is not built. It is added when a source needs it.
 - Change events (deploys, config changes, setpoint changes, schedule changes) are
   first-class. In every domain they are the most common true cause, so losing them
   cripples the rest of the pipeline.
@@ -224,13 +270,14 @@ As built:
   appliance and outlet power, UPS output, NAS load, memory and disk use, and three
   room temperatures.
 - An anomaly opens after three consecutive buckets beyond four standard deviations.
-- Not yet handled: a source that goes silent, and faults that last long enough for
-  the baseline to absorb them. Both matter for the Bayesian stage and are noted there.
+- A source that goes silent is reported by the heartbeat detector and opens no
+  anomaly (4.10, step 2). Not handled: a fault that lasts long enough to be absorbed.
+  Each forecast is made from history that already holds the fault's earlier buckets,
+  so a learned forecaster follows the new level as the baseline does.
 - The forecast server runs TimesFM 3.0 (`google/timesfm-3.0-pytorch`, through
-  `timesfm3.TimesFM3Forecaster`). 3.0 came out while this was being built, so the
-  server was first built on 2.5, whose interface was documented, and moved to 3.0
-  after the first deployment, before 2.5 had been compared with the baseline on real
-  data. That comparison is now 3.0's to pass. The median
+  `timesfm3.TimesFM3Forecaster`). Whether it beats the baseline on real data is still
+  to be shown (13, question 3), and its licence leaves the choice of forecaster open
+  (6.2). The median
   and the 10th and 90th percentiles are read from its quantiles by value, with flip
   invariance (symmetric averaging) and non-negativity kept as they were for 2.5. It
   accepts up to 15,360 buckets of context; the core still sends
@@ -241,11 +288,10 @@ As built:
 Candidate generation is deliberately wide and cheap, because the inference stage is
 what filters:
 
-- Lagged cross-correlation and co-occurrence between anomalous signals.
+- Lagged cross-correlation and co-occurrence between anomalous signals, and the order
+  in which they began.
 - Topology proximity: signals on connected entities score higher.
 - Proximity to change events.
-- Causal discovery on the pre-anomaly window, restricted to the topology neighbourhood
-  to keep it tractable.
 - **LLM proposals.** The LLM sees the anomaly, nearby evidence, the topology and the
   domain pack's templates, and proposes hypotheses in a structured form.
 
@@ -257,16 +303,19 @@ As built:
 - An anomaly opening triggers an investigation: a rival set on the affected series,
   filled with candidates and tested.
 - Statistical candidates are change events, state changes and other anomalies in the
-  two hours before, weighted by closeness in time and topology. Lagged
-  cross-correlation scans and causal discovery are not built.
+  two hours before, weighted by closeness in time and topology. The lagged
+  cross-correlation scan is not built. The first review puts it as the step most
+  likely to raise the share of questions explained, and says a run with the true
+  cause supplied by hand would show beforehand whether the candidates are the limit.
+  It is built with the dependence model (4.10).
 - The candidates of each source share one unit of prior, so each shrinks as more are
   considered (5.3, defence 1). The lead-up and the anomaly itself are excluded from
   the tests (defence 2).
 - LLM output is a flat, schema-constrained record per proposal. It is compiled to a
   condition, checked against the entities and series that exist, and rejected if it
   restates the effect. Rejects are kept as notes with the reason.
-- Domain packs do not exist as code yet, so the model gets no hypothesis templates
-  beyond a general description of the domains.
+- Packs hold no hypothesis templates yet (8.3), so the model gets none beyond a
+  general description of the domains.
 - The model may propose `calendar` conditions, and is told whether the site's
   location allows day length and the sun.
 - A person can offer an idea in words (`POST /v1/rival-sets/{id}/suggestions`). It is
@@ -295,14 +344,35 @@ One instance can hold several sites. They are kept apart by construction, not by
   request, so a client cannot ask for another site's data.
 - **Shared between sites:** the code, the pack definitions, and model servers that
   keep no state. TimesFM and a hosted language model learn nothing from a request, so
-  sharing them leaks nothing. Each site keeps its own rate caps.
-- **Anything learned is per site**, always: forecaster fits, learned priors, and above
-  all the world model. If JEPA is used, a shared pretrained base is acceptable only if
-  it was never trained on any site's data.
+  sharing them leaks nothing. A request holds one site's series and no other's: a
+  model that attends across the series in a request would otherwise let one site's
+  forecast depend on another's data. Each site keeps its own rate caps.
+- **Anything learned is per site**, always: forecaster fits, learned priors, the
+  dependence model, and whatever is fitted on top of a learned encoder. A shared
+  pretrained base is acceptable only if it was never trained on any site's data:
+  public corpora, and synthetic data made from what packs declare and never fitted to
+  a site's statistics.
 - **One site may benefit from another only through a pack**: priors and templates that
   are curated, visible and versioned. Never through shared data or shared weights.
 - **Things that really do span sites**, such as weather or a cloud provider's outage,
   come in as read-only reference feeds that each site subscribes to. Not built.
+
+**Learning across sites is closed, and stays closed for now.** The second review
+(`reports/Horae learned models at scale.md`) looked at opening it. Pooling pays where
+sites are many and alike and each has little history, and Horae has one deployment.
+Most of the measured gain, for forecasting and for representations, is to be had from
+public and synthetic pretraining, which this section already allows. A shared model
+gives away who was in it, and no published defence protects a whole site's history
+at a usable accuracy. Federated training keeps the raw data home and changes little
+else: the updates leak, the finished model leaks as before, unlike sites make each
+other worse, and one participant can steer it. Every site would also have to train,
+which the core's machine cannot.
+
+If it is ever opened, that is a change to this section by the owner, and the first
+step is counts and not weights. A projection is already a count (4.10), and adding
+counts privately is far better understood than training privately. Anything pooled
+would be pooled by class of part and not by site, because a site is a boundary of
+causation and nothing about how systems interact can be learned across one.
 
 A deployment that needs harder separation than this, such as different owners, runs
 one instance per site.
@@ -310,7 +380,9 @@ one instance per site.
 As built: sites are named in an access file. The default site keeps the data
 directory as it was; each other site gets a directory beneath it. A site may override
 settings such as its syslog ports, which are off unless set, since two sites cannot
-listen on one port. Reference feeds are not built.
+listen on one port. Reference feeds are not built. Each site's runtime makes its own
+forecast requests and the model server runs one request at a time, so no request
+mixes sites.
 
 As built (2026-12-11, horae #35): approving is a person's. A person declared in the
 access file (`people`, by the subject the identity provider gives them) or in
@@ -323,36 +395,31 @@ approve from every token that is not a person and names none.
 
 ### 4.8 Long history
 
-Status: built (as built, at the end of this section).
+Status: built.
 
 Many causes have yearly cycles. Testing them needs years of history, and so does
-learning a yearly shape for detection. Today Horae keeps none: every series is
-computed on demand from raw events, and `HORAE_RETENTION_DAYS` deletes raw events
-outright. With retention on, a year of history is lost; with it off, raw logs grow
-without limit. Long history therefore needs summaries that outlive the raw events.
+learning a yearly shape for detection. Raw events cannot be kept that long, so every
+series is also kept as summaries that outlive them.
 
 **Tiers.** Every series is kept at three resolutions:
 
 | Tier | Resolution | Kept for (default) | Used for |
 |---|---|---|---|
 | Raw events | as received | `HORAE_RETENTION_DAYS` | detection, lagged and event-level hypotheses, log text |
-| Hourly | one hour (UTC) | 5 years (`HORAE_KEEP_HOURLY_DAYS`) | daily and weekly shape, hypotheses with windows of an hour or more, world models |
+| Hourly | one hour (UTC) | 5 years (`HORAE_KEEP_HOURLY_DAYS`) | daily and weekly shape, hypotheses with windows of an hour or more, the dependence model |
 | Daily | one local day | forever (`HORAE_KEEP_DAILY_DAYS`, 0) | yearly cycles, trends over years, hypotheses with windows of a day or more |
 
 Every series is rolled up, not a chosen few: what costs storage is raw data, not
 summaries. At about 600 series (readings, states and log templates), the hourly tier
 is about 5 million rows a year and the daily tier about 2 million rows over ten
 years. These are tens to a hundred MB a year at DuckDB's usual compression, to be
-measured on real data before the defaults are fixed. If they prove larger, a
-per-series setting can keep the hourly tier longer for some series and shorter for
-the rest.
+measured on real data before the defaults are fixed.
 
 **What a bucket keeps.** Enough to build every coarser tier exactly, and to give the
 likelihoods in section 5 what they need without going back to raw events:
 
-- *Readings:* count, sum, sum of squares, minimum, maximum and the seconds covered.
-  These are the sufficient statistics of the normal model, and a mean weighted by
-  time follows from them. A quantile sketch is optional.
+- *Readings:* count, sum, sum of squares, minimum and maximum, which are the
+  sufficient statistics of the normal model.
 - *States:* the seconds spent in each state, and the number of changes.
 - *Log templates:* the count per template. The text goes when the raw event goes.
 - *Context series* (4.9) are computed, so nothing is kept.
@@ -361,43 +428,22 @@ Anomalies, hypotheses, evidence, decisions and the audit log are already kept
 indefinitely in the relational store and are not rolled up.
 
 **Reading across tiers.** A read picks the finest tier that covers the range and says
-which it used. A range is never stitched silently from two tiers. A rival set takes
-its tier from its window: one-day windows over five years read the daily tier.
+which it used. A range is never stitched silently from two tiers. A condition that is
+finer than the tier cannot be evaluated there, such as "within ten minutes of a log
+line" on daily data. It is refused with that reason, not smeared.
 
-A condition that is finer than the tier cannot be evaluated there, such as "within
-ten minutes of a log line" on daily data. It is refused with that reason, not
-smeared. At daily resolution a state condition is read as the share of the day spent
-in the state, compared with a threshold, not as "held at some point".
-
-**Rules.**
-
-- Raw events are deleted only after they have been rolled up. Events that arrive
-  late, or by back-fill, cause the buckets they touch to be rebuilt while raw data
-  for them remains. After that, a bucket is final.
-- Rollup runs once a night through `Runtime.write`, off the ingest path, sized for the
-  NAS.
-- A local day needs the site's time zone. Today "local" means the host's zone, which
-  is wrong for a second site in another zone. Each site gets `HORAE_TIMEZONE`, next
-  to its latitude and longitude.
-- Over ten years, identities change. Home Assistant entities are renamed, and log
-  templates split or merge as the miner learns. An alias table maps an old series id
-  to the new one, so that a renamed sensor keeps its history.
-- Each site's tiers live in its own store (4.7).
-
-**Back-fill of summaries.** Many systems already keep long summaries. Home
-Assistant's recorder, for one, keeps hourly mean, minimum and maximum, and running
-sums for meters, indefinitely by default. A route for hourly summaries would let a
-connector fill the hourly tier directly, so a site can start with years of history
-instead of waiting for them. This is part of the connector contract, open to any
-connector with summarized history, not specific to Home Assistant.
+**Rules.** Raw events are deleted only after they have been rolled up. Each site's
+tiers live in its own store (4.7). A connector whose system keeps summarized history
+of its own, as Home Assistant's recorder does, can fill the hourly tier directly, so
+a site can start with years of history instead of waiting for them.
 
 **As built.** `history.py` keeps the `hourly` and `daily` tables in the event store,
 next to the raw events, with one row per series, state and bucket: count, sum, sum
 of squares, minimum, maximum, seconds in the state, and whether the row came from
-raw events or a sent summary. Where it differs from the proposal above:
+raw events or a sent summary.
 
-- The roll-up runs every 15 minutes, not nightly, in chunks of two weeks of hours,
-  each one call to `Runtime.write`. A cursor and a watermark of the latest
+- The roll-up runs every 15 minutes, off the ingest path, in chunks of two weeks of
+  hours, each one call to `Runtime.write`. A cursor and a watermark of the latest
   `received` time rolled up are kept in a `marks` table. Events received after the
   watermark move the cursor back to the earliest hour they touch; only complete
   hours are rolled up.
@@ -468,7 +514,7 @@ treats them as one layer, *context series*, that every stage reads in the same w
 
 Each context series is an ordinary series with a reserved prefix
 (`context:day_length`, `context:sun_elevation`, ...), so everything that takes a
-series takes one: `exceeds` conditions, world-model drivers, objectives. Each also
+series takes one: `exceeds` conditions, an envelope's drivers, objectives. Each also
 carries:
 
 - whether its future is *known*, *forecast* or *unknown*;
@@ -493,10 +539,8 @@ read-only reference feed of 4.7.
   server. It is fitted from the daily tier (4.8) once a year or more exists. It is
   judged by fewer anomalies raised by the season, with no loss of the faults
   injected in replay.
-- *World models.* Context series whose future is known are drivers whose future
-  needs no forecast. Forecast ones need the connector to send the forecast. This is
-  how sun through windows enters a heating plan, for the fitted baseline and the
-  JEPA model alike (6.3).
+- *Envelopes.* A context series is a driver like any other (4.10). One whose future
+  is known needs no forecast; a forecast one needs the connector to send it.
 - *Objectives.* `when` already takes conditions, so an objective can hold only in term
   time or only while the sun is down.
 - *Proposals.* The LLM is shown which context series exist. The statistical proposer
@@ -538,8 +582,7 @@ season fixed. It stays "associated with" for good.
 ### 4.10 The ecosystem model
 
 Status: a proposal (milestone 14). Steps 1 to 3 of its order and part of step 4 are
-built (see "As built" at the end of this section); nothing else is. It takes up
-ideas 10 and 11 of section 13.
+built (see "As built" at the end of this section); nothing else is.
 
 Horae today knows nothing about what it watches. Every series gets the same forecast
 and the same threshold, a candidate cause is whatever changed nearby, and no question
@@ -700,6 +743,13 @@ probability from Horae would be counted twice. Reach is structural and never a
 forecast. A projection is not an anomaly. Counts stay small on one estate, where
 failures are rare; deliberate fault injection (8.5, 9) is the way to more of them.
 
+A precursor is recognized by the plainest model that can: slopes, levels and
+missingness for a class of part, in boosted trees or a survival model, which is what
+works in production on fleets of like units. A learned encoder is the challenger
+(below). A projection far ahead stays with rates and with structure: the reviews
+found learned latent models weakest at rolling forward, and the models with the
+longest proven horizons predict the readings themselves.
+
 Projections are published as a `projections` feed (10.1), keyed by Nomos system.
 Horae says what may happen, by when, and what it has seen that bears on it. Aletheia
 says how likely over a year and how bad. Neither
@@ -718,27 +768,70 @@ together, and how many independent factors that leaves, serves four jobs at once
 - *Dependence for Aletheia.* Which systems move and fail together, published as
   evidence. It is the input a risk model most needs for its tail and least often has.
 
-The baseline is a linear factor model over the hourly tier, which is cheap, readable
-and has a known error rate. A learned model (the JEPA, as a model of the whole
-ecosystem's signals and no longer of one room) is the challenger: its place is
-co-movement that is lagged, non-linear or holds only in some regimes, and it is used
-only where it beats the baseline at the same false-positive rate. Either one proposes;
-neither decides.
+The baseline is built in layers, each plain and each with a known error rate:
+
+1. *Each signal's own forecast* takes out what its own past and its drivers explain.
+   What is left, the residual, is what other signals might explain.
+2. *A linear factor model on the residuals*, with lags, fitted per regime, and with
+   the structure as a prior on which signals may load together. It is fitted on the
+   hourly tier and on the five-minute buckets: averaging over an hour makes dynamics
+   look linear, so a comparison on hourly data alone would hide what a challenger is
+   for.
+3. *A link it proposes is a hypothesis.* "B moves when A moves, within a lag" goes to
+   the Bayesian core like any other candidate (4.5), and a deliberate test is what
+   makes it more than an association.
+
+A learned model is the challenger: its place is co-movement that is lagged, non-linear
+or holds only in some regimes, and reading the state a part is in through noise. It
+is used only where it beats the baseline at the same false-positive rate. Either one
+proposes; neither decides. Three things hold it to that (6.3):
+
+- *It has to name what it found.* A latent model gives a representation, not a
+  statement. Which signals, and at what lag, has to be drawn out by a step with its
+  own measured false-positive rate before anything can be tested.
+- *It is compared with its twin.* The same architecture trained by masked
+  reconstruction runs beside it. If the twin does as well, the architecture earned
+  the place and the latent objective did not.
+- *It is tried offline first*, on the synthetic ecosystem below, and nothing is built
+  into Horae until it has won there and on Horae's own history with causes planted.
+
+**The synthetic ecosystem.** The baseline needs a known answer before it is done, and
+the challenger needs the same one. It is a generator, outside the core: a typed
+structure with a few hidden factors; dependence planted along it that is lagged,
+non-linear or present only in some regimes, each at a strength that can be turned to
+nothing; seasonality, gaps, drift and heavy tails as real series have; and a *null
+world* with the same series one by one and no dependence between them, which is
+where the false-positive rate is measured. It is run at widths from tens of series
+to thousands and histories from two weeks to years, because how the answer changes
+with size is the question (1).
+
+That a latent model will do best on a large estate is a hypothesis without a test, in
+either direction (6.3). This is how Horae gets one.
 
 Co-movement in ordinary times understates what fails together, because failures are
 rare. The structure covers that side: parts that share a host fail together even if
 their signals never correlated. Where the two disagree is itself a finding: a coupling
 nobody declared, or a declared link that does not matter.
 
-**Where else a learned model fits.** In fitting the envelope of a signal with real
-dynamics, and only where it beats the fitted baseline on held-out history, as now
-(6.5 step 3). The structure, the behaviours and the failure modes are data a person
-can read and correct.
+**Which model does which job.** Plain first, learned second, and a test between them.
+
+| Job | Plain model | Learned challenger |
+|---|---|---|
+| What a signal should do | The seasonal baseline | A pretrained forecaster per series, where it beats the baseline in replay (4.4) |
+| Which signals move together | The layered factor model above | An encoder over the structure, against its reconstruction twin |
+| Whether a link is real | The Bayesian comparison, then a deliberate test (5) | None. No model decides this |
+| What state a part is in, and whether a precursor is showing | Trees or a survival model on slopes, levels and missingness | The same encoder, read out per site |
+| When a limit will be crossed | Daily rates and their band (`rates.py`) | None planned |
+| An envelope given its drivers | The fitted linear model (`world/linear.py`) | None planned |
+
+The structure, the behaviours and the failure modes are data a person can read and
+correct.
 
 **Sites.** Behaviours and failure modes are shared between sites as pack code. What
 is fitted to them stays in the site. A behaviour confirmed at one site may be offered
 as a change to a pack, which a person reviews as code: the statement moves, never the
-data or the fit.
+data or the fit. A learned model's shared base, if it has one, was trained on no site's
+data (4.7).
 
 **What it asks of others.** Of Nomos: a feed of structure (items by class, the
 relationships among them and between systems, suppliers), and a stable way to tie a
@@ -754,7 +847,8 @@ connectors, Pallas's expected controls and criticality tiers and Aletheia's
 2. A detector for each kind of behaviour.
 3. End states for rival sets, and the "expected" rival, applied to the backlog.
 4. Structure from Nomos, priors from paths, anomalies grouped by common ancestor.
-5. Failure modes as rivals, and the dependence model's baseline.
+5. Failure modes as rivals; the synthetic ecosystem; and the dependence model's
+   baseline, with the lagged scan of 4.5, tested on it.
 6. Projections and their feed, starting with time to a limit.
 7. The explanation record.
 
@@ -763,6 +857,9 @@ the first deployment, steps 1 to 3 clearly raise the share of questions that end
 explained or expected, from 8 supported in 279, with the faults injected in replay
 still found. Every detector and every projection is a statistical method and needs
 its known-answer test and measured false-positive rate.
+
+The learned challenger is not a step. It is tried offline once step 5's baseline has
+passed its own test, and it enters this order only if it wins (6.3).
 
 **As built: step 1 (2026-12-13).** `place.py` gives every series one role, kept in
 the `roles` table, in a pass every six hours ([placing](docs/placing.md)).
@@ -898,8 +995,7 @@ A hypothesis record holds:
 
 - **Claim**: structured, for example `cause(entity A, signal s1) -> effect(entity B, signal s2, lag 2-10 min)`.
 - **Model**: the likelihood it assigns to data. Initially drawn from a small library:
-  rate change, level shift, lagged dependence, threshold exceedance, and a Bayesian
-  network fragment over topology nodes.
+  rate change, level shift, lagged dependence and threshold exceedance.
 - **Prior**: from the domain pack's base rates, adjusted by topology and change proximity.
 - **Rivals**: the hypotheses it competes with, always including a null ("coincidence")
   and a catch-all ("something not yet proposed").
@@ -912,8 +1008,8 @@ Lifecycle: `proposed -> registered -> testing -> supported | refuted | stale`.
 
 - Posteriors are computed over a rival set, by model comparison, rather than for one
   hypothesis in isolation.
-- Conjugate models are used where they fit, so most updates are closed-form and
-  streaming. A probabilistic programming library (NumPyro or PyMC) handles the rest.
+- Every likelihood is conjugate, so every update is closed-form and cheap enough for
+  the core's machine (5.4). A sampler is not planned.
 - Observational and interventional evidence are stored separately. Only interventions
   can move a claim from "associated with" to "causes", and reports say which it is.
 
@@ -946,8 +1042,7 @@ Scanning thousands of signal pairs will always find something. Three defences:
   weight is the prior odds that the cause is real.
 - **One form covers the model library.** Rate change, level shift, lagged dependence
   and threshold exceedance are all "the effect differs when a condition holds", with
-  different signals for the effect and the condition. Bayesian network fragments are
-  not built.
+  different signals for the effect and the condition.
 - **Redundant is not refuted.** When two hypotheses describe the same cause, the
   sharper one takes the probability. The other is flagged as overshadowed and kept at
   `testing` if it beats coincidence when considered alone.
@@ -984,8 +1079,9 @@ Scanning thousands of signal pairs will always find something. Three defences:
   the same comparison as any other condition. A season changes too few times in a
   year to pass the hold, so it shows its probability long before it can be called
   supported.
-- **Priors** are a relative weight per hypothesis, equal by default. Domain base
-  rates and shrinking for the number of candidates scanned belong to milestone 4.
+- **Priors** are a relative weight per hypothesis, equal by default, with the
+  candidates of one source sharing one unit (4.5). Base rates from packs are not
+  built.
 - **Interventional evidence** comes from stretches reported as deliberately held on
   or off. It is judged against predictions fixed by the untouched data: forced windows
   should match untouched windows of the same kind if the condition is a cause, and
@@ -1022,45 +1118,83 @@ Used for: forecasting and anomaly detection, and for counterfactual baselines ("
 would energy use have been without this change"), which is how an intervention's
 effect is measured.
 
-### 6.3 Planner and world model (JEPA)
+Which model is a setting, not a commitment. The TimesFM 3.0 weights are published for
+"non-commercial and non-production use" (their licence, read 2027-01-01). That suits
+the first deployment and would not suit a commercial one, so the comparison in replay
+that open question 3 asks for is run with a permissively licensed model beside it.
+The first review names Chronos.
 
-JEPA was first filed here as the decision model. It is a world model: it predicts
-outcomes and does not choose between them. Choosing is section 6.5.
+### 6.3 The recommender, and learned models of the system
 
-*Not Aletheia's world model.* Aletheia, the platform's risk engine, also has a "world
-model" (its DESIGN 10.6): the company's beliefs about the conditions that drive risk,
-held as probabilities over years. Horae's predicts one site's readings over hours, for
-planning. They share a name and nothing else, and neither reads the other; what Horae
-sees reaches Aletheia only through its feeds (Aletheia #78), which is where a
-projection would go too (4.10).
+Two things were filed here together and are different. The *recommender* answers
+"what should be tested or done next" and is in use. A *learned model of the system*
+predicts or represents and never chooses; choosing is section 6.5.
 
-The planner answers "what should be tested or done next". It is built in two steps:
+**The recommender** is expected value of information. For each available test it
+estimates how much the test is expected to shift the posterior over the rival set,
+against its cost and risk. It needs no learned model and is fully explainable. As
+built:
 
-1. **Baseline: expected value of information.** For each available test, estimate how
-   much it is expected to shift the posterior over the rival set, minus its cost and
-   risk. Pick the best. This needs no learned model and is fully explainable.
-2. **JEPA-style world model.** A latent model of system dynamics, trained on the
-   site's history, predicts the outcome of candidate actions so the planner can roll
-   plans forward. This is aimed at control problems such as HVAC scheduling.
-
-As built, the first step works as follows.
-
-- The planner runs after every test of a rival set and keeps its recommendations
-  current: tests, remedies, and a prompt to look further when the catch-all leads.
+- It runs after every test of a rival set and keeps its recommendations current:
+  tests, remedies, and a prompt to look further when the catch-all leads.
 - A test's value is found by simulating its outcomes from each world's posterior
   predictive and measuring the expected drop in uncertainty about whether the
   condition is a cause, in bits. The same simulation gives the chance the test
   returns a verdict. Tests are ranked by bits per unit of effort.
 - An association is given a 50% chance of being causal until tested, however strong.
-  Without this the planner would see nothing to learn from testing a hypothesis that
-  watching already supports, which is exactly the case where a test matters most.
+  Without this the recommender would see nothing to learn from testing a hypothesis
+  that watching already supports, which is exactly the case where a test matters most.
 - Cost and risk come from the lever a domain pack declares. Risk is shown to the
   person but does not yet enter the ranking.
 
-The second step is built as an experiment (section 6.5, step 3 as built). JEPA has been applied to time series and to planning in
-recent preprints, but not, as far as the initial search found, to operational
-telemetry. The baseline is therefore a product requirement and JEPA is an experiment
-run behind the same interface.
+**Learned models of the system.** There are two, and only the name joins them.
+
+- *The JEPA built for planning* (`worker/jepa.py`, 6.5 step 3) predicts a room's
+  readings over hours under a schedule of lever settings. It is frozen (2.1). Its
+  encoder takes every feature as one flat vector and its predictor is conditioned on
+  levers, which fits it to a room and not to an estate.
+- *The challenger of 4.10* would represent a whole site's signals, organized by the
+  structure, to propose which move together and what state a part is in. It is not
+  built, and is tried offline first.
+
+What is known about the second kind (2027-01, `reports/Horae learned models at
+scale.md`; most of it from 2026 preprints nobody has replicated):
+
+- Learned models do overtake plain ones as data grows, for forecasting a signal, by
+  pooling many like series into one model. None of the models that won predicts in a
+  latent space, and in the best-documented one for telemetry, attention across
+  signals was worth 1.6% of the loss.
+- Nobody has published a learned model against a linear factor model at grouping
+  signals, at any width.
+- Joint-embedding models have by now been tried on server, spacecraft, industrial and
+  engine telemetry benchmarks. Each needed an anchor to the observed values to keep
+  from collapsing. None has been tested at the scale of a site, with events, or on a
+  structure.
+- Against the same architecture trained another way, the latent objective has won at
+  one job: reading state and fault type through noise. It tied at forecasting and was
+  worse at rolling forward.
+- A corpus pooled over many units invites the encoder to learn which unit it is
+  looking at and nothing else. Predicting changes and not levels, on residuals
+  standardized per series, is the guard, and the share of latent variance that lies
+  within a series is the check.
+
+So the design it would be given: each series encoded by itself, attention across
+series only along the structure, an anchor to observed values, a few million
+parameters on one GPU, a base trained on no site's data (4.7), and no duty to project.
+
+**What would let it into Horae**, all of these: the core has passed 4.10's own test
+for going on; the layered baseline exists with its false-positive rate measured; on
+the synthetic ecosystem the challenger beats the baseline and its twin at a width and
+a history a real site has, and reports no more groups in the null world than the
+baseline does; and the same holds on Horae's own history with causes planted. The
+offline trial needs nothing unfrozen. Building the winner into the worker or the
+core is new work, decided then.
+
+*Not Aletheia's world model.* Aletheia, the platform's risk engine, also has a "world
+model" (its DESIGN 10.6): the company's beliefs about the conditions that drive risk,
+held as probabilities over years. Neither of Horae's is that, and neither reads it;
+what Horae sees reaches Aletheia only through its feeds (Aletheia #78), which is where
+a projection goes too (4.10).
 
 ### 6.4 Where models run
 
@@ -1096,17 +1230,17 @@ Horae's core runs without a GPU. Every model is a network client behind its inte
   `HORAE_FORECAST_BATCH` series per request and tries a timed-out request once more,
   so a request's time is bounded however many series a site has, and a replay is not
   lost to one slow answer.
-- **JEPA**: trained and served on the GPU machine by the same server as TimesFM. The
-  server keeps nothing: weights are stored by the site that trained them.
+- **JEPA** (frozen, 2.1): trained and served on the GPU machine by the same server as
+  TimesFM. The server keeps nothing: weights are stored by the site that trained them.
 
 LLM calls are infrequent (per anomaly, not per event) and forecasts are batched, so a
 remote GPU adds no meaningful latency.
 
 ### 6.5 Decision layer
 
-A world model and a decision model do different jobs, and Horae needs both.
+A world model and a decision model do different jobs.
 
-- A **world model** (JEPA, section 6.3) predicts what would happen under a candidate
+- A **world model** (step 3, below) predicts what would happen under a candidate
   action. It has no notion of cost, comfort or risk, so it cannot say which outcome
   is better.
 - A **decision model** chooses. It weighs predicted outcomes by what they are worth
@@ -1122,7 +1256,7 @@ information and action are not on one scale.
 The decision layer closes that gap by stating what the site is trying to achieve as
 *objectives* and choosing against them. There is deliberately no single currency:
 comfort is not converted to money, and some things are not for sale at any price.
-It is proposed in three steps. The first two need no GPU and no new data.
+Steps 1 and 2 are in use and need no GPU. Steps 3 and 4 are frozen (2.1).
 
 #### Step 1: objectives
 
@@ -1258,8 +1392,7 @@ objectives, subject to never crossing a limit.
 - Candidates come only from declared, actuated levers, within each lever's limits.
   Planning chooses among permitted actions and never widens what is permitted.
 - A plan is carried out through the same approved-action path as everything else
-  (section 7). Running it without approval is stage 3, and needs the track record
-  described below.
+  (section 7). Running it without approval is not planned.
 
 #### Step 3 as built
 
@@ -1363,12 +1496,11 @@ them.
   large bill. Objectives stay in their own units, and limits are outside any trade.
 - **A learned policy in charge**, meaning one trained to output actions directly
   (reinforcement learning, decision transformers). They need far more trial and error
-  than one site can safely provide, and they cannot give a reason for a choice, which
-  matters most exactly when Horae is trusted to act without approval. Choosing
-  against explicit objectives over an explicit world model uses the data a site has,
-  and every choice can be traced to a probability, a prediction and a stated
-  objective. A learned model is therefore asked beside the rules and earns a say only on
-  its record (step 4); it never replaces them or acts by itself.
+  than one site can safely provide, and they cannot give a reason for a choice.
+  Choosing against explicit objectives over an explicit world model uses the data a
+  site has, and every choice can be traced to a probability, a prediction and a
+  stated objective. A learned model is therefore asked beside the rules and earns a
+  say only on its record (step 4); it never replaces them or acts by itself.
 
 #### Rules
 
@@ -1379,9 +1511,6 @@ them.
   objectives it serves and the ones it costs.
 - The LLM may explain a recommendation's effects. It does not set objectives or
   choose actions.
-- Later autonomy is tied to objectives: acting without approval is only considered
-  for an action type while the objectives it touches are healthy, and stops when one
-  is at risk.
 
 #### Checking it
 
@@ -1390,8 +1519,8 @@ them.
   right, one where it is wasteful, and one that is a real trade and must be handed to
   the person.
 - **Predicted against realized.** After a remedy is carried out, the change actually
-  seen in each objective is compared with what was predicted. This is the track
-  record that stage 3 is to be set from, and it is logged from the first remedy on.
+  seen in each objective is compared with what was predicted. It is logged from the
+  first remedy on.
 - **Status is right.** Compliance, remaining allowance and burn rate are checked
   against hand-computed values, including across a window boundary and through gaps
   in data. A gap counts as unknown, never as compliant.
@@ -1402,16 +1531,14 @@ them.
 |---|---|---|
 | 1. Advise | Query history, watch future data, report and recommend. | Nothing beyond read access. |
 | 2. Approved | Run intervention tests and remediations after a person approves each one. | Action catalogue, approval flow, audit log, rollback for every action. |
-| 3. Closed loop | Act alone inside an envelope set per action type. | Stage 2 track record, hard limits, rate limits, automatic rollback, kill switch. |
+| 3. Closed loop | Act alone inside an envelope set per action type. | Not planned: changing the estate is Nomos's (2.1). |
 
-Design rules that apply from stage 1 so later stages need no rework:
+Design rules that apply from stage 1:
 
 - Actions are declared in the domain pack with preconditions, blast radius, cost and a
   rollback. Horae cannot invent an action.
-- Every recommendation is recorded with the posterior that justified it, so stage 2
-  approval and stage 3 envelopes can be set from real data on how often it was right.
-- Autonomy is granted per action type, per domain. Nudging a setpoint by one degree
-  and restarting a database are not the same decision.
+- Every recommendation is recorded with the posterior that justified it, so how often
+  it was right can be counted.
 
 ### 7.1 As built
 
@@ -1441,8 +1568,8 @@ Stage 2 is built for levers a pack marks as actuated, and is off unless
   restores.
 - **Audit**: an append-only log of who approved, claimed, reported, cancelled and
   halted. Tokens can be named so that clients are told apart.
-- **Not built:** stage 3 (acting without approval), multi-state devices such as thermostats, and
-  detecting a device being changed by hand during a test.
+- **Not built:** multi-state devices such as thermostats, and detecting a device
+  being changed by hand during a test. Acting without approval is not planned.
 
 ### 7.2 Roles, and agents from outside
 
@@ -1522,8 +1649,8 @@ on the official MCP SDK, and shares no code with the core. The guide is
   the others, sensor drift against neighbouring sensors, humidity not falling during
   cooling, power draw out of line with running status, an exterior door left open
   while conditioning, and conditioning rooms that are unoccupied.
-- **Actions**: none at stage 1. Later: setpoint and schedule changes within comfort
-  limits, requested through the API and carried out by the integration.
+- **Actions**: switching a device on and off for an approved test or remedy (7.1,
+  frozen). Setpoint and schedule changes are not planned.
 - **Objective**: energy per degree-day at held comfort.
 
 ### 8.2 SRE
@@ -1551,7 +1678,7 @@ The first target is a site's network and the automation platform that depends on
   failing, poor signal or roaming for a client, address conflict or lease exhaustion,
   a firmware or software update broke something, a cloud service an integration
   depends on is down, a device dropped off the network.
-- **Actions**: none at stage 1. Later: reload an integration, restart a device.
+- **Actions**: none, and none planned.
 - **Objective**: time to correct root cause, and fewer hours of unavailable entities.
 
 This target also links the two domains: a thermostat that goes unavailable is an SRE
@@ -1628,7 +1755,8 @@ serves its lists.
   list entity kinds. A site with its own pack of the old name keeps working, but it no
   longer replaces the built-in one.
 - *Home Assistant* is one page under the contract.
-- *Not built:* connectors other than Home Assistant's; levers for the new operations;
+- *Not built:* connectors other than Home Assistant's and Nomos's (10.1); levers for
+  the new operations;
   templates for objectives and hypotheses in packs; any check that a connector's
   claimed version or system is true, beyond its token.
 
@@ -1690,14 +1818,18 @@ vocabularies. A declared kind now outranks the shape of an id when a lever is ch
 - **HVAC**: faults injected in simulation or on real equipment (for example, forcing a
   damper), plus measured energy against a TimesFM counterfactual.
 - **Calibration**, in both: when Horae says 80%, it should be right about 80% of the
-  time. This matters more than top-1 accuracy because autonomy envelopes depend on it.
-- **Ablations**: each of LLM, TimesFM and JEPA against its baseline.
+  time. This matters more than top-1 accuracy because a person acts on the number.
+- **At scale**: a statistical method is run on synthetic data at growing width and
+  length of history, with a null world for its false-positive rate (4.10), so that
+  what holds on 600 series is not assumed of 60,000.
+- **Ablations**: the LLM and the forecaster each against its baseline, and a learned
+  dependence model against the layered baseline and against its reconstruction twin.
 
 ## 10. Implementation sketch
 
-- **Language**: Python. TimesFM, the probabilistic programming libraries and the Drain
-  implementation are all Python, and single-node volume does not need more. Ingest is
-  the piece most likely to be rewritten in a compiled language.
+- **Language**: Python. TimesFM and the Drain implementation are both Python, and
+  single-node volume does not need more. Ingest is the piece most likely to be
+  rewritten in a compiled language.
 - **Process model**: one core process with an internal async bus between stages, plus
   the forecast server on the GPU machine. Model calls are asynchronous so a slow or
   unreachable model cannot stall ingest.
@@ -1709,8 +1841,8 @@ vocabularies. A declared kind now outranks the shape of an id when a lever is ch
     store's memory and spill to disk beyond it.
   - On the NAS, inference is limited to closed-form conjugate updates and the seasonal
     baseline forecaster. These are cheap enough to run per event.
-  - Anything heavy (posterior sampling, causal discovery, TimesFM, JEPA) is sent to
-    the GPU machine, so the forecast server there becomes a general compute worker.
+  - Anything heavy (TimesFM, fitting a learned model) is sent to the GPU machine, so
+    the forecast server there is a general compute worker.
     When it is unreachable the work queues; the core keeps ingesting and updating
     conjugate models.
   - Retention, batch sizes and the number of series forecast are configurable.
@@ -1726,9 +1858,9 @@ The OpenAPI document Horae serves at `/v1/openapi.json` is authoritative. Ingest
 back-fill, events, templates, series, anomalies, replays, rival sets, hypotheses,
 recommendations, interventions, actions, the audit log, the event stream, objectives,
 outcomes, connectors, world models, decisions, entities,
-relations and health exist today. No row below is provisional any longer.
+relations and health exist today.
 
-| Area | Provisional path | Purpose |
+| Area | Path | Purpose |
 |---|---|---|
 | Ingest | `POST /v1/events` | Push events and readings, singly or in batches. |
 | Back-fill | `POST /v1/backfill` | Load history in bulk without raising live alerts. |
@@ -1750,7 +1882,7 @@ relations and health exist today. No row below is provisional any longer.
 | World models | `/v1/world-models`, `.../fit`, `.../predict`, `.../plan` | Declare what to predict and which levers a plan may use; read how well it predicts held-out history; ask what a schedule would lead to; plan. |
 | Health | `GET /v1/health` | Status of stores, model backends and ingest lag. |
 
-Horae never reaches into the target system. At stage 2 and beyond it publishes an
+Horae never reaches into the target system. At stage 2 it publishes an
 action request, and the client (the Home Assistant integration, for HVAC) performs it
 and reports back. This keeps actuation credentials out of Horae.
 
@@ -1833,10 +1965,10 @@ follows Nomos's pages the same way.
     connector to back-fill hourly summaries (section 4.8). Then the 16-switch hold is
     measured again on daily windows over years.
 13. **Context** (proposal, after 12): context series computed from time and location,
-    used first as world-model drivers; declared schedules sent by connectors; context
-    as a control and a smooth yearly rival in hypothesis tests; detection with the
-    context part taken out. Each statistical step needs its known-answer test and
-    measured false-positive rate (section 4.9).
+    used first as a control and a smooth yearly rival in hypothesis tests; detection
+    with the context part taken out; declared schedules sent by connectors. Each
+    statistical step needs its known-answer test and measured false-positive rate
+    (section 4.9).
 14. **Ecosystem model** (proposal): one model per site of structure, behaviours and
     failure modes, driving detection, explanation and projection, in the seven steps
     of section 4.10. Steps 4 to 7 wait on the result of steps 1 to 3. Steps 1 to
@@ -1845,7 +1977,10 @@ follows Nomos's pages the same way.
     settling in shadow for a week) 125 of 363 questions would end explained or
     expected, against 8 supported in 279 before; faults injected in replay that
     detection could see were found 391 times in 401, and 995 times in 1,042 once
-    the injection was made fair. Of step 4, grouping is built as a report.
+    the injection was made fair. Of step 4, grouping is built as a report. The
+    dependence model of step 5 is a layered linear baseline first; a learned
+    challenger is tried offline on a synthetic ecosystem and is not a step (4.10,
+    6.3).
 
 ## 12. Risks
 
@@ -1854,20 +1989,21 @@ follows Nomos's pages the same way.
 | Spurious correlations presented as causes | Section 5.3; observational and interventional evidence are labelled separately. |
 | LLM invents dependencies | Proposals must compile to a testable form and are grounded in topology. |
 | Two domains slow the first version | Share the core, keep each pack thin, and cut SRE actions from early stages. |
-| Causal discovery does not scale | Restrict to topology neighbourhoods and pre-anomaly windows. |
 | Topology is missing or wrong | Treat edges as beliefs with their own confidence; learn them from confirmed hypotheses. |
-| JEPA yields nothing useful | Planning against objectives over a fitted baseline is the product path; JEPA is used per target only where it beats it on held-out history. |
+| A learned model yields nothing useful | Every job has a plain model that is the product path; a learned one is used only where it beats it (4.10). |
+| A learned model is credited with what pooling, architecture or an anchor did | It is run against its own architecture trained by reconstruction, on a synthetic world with a null (4.10). |
+| What works on 600 series fails on 60,000 | A method is tested at growing width and history before it is called done (9). |
+| A shared model leaks one site to another | Nothing fitted to a site leaves it, a shared base is trained on no site's data, and a request holds one site's series (4.7). |
 | A search exploits a learned model's errors | A plan made with a learned model is re-scored by the baseline, and never accepted if the baseline finds it worse for a limit. |
 | The world model is wrong about a real building | Its held-out error and band coverage are reported, an overconfident band is widened, every plan needs approval, and each is scored against what happened. |
 | Objectives are set badly | They are visible and editable, none is assumed, and each shows its live status, so a target that is never met or never threatened is obvious. |
 | Serving a stated objective harms an unstated one | Objectives rank but never permit: levers, caps, approval and rollback apply regardless. |
 | A budget is protected at the cost of something that matters more | Objectives are ranked, limits first, and a limit overrides every budget. |
-| An action causes harm | Declared actions only, rollback required, per-action autonomy, kill switch. |
+| An action causes harm | Declared actions only, approval of each plan, rollback required, a halt. |
 | A season is taken for a cause, or a cause for a season | Slow conditions are held back until they repeat (5.4); daily windows are compared within the same month, so a season alone is untestable by watching (4.8); context can be held steady as a control; a cause outside the system is never more than associated (4.9). |
 | Moderate drift over years passes for a monthly cause | Measured at about 16% for counts (4.8); the smooth yearly rival and context as a control (4.9) are the remedy to try. |
 | Long history outgrows the NAS | Raw events age out; summaries are small and measured before defaults are fixed; the hourly tier's length is a setting (4.8). |
 | Summaries silently lose detail a test needs | A read names its tier; a condition finer than the tier is refused, not smeared (4.8). |
-
 | The ecosystem model adds weight without fixing the core | Its first three steps are judged on the first deployment before the rest is built (4.10). |
 | A signal with no role hides something real | It is still stored and can be a candidate cause; giving it a behaviour is one change, by a person, a pack or a tested proposal (4.10). |
 | A projection is taken for more than it is | A projection is evidence with its counts and the length of the watch, never a probability of failure; Aletheia forms the belief (4.10). |
@@ -1879,6 +2015,7 @@ None outstanding for milestone 1. To revisit once there is real data:
 1. Is the Home Assistant route enough for UniFi data, or is the direct poller needed?
 2. Does the core stay inside its memory target on the NAS at real event volume?
 3. Does TimesFM beat the seasonal baseline by enough to justify the GPU dependency?
+   Its licence makes the forecaster itself an open choice (6.2).
 
 For the decision layer (section 6.5), to revisit once objectives have run on real
 data:
@@ -1900,15 +2037,28 @@ For long history and context (sections 4.8 and 4.9):
 9. Is taking the context part out before forecasting enough for detection, or does
    TimesFM do better given context directly, where its version supports that?
 
-### Ideas for later
+Ideas 10 and 11 (a wider world model; explaining hypothesis tests) were taken up in
+4.10.
 
-Not decided; to be designed in detail when the work starts.
+From the literature reviews (`reports/`), recommended there and not yet decided:
 
-10. **A wider world model.** Taken up: proposed in 4.10 (2026-12-12).
-11. **Explaining hypothesis tests.** Taken up: the explanation record of 4.10.
+12. "Supported" is a 90% posterior, re-tested every hour. That is not a 10% error
+    rate, and testing until the bar is crossed raises it. The first review's repair is
+    to calibrate against negative controls, conditions drawn from unrelated entities
+    at the same site, and to report the measured false-support rate beside each
+    posterior.
+13. Each stage has its own known-answer test, and the guarantees do not compose. What
+    is the rate of wrong explanations from end to end, on replays with causes planted
+    and on replays with none?
+14. At what width and length of history does a learned dependence model first beat the
+    layered baseline, if it does, and does the latent objective beat its twin (4.10)?
+15. Should the frozen parts with no place in the direction be deleted (2.1)?
 
 ## 14. Prior work consulted
 
+- Horae's own reviews, with the notes behind them (2027-01-01):
+  `reports/Horae modeling literature review.md` and
+  `reports/Horae learned models at scale.md`
 - [GALA: graph-augmented LLM agentic workflows for root cause analysis](https://arxiv.org/html/2508.12472v1)
 - [TAMO: tool-assisted LLM agent for root cause analysis](https://www.arxiv.org/pdf/2504.20462v1)
 - [LLMRCA: heterogeneous causal graph over metrics, logs and traces](https://www.doc.ic.ac.uk/~gcasale/content/pdfs/tosem26llmrca.pdf)
