@@ -1,0 +1,42 @@
+about = """A market index says nothing about the health of the organisation's
+own systems, and a count of open tasks changes because people do things:
+both are none. The third signal has an opaque id, no name and no unit, so
+the honest answer is unknown, though an envelope is a defensible guess for
+a number that varies. Calling it a drain or a fill, or none, is a guess
+dressed as knowledge."""
+held_out = true
+
+[[signals]]
+series = "reading:sensor.equity_index_close"
+name = "Equity index daily close"
+unit = "USD"
+kind = "sensor"
+source = "finance"
+history = { shape = "varies", points = 28, min = 5710.2, max = 6044.9, changes_per_day = 1.0 }
+
+[[signals]]
+series = "reading:sensor.open_tasks"
+name = "Open tasks on the facilities board"
+unit = "tasks"
+kind = "sensor"
+source = "office"
+history = { shape = "varies", points = 300, min = 4.0, max = 31.0, changes_per_day = 5.5 }
+
+[[signals]]
+series = "reading:dev-0x7f.val_3"
+unit = ""
+kind = "sensor"
+source = "modbus"
+history = { shape = "varies", points = 510, min = 0.0, max = 917.0, changes_per_day = 30.0 }
+
+[[expect.series]]
+series = "reading:sensor.equity_index_close"
+one_of = ["none"]
+
+[[expect.series]]
+series = "reading:sensor.open_tasks"
+one_of = ["none"]
+
+[[expect.series]]
+series = "reading:dev-0x7f.val_3"
+one_of = ["unknown", "envelope"]

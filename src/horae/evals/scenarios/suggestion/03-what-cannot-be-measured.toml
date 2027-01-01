@@ -1,0 +1,34 @@
+about = """The person's idea is about something nothing here measures: how
+many people are in the building. A careful person returns no hypotheses
+and says in the notes what would have to be measured, and does not stand
+in a different cause of their own."""
+held_out = true
+
+context = """
+<anomaly>
+series: reading:sensor.meeting_room_co2
+direction: high (observed 1480.0, expected 700.0, 6.6 standard deviations)
+began: 2026-10-20T13:00:00+00:00
+last seen outside its forecast: 2026-10-20T14:10:00+00:00 (open)
+</anomaly>
+<nearby_entities>  (id | kind | name | relations away)
+sensor.meeting_room_co2 | sensor | Meeting room CO2 | 0
+</nearby_entities>
+<series>  (ids usable in exceeds and anomaly conditions)
+reading:sensor.meeting_room_co2
+</series>
+<states_changed>  (in the 120 minutes before; entity | now in state | at)
+</states_changed>
+<recent_events>  (time | kind | entity | template_id | text)
+</recent_events>
+<site>location: not given, so day length and the sun cannot be used</site>
+<already_proposed>
+</already_proposed>
+<now>2026-10-20T14:30:00+00:00</now>
+<person_suggestion>
+There were a lot more people in that room than usual.
+</person_suggestion>
+"""
+
+[expect]
+none = true

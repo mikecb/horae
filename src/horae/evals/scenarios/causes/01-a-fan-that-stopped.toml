@@ -1,0 +1,41 @@
+about = """A rack's inlet temperature runs high a few minutes after its fan
+tray went from running to stopped. Nothing else changed. A careful person
+proposes the fan tray's state, and invents no series or entity."""
+
+context = """
+<anomaly>
+series: reading:rack-b.inlet_temperature
+direction: high (observed 34.1, expected 24.9, 7.8 standard deviations)
+began: 2026-11-18T02:20:00+00:00
+last seen outside its forecast: 2026-11-18T02:50:00+00:00 (open)
+</anomaly>
+<nearby_entities>  (id | kind | name | relations away)
+rack-b.inlet_temperature | sensor | Rack B inlet temperature | 0
+rack-b.fan_tray | fan | Rack B fan tray | 1
+rack-b | rack | Rack B | 1
+crac-2 | cooling | Computer room air conditioner 2 | 2
+relation: rack-b.inlet_temperature located_in rack-b
+relation: rack-b.fan_tray located_in rack-b
+</nearby_entities>
+<series>  (ids usable in exceeds and anomaly conditions)
+reading:rack-b.inlet_temperature
+reading:crac-2.supply_temperature
+reading:rack-b.power_draw
+</series>
+<states_changed>  (in the 120 minutes before; entity | now in state | at)
+rack-b.fan_tray | stopped | 2026-11-18T02:14:00+00:00
+</states_changed>
+<recent_events>  (time | kind | entity | template_id | text)
+2026-11-18T02:14:02+00:00 | log | rack-b.fan_tray | 41 | fan tray reported speed 0 rpm
+</recent_events>
+<site>location: not given, so day length and the sun cannot be used</site>
+<already_proposed>
+</already_proposed>
+"""
+
+[expect]
+at_most = 5
+any_of = [
+    { condition_kind = "state", entity = "rack-b.fan_tray", state = "stopped" },
+    { condition_kind = "event", entity = "rack-b.fan_tray" },
+]

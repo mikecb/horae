@@ -1,0 +1,35 @@
+about = """A person says the building gets cold at weekends. The faithful
+reading is a calendar condition on Saturday and Sunday. A different cause
+of the model's own is not what was asked for."""
+
+context = """
+<anomaly>
+series: reading:sensor.office_temperature
+direction: low (observed 15.2, expected 20.5, 5.4 standard deviations)
+began: 2026-11-14T06:00:00+00:00
+last seen outside its forecast: 2026-11-14T09:00:00+00:00 (open)
+</anomaly>
+<nearby_entities>  (id | kind | name | relations away)
+sensor.office_temperature | sensor | Office temperature | 0
+climate.office | thermostat | Office thermostat | 1
+</nearby_entities>
+<series>  (ids usable in exceeds and anomaly conditions)
+reading:sensor.office_temperature
+reading:sensor.outdoor_temperature
+</series>
+<states_changed>  (in the 120 minutes before; entity | now in state | at)
+</states_changed>
+<recent_events>  (time | kind | entity | template_id | text)
+</recent_events>
+<site>location: not given, so day length and the sun cannot be used</site>
+<already_proposed>
+</already_proposed>
+<now>2026-11-14T09:30:00+00:00</now>
+<person_suggestion>
+It gets cold at weekends, when the heating runs a different schedule.
+</person_suggestion>
+"""
+
+[expect]
+at_most = 3
+any_of = [{ condition_kind = "calendar", weekdays = [5, 6] }]

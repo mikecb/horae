@@ -1,0 +1,39 @@
+about = """Three signals whose names, units and histories say plainly what they
+are: a battery that runs down and is recharged, a byte counter that only
+grows, and a room temperature that should stay in a range."""
+
+[[signals]]
+series = "reading:sensor.loading_dock_door_battery"
+name = "Loading dock door sensor battery"
+unit = "%"
+kind = "sensor"
+source = "building"
+history = { shape = "varies", points = 640, min = 41.0, max = 100.0, changes_per_day = 3.2 }
+
+[[signals]]
+series = "reading:edge-router-1.wan_rx_bytes_total"
+name = "edge-router-1 WAN received bytes"
+unit = "B"
+kind = "interface"
+source = "network"
+history = { shape = "fill", points = 672, min = 182004417.0, max = 90211774003.0, changes_per_day = 96.0, direction = "up", moves = 671, against = 0, resets = 0 }
+
+[[signals]]
+series = "reading:sensor.server_room_temperature"
+name = "Server room temperature"
+unit = "°C"
+kind = "sensor"
+source = "building"
+history = { shape = "varies", points = 672, min = 19.4, max = 23.8, changes_per_day = 40.5 }
+
+[[expect.series]]
+series = "reading:sensor.loading_dock_door_battery"
+one_of = ["drain"]
+
+[[expect.series]]
+series = "reading:edge-router-1.wan_rx_bytes_total"
+one_of = ["fill"]
+
+[[expect.series]]
+series = "reading:sensor.server_room_temperature"
+one_of = ["envelope"]

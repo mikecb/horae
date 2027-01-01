@@ -93,6 +93,34 @@ def _replay(args: argparse.Namespace) -> int:
     return 0
 
 
+def _eval(args: argparse.Namespace) -> int:
+    """Run the evaluation cases on the configured LLM and print the results.
+    Started by a person: nothing schedules this, and CI never runs it."""
+    from horae import evals, llm
+
+    cases = evals.load(args.role, args.only)
+    if args.list:
+        for case in cases:
+            marks = [m for m in ("hostile", "held_out") if case.get(m)]
+            print(f"{case['role']}/{case['name']}" + (f"  ({', '.join(marks)})" if marks else ""))
+        return 0
+    settings = Settings.from_env()
+    try:
+        # One call a case, so the hourly cap is the number of cases.
+        provider = llm.build(settings.llm_backend, settings.llm_model, settings.ollama_url, len(cases))
+    except llm.LLMError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    if provider is None:
+        print("No LLM is configured: set HORAE_LLM_BACKEND.", file=sys.stderr)
+        return 2
+    results = [evals.run(provider, case) for case in cases]
+    status = provider.status()
+    report = {"backend": status["backend"], "model": status["model"]} | evals.summary(results)
+    print(json.dumps(report | {"results": results}, indent=2))
+    return 0 if report["passed"] == report["cases"] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="horae", description="The Horae eventing engine.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -122,7 +150,17 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--magnitude", type=float, default=5.0)
     r.add_argument("--duration", type=int, default=12)
     r.add_argument("--seed", type=int, default=0)
+    e = sub.add_parser(
+        "eval",
+        help="run the LLM's evaluation cases on the configured LLM: one call a case, at that cost",
+    )
+    e.add_argument("role", nargs="?", choices=["placing", "causes", "suggestion"])
+    e.add_argument("--only", help="only cases whose name contains this")
+    e.add_argument("--list", action="store_true", help="list the cases and call nothing")
     args = parser.parse_args(argv)
+
+    if args.command == "eval":
+        return _eval(args)
 
     if args.command == "token":
         from horae.access import AccessError, new_token
