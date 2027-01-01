@@ -157,10 +157,10 @@ def records(meta, held: dict[str, dict[str, Any]], now: str) -> dict[str, dict[s
     for record in found:
         before = held.get(key(record))
         if record["state"] != "open":
-            same = before is not None and all(
-                before.get(k) == record[k] for k in ("state", "decided_by", "undone", "tier")
-            )
-            record["decided_at"] = before["decided_at"] if same and before.get("decided_at") else now
+            record["decided_at"] = now
+            if before is not None and before.get("decided_at"):
+                if all(before.get(k) == record[k] for k in ("state", "decided_by", "undone", "tier")):
+                    record["decided_at"] = before["decided_at"]
         out[key(record)] = record
     return out
 
