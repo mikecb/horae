@@ -37,6 +37,9 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
   sets it.
 - `src/horae/signals.py`, `belief/` – hypotheses and their Bayesian comparison.
 - `src/horae/propose.py`, `llm.py` – candidate causes, statistical and from an LLM.
+- `src/horae/agentwork.py` – what each call of the LLM was and used, what came of it
+  (the `agent-work` feed), and the earlier decisions a role is shown
+  (`docs/feeds.md`). No free text goes in the feed, and a series is named by a digest.
 - `src/horae/decide.py`, `packs/` – recommendations, and what may be recommended.
 - `src/horae/objectives.py` – limits, service-level objectives and budgets, their
   standing, and how recommendations are weighed against them.

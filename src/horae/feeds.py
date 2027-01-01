@@ -23,7 +23,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-FEEDS = ("readings", "anomalies")
+from horae import agentwork
+
+FEEDS = ("readings", "anomalies", "agent-work")
 V = 1
 # An objective's standing as a number: higher is worse.
 STANDING = {"ok": 0, "at_risk": 1, "breached": 2}
@@ -302,6 +304,7 @@ class Publisher:
             if feed == "readings" and op == "upsert" and key not in current:
                 lines.append(("readings", key, "retire", record))
         lines += self._anomaly_lines()
+        lines += agentwork.lines(self.meta, self._last, stamp(now))
         if lines:
             self.meta.append_feed_lines(lines, stamp(now))
             for feed, key, op, record in lines:
@@ -338,9 +341,22 @@ def _matches(entity: dict[str, Any], field: str, pattern: str) -> bool:
     return fnmatch.fnmatchcase(str(entity.get(field) or ""), pattern)
 
 
+def _key(row: dict[str, Any]) -> dict[str, Any]:
+    if row["feed"] == "readings":
+        return {"indicator": row["key"]}
+    if row["feed"] == agentwork.FEED:
+        kind, _, ident = row["key"].partition(":")
+        return {"kind": kind, "id": ident}
+    return {"id": row["key"]}
+
+
 def _line(row: dict[str, Any]) -> dict[str, Any]:
     record = row["record"]
     effective = record.get("at")
+    if row["feed"] == agentwork.FEED:
+        effective = next(
+            (record[k] for k in ("decided_at", "ended_at", "started_at", "opened_at") if record.get(k)), None
+        )
     if row["feed"] == "anomalies":
         effective = record.get("end_time") if row["op"] == "retire" else record.get("start_time")
     return {
@@ -350,7 +366,7 @@ def _line(row: dict[str, Any]) -> dict[str, Any]:
         "op": row["op"],
         "recorded_at": row["recorded_at"],
         "effective_at": effective or row["recorded_at"],
-        "key": {"indicator": row["key"]} if row["feed"] == "readings" else {"id": row["key"]},
+        "key": _key(row),
         "record": record,
     }
 

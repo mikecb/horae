@@ -15,6 +15,7 @@ another system wants changed in Horae is asked of a person, in Horae.
 |---|---|---|
 | `readings` | indicator | Aletheia |
 | `anomalies` | live anomaly | Aletheia, Nomos |
+| `agent-work` | call of the built-in LLM, and thing that came of one | none yet |
 
 Each feed belongs to a site, like everything else in Horae. A reader is granted one
 site's feeds and sees only those.
@@ -153,6 +154,63 @@ changes the [Nomos connector](connectors/nomos.md) sent for the same entity in t
 also reads Nomos's `inventory-changes` can see by them that the anomaly may follow
 a change it already has, and weigh the two as one. It is an empty list when there
 were none, and `null` when the entity is not known.
+
+## `agent-work`
+
+What Horae's built-in LLM did, in the shape the platform's services share for their
+agents (Pallas's
+[AGENTS-CONVENTION.md](https://github.com/mikecb/pallas/blob/main/AGENTS-CONVENTION.md)).
+Horae runs no agents of its own. Its LLM has no tools and is asked three things, and
+each is a role here: `placing` (what a batch of unplaced series are), `causes` (what
+may explain an anomaly) and `suggestion` (a person's idea written down as
+hypotheses). The key is `{"kind": ..., "id": ...}`, and nothing is retired: a call
+or what came of it is a fact that stays.
+
+A `job` is one call:
+
+```json
+{"kind": "job", "id": "run_212", "role": "causes", "state": "completed",
+ "backend": "anthropic", "model": "claude-opus-5-5",
+ "prompt": "sha256:9f2c…", "queued_at": null,
+ "started_at": "2026-12-09T11:58:02+00:00", "ended_at": "2026-12-09T11:58:31+00:00",
+ "usage": {"requests": 1, "input_tokens": 5210, "output_tokens": 840,
+           "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+ "cost_usd": null}
+```
+
+`prompt` is a digest of the role's instructions, so a reader can tell when they
+changed. `usage` and `cost_usd` are what the provider reported: a count it did not
+report is `null`, never 0, and a provider that reports nothing leaves `usage` null.
+A call that failed is a job with state `failed`. A call the hourly limit refused was
+never made and is not a job.
+
+A `change` is one thing that came of a call:
+
+```json
+{"kind": "change", "id": "hyp_931", "role": "causes", "job": "run_212",
+ "change": "hypothesis", "tier": "proposal", "state": "accepted",
+ "opened_at": "2026-12-09T11:58:31+00:00", "decided_at": "2026-12-09T13:00:00Z",
+ "decided_by": "service", "undone": null}
+```
+
+| `change` | Stands as |
+|---|---|
+| `hypothesis` | A proposal the tests decide: `open` while it is tested, `accepted` when supported, `rejected` when refuted, `expired` when stale. Decided by the `service`. |
+| `role` | `auto` and `applied` when Horae placed the series on the proposal (`undone` turns true if a pack, the history or a person later placed it as something else). Otherwise a proposal: `open` while the history does not allow it, then `accepted` or `rejected` when something else placed the series, by a `person` or the `service`. |
+
+The feed carries identifiers, times and counts, and no free text: no title, reason
+or note. A series is named by a digest of its id (`role_` and sixteen hex digits),
+because an id can hold a device's or a person's name. `decided_at` is when Horae
+first published the decision, within a minute of it, since the store keeps only how
+a hypothesis or a role stands now. `job` is `null` for what the LLM proposed before
+calls were kept. `effective_at` is the latest of the record's own times.
+
+Before it proposes again, each role is shown its last five decisions, newest
+first, as `earlier_decisions` in its input: for `placing`, proposals that a pack, the
+history or a person judged; for the other two, hypotheses the tests supported or
+refuted. Words a person or the model wrote travel there under names beginning
+`untrusted_`, and the instructions say they are data. They are the site's own: a
+site's model is never shown another site's decisions.
 
 ## Who may read
 

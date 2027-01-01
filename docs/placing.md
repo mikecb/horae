@@ -55,6 +55,10 @@ about the series still unplaced: one call every half hour while any wait, for up
 `HORAE_LLM_MAX_PER_HOUR`. It is told each series' id, name, unit, kind, source and
 the summary of its history, and answers `envelope`, `drain`, `fill`, `none` or
 `unknown` with a one-line reason. It is asked once per series.
+With each batch it is shown the last few of its proposals that a pack, the history or
+a person then judged (`earlier_decisions`, see the
+[`agent-work` feed](feeds.md#agent-work)), so that a person's correction of one series
+can inform what it says of the next.
 
 The LLM proposes and the history decides, as far as there is a test:
 

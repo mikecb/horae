@@ -1106,6 +1106,16 @@ LLM root-cause systems report hallucinated dependencies as the main failure, and
 remedy they converge on is grounding in a topology graph and tool-collected evidence.
 Horae follows that: the LLM proposes, the Bayesian engine disposes.
 
+As built: every call is kept in the site's store (`llm_runs`: role, outcome, backend,
+model, a digest of the instructions, and the tokens the provider reported, null where
+it reported none), and published with what came of it as the `agent-work` feed
+(`agentwork.py`, `docs/feeds.md`), in the shape the platform's services share for
+their agents. Each of the three roles (`placing`, `causes`, `suggestion`) is shown its
+last five decided proposals before it proposes again. That changes what the model is
+told, never what decides: a role is still held to the history by `place.admitted`, and
+a hypothesis is still decided by the tests. Not built: nothing reads the feed yet, and
+whether the earlier decisions improve what is proposed has not been measured.
+
 ### 6.2 Time-series model (TimesFM)
 
 Used for: forecasting and anomaly detection, and for counterfactual baselines ("what

@@ -245,6 +245,20 @@ CREATE TABLE IF NOT EXISTS feed_lines (
 );
 CREATE INDEX IF NOT EXISTS feed_lines_key ON feed_lines (feed, key, seq);
 CREATE INDEX IF NOT EXISTS feed_lines_recorded ON feed_lines (recorded_at);
+CREATE TABLE IF NOT EXISTS llm_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    role TEXT NOT NULL,
+    state TEXT NOT NULL,
+    backend TEXT,
+    model TEXT,
+    prompt TEXT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    usage TEXT,
+    cost_usd REAL,
+    subject TEXT,
+    made TEXT
+);
 CREATE TABLE IF NOT EXISTS roles (
     series TEXT PRIMARY KEY,
     behaviour TEXT NOT NULL,
@@ -1154,6 +1168,69 @@ class MetaStore:
         with self._reading() as conn:
             rows = conn.execute(sql, args).fetchall()
         return [self._feed_row(r) for r in rows]
+
+    # What each call of the LLM was and used (agentwork.py).
+
+    def add_llm_run(self, run: dict[str, Any]) -> int:
+        """Keep one call of the LLM: its role, how it ended, what it ran on and used."""
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "INSERT INTO llm_runs (role, state, backend, model, prompt, started_at, ended_at, "
+                "usage, cost_usd, subject) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    run["role"],
+                    run["state"],
+                    run.get("backend"),
+                    run.get("model"),
+                    run.get("prompt"),
+                    run["started_at"],
+                    run.get("ended_at"),
+                    json.dumps(run["usage"]) if run.get("usage") is not None else None,
+                    run.get("cost_usd"),
+                    run.get("subject"),
+                ],
+            )
+        return cur.lastrowid
+
+    def set_llm_run_made(self, run_id: int, made: list[Any]) -> None:
+        """Record what came of a call: the hypotheses it added, or the series it spoke of."""
+        with self._lock, self._conn:
+            self._conn.execute("UPDATE llm_runs SET made = ? WHERE id = ?", [json.dumps(made), run_id])
+
+    def list_llm_runs(self, limit: int = 100_000) -> list[dict[str, Any]]:
+        """Oldest first."""
+        with self._reading() as conn:
+            rows = conn.execute("SELECT * FROM llm_runs ORDER BY id LIMIT ?", [limit]).fetchall()
+        out = []
+        for r in rows:
+            row = dict(r)
+            row["usage"] = json.loads(row["usage"]) if row["usage"] else None
+            row["made"] = json.loads(row["made"]) if row["made"] else []
+            out.append(row)
+        return out
+
+    def hypotheses_from(self, sources: tuple[str, ...]) -> list[dict[str, Any]]:
+        """Every hypothesis from these sources, oldest first: id, set, title, standing, when."""
+        with self._reading() as conn:
+            rows = conn.execute(
+                "SELECT id, rival_set_id, title, source, status, registered_at FROM hypotheses "
+                f"WHERE source IN ({', '.join('?' * len(sources))}) ORDER BY id",
+                list(sources),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def last_hypothesis_id(self) -> int:
+        with self._reading() as conn:
+            return conn.execute("SELECT coalesce(max(id), 0) FROM hypotheses").fetchone()[0]
+
+    def proposed_roles(self) -> list[dict[str, Any]]:
+        """Every role the LLM has proposed a behaviour for."""
+        with self._reading() as conn:
+            rows = conn.execute(
+                "SELECT series, behaviour, basis, proposed, asked_at, note FROM roles "
+                "WHERE proposed IS NOT NULL ORDER BY series"
+            ).fetchall()
+        return [dict(r) for r in rows]
 
     # Roles: what each series is placed as (place.py).
 
