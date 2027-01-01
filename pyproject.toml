@@ -51,6 +51,10 @@ line-length = 110
 target-version = "py311"
 src = ["src", "tests", "kit/src"]
 
+[tool.ruff.format]
+# The family's case-drafting kit, copied whole from Pallas and kept as it is there.
+exclude = ["src/horae/evals/casedraft.py"]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 ignore = [

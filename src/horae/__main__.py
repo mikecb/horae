@@ -121,6 +121,49 @@ def _eval(args: argparse.Namespace) -> int:
     return 0 if report["passed"] == report["cases"] else 1
 
 
+def _eval_draft(args: argparse.Namespace) -> int:
+    """Draft a case from a role a person corrected, or confirm one. A person
+    starts it: the core never does, and nothing schedules it."""
+    from pathlib import Path
+
+    import httpx
+
+    from horae import llm
+    from horae.evals import casedraft, draft
+
+    try:
+        if args.command == "eval-confirm":
+            path = draft.confirm(Path(args.draft), args.held_out)
+            print(f"Confirmed; the case is {path}.")
+            return 0
+        url = os.environ.get("HORAE_URL", "http://127.0.0.1:8750").rstrip("/")
+        token = os.environ.get("HORAE_TOKENS", "").split(",")[0].strip()
+        with httpx.Client(base_url=url, headers={"Authorization": f"Bearer {token}"}, timeout=30) as http:
+            response = http.get("/v1/roles", params={"basis": "asserted", "limit": 10_000})
+        if response.status_code != 200:
+            print(response.text, file=sys.stderr)
+            return 1
+        roles = response.json()
+        if args.list or not args.series:
+            print(json.dumps(draft.waiting(roles), indent=2))
+            return 0
+        found = [r for r in draft.corrected(roles) if args.series in (r["series"], draft.decision(r)["id"])]
+        if not found:
+            print("No role a person corrected has that series or id.", file=sys.stderr)
+            return 2
+        settings = Settings.from_env()
+        provider = llm.build(settings.llm_backend, settings.llm_model, settings.ollama_url, 1)
+        if provider is None:
+            print("No LLM is configured: set HORAE_LLM_BACKEND.", file=sys.stderr)
+            return 2
+        path = draft.draft(found[0], draft.asker(provider))
+    except (casedraft.DraftFailed, llm.LLMError, OSError, ValueError) as exc:
+        print(f"No: {exc}", file=sys.stderr)
+        return 2
+    print(f"Draft kept at {path}. Read it, then: horae eval-confirm {path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="horae", description="The Horae eventing engine.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -157,10 +200,22 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("role", nargs="?", choices=["placing", "causes", "suggestion"])
     e.add_argument("--only", help="only cases whose name contains this")
     e.add_argument("--list", action="store_true", help="list the cases and call nothing")
+    d = sub.add_parser(
+        "eval-draft",
+        help="draft a placing case from a role a person corrected, on a running Horae (HORAE_URL, "
+        "HORAE_TOKENS): one call to the configured LLM, at that cost",
+    )
+    d.add_argument("series", nargs="?", help="the series, or its id as --list prints it")
+    d.add_argument("--list", action="store_true", help="corrected roles with no case yet; calls no model")
+    c = sub.add_parser("eval-confirm", help="confirm a drafted case you have read, so that it counts")
+    c.add_argument("draft")
+    c.add_argument("--held-out", action="store_true", help="keep it from anything that tunes the role")
     args = parser.parse_args(argv)
 
     if args.command == "eval":
         return _eval(args)
+    if args.command in ("eval-draft", "eval-confirm"):
+        return _eval_draft(args)
 
     if args.command == "token":
         from horae.access import AccessError, new_token

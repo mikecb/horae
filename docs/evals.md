@@ -57,11 +57,48 @@ and CI never runs one. CI runs `tests/test_evals.py`, which calls no model: it c
 that the cases keep the convention (the family's `check_evals`), and that the scorer
 passes a scripted right answer and fails a scripted wrong one for every case.
 
+## Drafting a case from a role a person corrected
+
+A role was wrong where a person put it right, so that is where a new case is worth
+having. In Horae a person decides one thing the LLM proposes: what a series is. When a
+person asserts a behaviour other than the one the LLM proposed, a `placing` case can be
+drafted from it. What `causes` and `suggestion` propose is decided by the tests, not by
+a person, so nothing is drafted for those two roles.
+
+```sh
+export HORAE_URL=http://localhost:8750 HORAE_TOKENS=...      # a token with the read role
+export HORAE_EVAL_DRAFTS=./eval-drafts HORAE_EVAL_CASES=./eval-cases
+horae eval-draft --list                       # corrected roles with no case yet; calls no model
+horae eval-draft reading:sensor.filter_hours  # one call to the configured LLM; keeps a draft
+horae eval-confirm eval-drafts/placing/role_1f0c....toml --held-out
+```
+
+- `eval-draft` is a client like any other: it reads `GET /v1/roles?basis=asserted` and
+  keeps those whose `proposed` differs from their `behaviour`. The core calls no model
+  for it and schedules nothing. A person starts each draft.
+- The drafting is the family's kit, copied whole from Pallas
+  (`src/horae/evals/casedraft.py`). It shows the drafter the signal, what was proposed,
+  what the person put in its place and the note they typed, all as data, and two
+  `placing` cases that are not held out as examples of the form. The drafter is told to
+  invent the situation and to copy no name from what it is shown.
+- The draft's header is set by the kit: `role`, and `drawn_from`, which is the series'
+  digest as in the [`agent-work` feed](feeds.md#agent-work). The drafter cannot mark its
+  own draft held out, hostile or confirmed. A draft that cannot be asked of the role and
+  scored is refused.
+- A draft is not a case. `eval-confirm` moves it to `HORAE_EVAL_CASES/placing/` with
+  `confirmed_by = "person"`, and `horae eval` then runs it beside the built-in cases.
+  `--held-out` keeps it from anything that tunes the role; a third of a role's cases
+  must be.
+- Read a draft before you confirm it. A case is kept on the machine that ran the
+  command and is put to the LLM whichever site is being looked at, so it must carry
+  nothing of the site it was drawn from. The drafter is told so, and the reading is the
+  check.
+
 ## Not built
 
 - No bar: a low score changes nothing in how the LLM is used. The limits above hold
   whatever it scores.
 - No result is kept. A run prints its report and that is all.
-- Cases are not yet drafted from proposals that were overruled (`earlier_decisions`
-  shows those to the role instead, see the [`agent-work` feed](feeds.md#agent-work)).
-  When they are, the drafter will not be the role judged, and a person confirms each.
+- Drafting has not been run on a real model, and neither has a drafted case.
+- `horae eval-confirm` has no sign-in: Horae's command line has none. Whoever can write
+  to the cases folder can confirm.

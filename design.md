@@ -1121,6 +1121,12 @@ with an instruction planted in what it reads and one held out from anything that
 it. `horae eval` runs them on the configured LLM when a person asks; nothing runs them
 automatically, since a run is paid for. They have not yet been run on a real model.
 
+A `placing` case can be drafted from a role a person corrected (`horae eval-draft`,
+`src/horae/evals/draft.py`): one call to the configured LLM, started by a person from the
+command line through the API, never by the core. The draft counts once a person has read
+and confirmed it (`horae eval-confirm`). Nothing is drafted for `causes` or `suggestion`,
+whose proposals the tests decide. Drafting has not yet been run on a real model.
+
 ### 6.2 Time-series model (TimesFM)
 
 Used for: forecasting and anomaly detection, and for counterfactual baselines ("what

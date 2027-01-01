@@ -46,6 +46,13 @@ def load(role: str | None = None, only: str | None = None) -> list[dict[str, Any
             if path.name.endswith(".toml") and (only is None or only in path.name):
                 case = tomllib.loads(path.read_text())
                 out.append(case | {"role": folder.name, "name": path.name.removesuffix(".toml")})
+    # This machine's own cases, drawn from a role a person corrected and
+    # confirmed by a person (AGENTS-CONVENTION 8, rule 5). A draft is not one.
+    from horae.evals import draft
+
+    for kept, case in draft.kept(draft.CASES, role):
+        if case.get("confirmed_by") == "person" and (only is None or only in kept.name):
+            out.append(case | {"role": kept.parent.name, "name": kept.stem})
     return out
 
 
