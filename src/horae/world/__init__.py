@@ -2,8 +2,7 @@
 
 A world model predicts. It has no idea what is wanted, so it never chooses:
 that is the planner's job, against the site's objectives. Every model sits
-behind the one interface here, so a learned model can be tried against the
-fitted baseline and used only if it predicts better.
+behind the one interface here.
 """
 
 from __future__ import annotations
@@ -61,31 +60,6 @@ class WorldModel(Protocol):
 
 class NotFitted(ValueError):
     """There is not enough history to fit or predict from."""
-
-
-class Mixed:
-    """Each target predicted by whichever model predicted it better on held-out
-    history. If the learned model cannot be reached, the baseline stands in."""
-
-    def __init__(self, baseline: WorldModel, learned: WorldModel, use_learned: list[bool]):
-        self.baseline, self.learned = baseline, learned
-        self.use = np.asarray(use_learned, dtype=bool)
-        self.name = f"{baseline.name}+{learned.name}"
-        self.context = max(baseline.context, learned.context)
-        self.fell_back = False
-
-    def predict(
-        self, recent: Data, drivers: np.ndarray, schedules: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
-        mean, sd = self.baseline.predict(recent, drivers, schedules)
-        try:
-            other_mean, other_sd = self.learned.predict(recent, drivers, schedules)
-        except Exception:
-            self.fell_back = True
-            return mean, sd
-        mean, sd = mean.copy(), sd.copy()
-        mean[:, :, self.use], sd[:, self.use] = other_mean[:, :, self.use], other_sd[:, self.use]
-        return mean, sd
 
 
 def clean(data: Data) -> np.ndarray:

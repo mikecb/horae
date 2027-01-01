@@ -46,22 +46,19 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - `kit/` – `horae-kit`, a separate package for building connectors. It depends only on
   `httpx` and imports nothing from `horae`. It also holds `horae-mcp`
   (`mcp_server.py`), the MCP server for agents, behind the `mcp` extra.
-- `src/horae/world/` – world models (the fitted baseline, the backtest, the client for a
-  learned one), the planner that searches schedules against objectives, and the service
-  that keeps them per site.
+- `src/horae/world/` – world models (the fitted baseline and its backtest), the planner
+  that searches schedules against objectives, and the service that keeps them per site.
 - `src/horae/choose/` – the learned decision model: a System One client (Clef, Jev), the
   decision log, and the gate that decides whether it has earned a say.
-- `src/horae/worker/` – the model server for the GPU machine: TimesFM forecasts and the
-  JEPA world model. It keeps nothing a caller did not send (a few built models, keyed
-  by their weights, in memory only).
+- `src/horae/worker/` – the model server for the GPU machine: TimesFM forecasts. It
+  keeps nothing about any site between requests.
 
 ## Rules
 
 - Horae explains anomalies and projects what can go wrong next. The schedule planner
-  (`world/plan.py`), the JEPA (`worker/jepa.py`), the learned decision model
-  (`choose/`) and approved actions (`act.py`) are frozen: keep them working and
-  tested, and add nothing to them (`design.md` 2.1). The proposed direction is the
-  ecosystem model (`design.md` 4.10).
+  (`world/plan.py`), the learned decision model (`choose/`) and approved actions
+  (`act.py`) are frozen: keep them working and tested, and add nothing to them
+  (`design.md` 2.1). The proposed direction is the ecosystem model (`design.md` 4.10).
 - No Home Assistant code or dependency here. It talks to Horae through the API, and
   its integration is built elsewhere from `docs/connectors/home-assistant.md`.
 - Horae never touches the system it watches and holds no credentials for it. It may
@@ -85,10 +82,8 @@ on every pull request and on `main`. Changes go in by pull request to `main`.
 - Every MCP tool is one call to an API route, declared with `@tool(role, method,
   route)`. Never add a tool for a route that needs `approve`, for sending events, or
   for reporting a test. When a tool changes, update `docs/agents.md`.
-- A world model predicts and never chooses. A learned one is used for a target only
-  while it beats the baseline on held-out history, and a plan made with it is checked
-  against the baseline for every limit (`plan.guarded`). The model server stays
-  stateless: weights live in the site's own store.
+- A world model predicts and never chooses. The model server stays stateless: it
+  learns nothing from a request and keeps nothing about a site.
 - A schedule is a recommendation like any other: it goes through `Actions.approve`,
   uses only pack-declared actuated levers, and ends with everything put back.
 - The explicit rules decide. A learned decision model only chooses among options the

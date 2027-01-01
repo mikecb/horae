@@ -104,34 +104,13 @@ have said it can, a failure or a cancel puts things back, and halt stops it.
 When the horizon has passed, the plan gains `plan.realized`: how far the targets were
 from what was predicted, and how often they fell inside the band.
 
-## The learned model
+## The learned model that was tried
 
-With `"model": "jepa"` and a model server (`HORAE_WORLD_URL`, the same `horae worker`
-that serves forecasts), a small JEPA is trained on the same history and put through
-the same check. It is a learned model of the system's dynamics, and it is used on these
-terms:
-
-- **Per target, only where it is clearly better.** It takes over a target only if its
-  error on held-out history is at least 5% below the baseline's. The report's `used`
-  says which model predicts each target.
-- **Never alone about a limit.** A plan made with it is put to the baseline too. If the
-  baseline says the plan is worse for any limit than the baseline's own plan, the
-  baseline's plan is used. A learned model is at its worst on schedules unlike any in
-  its history, and a search finds exactly those.
-- **The baseline stands in** if the model server cannot be reached.
-- **The server keeps nothing it was not sent.** Training returns the weights, which
-  are stored in the site's own store and sent with each request, so nothing learned at
-  one site can reach another. To save rebuilding the model for every request while a
-  plan is searched, it keeps the last few models built in memory, found by the weights
-  themselves: only a caller that sends the same weights uses one, and a restart
-  forgets them.
-
-On synthetic buildings, which is all it has been tried on: where the building really is
-linear, the JEPA never beat the baseline. On a building with a heat pump that weakens in
-the cold and a wall that stores heat, it cut the error in room temperature by about
-half to two thirds, and was worse on the power reading, so each model kept one target.
-It also predicted poorly for long stretches with the heating off in the cold, which
-its history rarely held. That is why limits are not left to it.
+A small JEPA was once trained on the same history and used for a target only where it
+predicted held-out history clearly better than the fitted model. It was tried on
+synthetic buildings only and was removed on 2027-01-01. The
+[design](../design.md) keeps what it found (6.5, step 3) and says what a learned
+model is now for (4.10).
 
 ## Limits worth knowing
 

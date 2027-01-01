@@ -1,23 +1,17 @@
 """World models and planning over them, on a building whose physics is known."""
 
-import socket
-import threading
-import time
 from datetime import UTC, datetime, timedelta
 
 import numpy as np
 import pytest
-import uvicorn
 from fastapi.testclient import TestClient
 
-from conftest import AUTH, make_settings
+from conftest import make_settings
 from horae.api import create_app
-from horae.worker.app import create_worker_app
-from horae.world import Data, Mixed, NotFitted
+from horae.world import Data, NotFitted
 from horae.world import plan as planning
-from horae.world.backtest import backtest, better
+from horae.world.backtest import backtest
 from horae.world.linear import LinearWorld
-from horae.world.remote import RemoteWorld
 
 STEP = 900
 LOSS = 0.0125  # share of the gap to outdoors closed each step: a 20-hour time constant
@@ -90,12 +84,6 @@ def test_predictions_beat_assuming_no_change_and_their_spread_is_honest():
     gappy.targets[500:560] = np.nan
     assert backtest(LinearWorld(), gappy, horizon=48)["fit"]["steps_used"] < gappy.n * 0.75 - 60
 
-    # A challenger earns its place target by target, and only where it is clearly better.
-    base = {"origins": 9, "rmse": [1.0, 1.0]}
-    assert better({"origins": 9, "rmse": [0.8, 1.2]}, base) == [True, False]
-    assert better({"origins": 9, "rmse": [0.99, 1.0]}, base) == [False, False]
-    assert better({"origins": 0}, base) == [False, False]
-
 
 def objective(kind, series, **more):
     base = {"id": len(more) + hash(kind) % 97, "name": kind, "kind": kind, "series": series, "enabled": True}
@@ -159,38 +147,6 @@ def test_the_planner_ranks_by_objectives_and_never_sums_them():
     # A warm day: the heater is on, nothing needs it, so the plan is to turn it off.
     warm = best([COMFORT, ENERGY], 21.0, np.full((24, 1), 21.0), current=(1.0,))
     assert warm.schedule.sum() == 0 and warm.changes
-
-
-class SaysAllIsWell:
-    """A learned model that is wrong in the planner's favour: the room stays warm whatever is done."""
-
-    name, context = "learned", 1
-
-    def predict(self, recent, drivers, schedules):
-        p, h, _ = schedules.shape
-        mean = np.dstack([np.full((p, h), 20.0), BASE + DRAW * schedules[:, :, 0]])
-        return mean, np.full((h, 2), 0.1)
-
-
-def test_a_limit_is_never_left_to_a_learned_model_alone():
-    model, data = fitted()
-    cold = np.full((24, 1), -15.0)
-    goals = planning.goals_for([ENERGY, FREEZE], TARGETS, STEP, 24)
-    mixed = Mixed(model, SaysAllIsWell(), [True, True])
-    args = (start_at(data, 1.5), cold, goals, np.array([0.0]))
-    # Trusted alone, the learned model would let the room freeze to save energy.
-    assert planning.plan(mixed, *args, dwell=2).schedule.sum() == 0
-    # Put to the baseline as well, its plan is thrown out and the baseline's used.
-    found, rests_on = planning.guarded(mixed, *args, dwell=2)
-    assert rests_on == "linear" and found.schedule.sum() > 0
-    # Where the two agree about the limit, the learned model's plan stands.
-    mild = (start_at(data, 20.0), np.full((24, 1), 10.0), goals, np.array([0.0]))
-    assert planning.guarded(mixed, *mild, dwell=2)[1] == "linear+learned"
-    # If the learned model cannot be reached, the baseline stands in.
-    broken = Mixed(model, RemoteWorld("http://127.0.0.1:9", params={"context": 1}, timeout=2), [True, True])
-    on = np.ones((1, 24, 1))
-    assert np.allclose(broken.predict(*args[:2], on)[0], model.predict(*args[:2], on)[0])
-    assert broken.fell_back
 
 
 def test_the_search_finds_what_trying_everything_finds(monkeypatch):
@@ -289,7 +245,7 @@ def test_a_schedule_is_planned_approved_and_carried_out_like_any_other_plan(tmp_
         assert made.status_code == 201, made.text
         wm = made.json()
         report = wm["report"]["linear"]
-        assert wm["fitted"] and set(wm["report"]["used"].values()) == {"linear"} and "params" not in wm
+        assert wm["fitted"] and "linear" in wm["report"] and "params" not in wm
         assert report["rmse"][0] < 0.5 * report["rmse_unchanged"][0]
         assert report["fit"]["lever_effect"][0][0] == pytest.approx(RISE, abs=0.08)
 
@@ -382,173 +338,3 @@ def test_a_schedule_is_planned_approved_and_carried_out_like_any_other_plan(tmp_
 
         assert c.delete(f"/v1/world-models/{wm['id']}", headers=me).status_code == 204
         assert c.get("/v1/world-models", headers=me).json() == []
-
-
-GAIN = 0.45  # degrees a step, at full output
-
-
-def heat_pump_house(days=30, seed=0):
-    """A building the baseline cannot fit: its heat pump gives less heat the colder it is outside."""
-    rng = np.random.default_rng(seed)
-    n = days * 86400 // STEP
-    k = np.arange(n)
-    outdoor = 3 + 6 * np.sin(2 * np.pi * k * STEP / 86400) + np.cumsum(rng.normal(0, 0.05, n))
-    temp, heat = np.empty(n), np.zeros(n)
-    t, on = 20.0, 0.0
-    for i in range(n):
-        if rng.random() < 0.03:
-            on = float(rng.random() < 0.5)
-        elif t < 19.5:
-            on = 1.0
-        elif t > 20.5:
-            on = 0.0
-        t = t + LOSS * (outdoor[i] - t) + output(outdoor[i]) * on + rng.normal(0, 0.03)
-        temp[i], heat[i] = t, on
-    power = BASE + DRAW * heat + rng.normal(0, 20, n)
-    return Data(STEP, 0, np.column_stack([temp, power]), outdoor[:, None], heat[:, None])
-
-
-def output(outdoor):
-    return GAIN * np.clip((outdoor + 10) / 20, 0.15, 1.0)
-
-
-class KnowsThePump:
-    """Stands in for a learned model on the GPU machine: it has the heat pump
-    right, which the baseline cannot, and is poor at the power reading."""
-
-    name = "physics"
-
-    def fit(self, targets, drivers, levers, context, horizon):
-        if len(targets) < 100:
-            raise ValueError("too little history")
-        return {"context": context, "horizon": horizon}, {"windows_used": len(targets)}
-
-    def predict(self, params, recent, future_drivers, schedules):
-        p, h, _ = schedules.shape
-        mean = np.empty((p, h, 2))
-        t = np.full(p, recent[-1, 0])
-        for k in range(h):
-            out = future_drivers[k, 0]
-            t = t + LOSS * (out - t) + output(out) * schedules[:, k, 0]
-            mean[:, k, 0] = t
-        mean[:, :, 1] = 400.0
-        return mean, np.tile([0.03 * np.sqrt(np.arange(1, h + 1)), np.full(h, 300.0)], 1).T
-
-
-def test_a_learned_model_is_used_only_for_what_it_predicts_better(tmp_path, monkeypatch):
-    monkeypatch.setenv("HORAE_WORKER_MODEL", "none")
-    worker = create_worker_app(token="w-token", world=KnowsThePump())
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(worker, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.time() + 10
-    while not server.started and time.time() < deadline:
-        time.sleep(0.05)
-    url = f"http://127.0.0.1:{port}"
-    try:
-        data = heat_pump_house()
-        learned = RemoteWorld(url, "w-token", horizon=24)
-        baseline, challenger = backtest(LinearWorld(), data, 24), backtest(learned, data, 24)
-        # The baseline is beaten on temperature, and is surer of itself than it should be.
-        assert challenger["rmse"][0] < 0.6 * baseline["rmse"][0] and baseline["overconfidence"][0] > 1.1
-        assert better(challenger, baseline) == [True, False]  # but not on power
-
-        # The same choice, made by a site about its own history.
-        now = datetime.now(UTC).replace(second=0, microsecond=0)
-        settings = make_settings(tmp_path, world_url=url, world_token="w-token")
-        spec = {
-            "name": "Living room",
-            "targets": TARGETS,
-            "drivers": ["reading:sensor.outdoor"],
-            "levers": [{"entity": "switch.heater"}],
-            "horizon_steps": 24,
-            "model": "jepa",
-            "plan": False,
-        }
-        with TestClient(create_app(settings), headers=AUTH) as c:
-            events = events_of(data, now - timedelta(seconds=STEP))
-            for i in range(0, len(events), 5000):
-                c.post("/v1/backfill", json={"events": events[i : i + 5000]})
-            wm = c.post("/v1/world-models", json=spec).json()
-            assert wm["report"]["used"] == {TARGETS[0]: "jepa", TARGETS[1]: "linear"}
-            assert wm["report"]["jepa"]["rmse"][0] < wm["report"]["linear"]["rmse"][0]
-            ahead = c.post(f"/v1/world-models/{wm['id']}/predict").json()["predicted"]
-            # Power comes from the baseline (the stand-in would say a flat 400).
-            assert abs(ahead[TARGETS[1]]["mean"][0] - 400) > 100
-            mixed = ahead[TARGETS[0]]["mean"]
-
-            # If the GPU machine goes away, the baseline stands in and planning carries on.
-            server.should_exit = True
-            thread.join(timeout=10)
-            alone = c.post(f"/v1/world-models/{wm['id']}/predict")
-            assert alone.status_code == 200 and alone.json()["predicted"][TARGETS[0]]["mean"] != mixed
-    finally:
-        server.should_exit = True
-        thread.join(timeout=10)
-
-    # A site that asks for the learned model with no server configured keeps the baseline.
-    with TestClient(create_app(make_settings(tmp_path / "b")), headers=AUTH) as c:
-        events = events_of(building(days=10), now - timedelta(seconds=STEP))
-        for i in range(0, len(events), 5000):
-            c.post("/v1/backfill", json={"events": events[i : i + 5000]})
-        wm = c.post("/v1/world-models", json=spec).json()
-        assert set(wm["report"]["used"].values()) == {"linear"} and "error" in wm["report"]["jepa"]
-
-
-def test_the_jepa_learns_a_house(monkeypatch):
-    """Needs PyTorch, which only the GPU machine's image carries."""
-    pytest.importorskip("torch")
-    from horae.worker.jepa import Jepa, TooLittle
-
-    data = building(days=12)
-    jepa = Jepa(epochs=40)
-    params, report = jepa.fit(data.targets, data.drivers, data.levers, context=8, horizon=16)
-    assert report["windows_used"] > 500 and np.isfinite(report["final_loss"])
-    assert isinstance(params["weights"], str) and np.shape(params["sd"]) == (16, 2)
-    recent = np.hstack([data.targets, data.drivers, data.levers])[-8:]
-    ahead = np.full((16, 1), 2.0)
-    both = np.stack([np.ones((16, 1)), np.zeros((16, 1))])
-    mean, sd = jepa.predict(params, recent, ahead, both)
-    assert mean.shape == (2, 16, 2) and sd.shape == (16, 2) and (np.diff(sd, axis=0) >= 0).all()
-    # It has learned what the heater does: warmer and drawing more with it on.
-    # (Hours with the heater off in the cold are rare in its history, and it shows:
-    # the gap it predicts in power is well short of the true 1500.)
-    assert mean[0, -1, 0] > mean[1, -1, 0] + 1.0 and mean[0, :, 1].mean() > mean[1, :, 1].mean() + 400
-    # Weights are plain arrays, and a later request with them gives the same answer.
-    assert np.allclose(Jepa().predict(params, recent, ahead, both)[0], mean, atol=1e-4)
-
-    # Asked again with the same weights, as planning does many times, the model
-    # is not unpacked and built again; other weights get their own.
-    import horae.worker.jepa as module
-
-    unpacked = []
-    real = module._unpack
-    monkeypatch.setattr(module, "_unpack", lambda text: unpacked.append(1) or real(text))
-    fresh = Jepa()
-    for _ in range(5):
-        again, _ = fresh.predict(params, recent, ahead, both)
-    assert len(unpacked) == 1 and np.allclose(again, mean, atol=1e-4)
-    other = {**params, "weights": params["weights"][:-4] + params["weights"][-4:]}  # same text, same entry
-    fresh.predict(other, recent, ahead, both)
-    assert len(unpacked) == 1
-    for i in range(module.CACHED_MODELS + 2):  # a bounded number are kept
-        changed, _ = Jepa(epochs=1, seed=i).fit(
-            data.targets[:400], data.drivers[:400], data.levers[:400], context=8, horizon=16
-        )
-        fresh.predict(changed, recent, ahead, both)
-    assert len(fresh._cache) == module.CACHED_MODELS
-
-    # The held-out check rolls every stretch out at once, and gets what one at a time would.
-    one_at_a_time = np.stack(
-        [
-            fresh._roll(params, recent[-8:], ahead, both[:1])[0],
-            fresh._roll(params, recent[-8:], ahead, both[1:])[0],
-        ]
-    )
-    together = fresh._roll_many(params, np.stack([recent[-8:]] * 2), np.stack([ahead] * 2), both)
-    assert np.allclose(one_at_a_time, together, atol=1e-5)
-    with pytest.raises(TooLittle):
-        jepa.fit(data.targets[:60], data.drivers[:60], data.levers[:60], context=8, horizon=16)

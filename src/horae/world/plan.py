@@ -126,28 +126,6 @@ class Plan:
     changes: bool  # whether it differs from leaving the levers as they are
 
 
-def guarded(
-    model: WorldModel, recent: Data, drivers: np.ndarray, goals: list[Goal], current: np.ndarray, **how: Any
-) -> tuple[Plan, str]:
-    """Plan, without leaving a limit to a learned model alone.
-
-    A search finds whatever a model gets wrong in its favour, and a learned
-    model is at its worst on schedules unlike any in its history. So a plan
-    made with one is put to the baseline as well, and if the baseline says it
-    is worse for any limit than the baseline's own plan, the baseline's plan is
-    used. Returns the plan and the name of the model it rests on."""
-    found = plan(model, recent, drivers, goals, current, **how)
-    baseline = getattr(model, "baseline", None)
-    if baseline is None:
-        return found, model.name
-    safe = plan(baseline, recent, drivers, goals, current, **how)
-    second = measure(*baseline.predict(recent, drivers, found.schedule[None].astype(float)), goals)[0]
-    for g, goal in enumerate(goals):
-        if goal.objective["kind"] == "limit" and second[g] > safe.measured[g] + LIMIT_GRAIN:
-            return safe, baseline.name
-    return found, model.name
-
-
 def plan(
     model: WorldModel,
     recent: Data,

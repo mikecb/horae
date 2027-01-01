@@ -120,7 +120,7 @@ first; [the connector guide](docs/connectors/README.md) says how to build anothe
 | [Hypotheses](docs/hypotheses.md) | Asking what causes an effect, reading the probabilities, how candidates are proposed, LLM backends |
 | [Settling](docs/settling.md) | How a question ends: explained, expected, coincidence or unanswerable |
 | [Deciding and acting](docs/deciding.md) | Recommendations, objectives, deliberate tests, approved actions and their safeguards |
-| [Planning ahead](docs/planning.md) | World models, schedules chosen against objectives, and the JEPA experiment |
+| [Planning ahead](docs/planning.md) | World models, and schedules chosen against objectives |
 | [Sites, tokens and roles](docs/access.md) | Keeping unrelated systems apart, and limiting what each client may do |
 | [Agents](docs/agents.md) | Letting an AI agent read, propose and carry out, but never approve, over the Model Context Protocol |
 | [Event stream](docs/stream.md) | Hearing about changes without polling |
@@ -138,9 +138,9 @@ Everything in the list above is built and tested, with these caveats:
   Without it, Horae uses a simpler built-in forecaster.
 - Of the LLM backends, only Claude Code has been run against the real service.
 - Acting is off by default and limited to simple on/off devices.
-- Planning has only been run on synthetic buildings, and the JEPA only on those.
+- Planning has only been run on synthetic buildings.
 - The learned decision model has only been run against a stand-in for Clef and Jev.
-- Acting, planning, the JEPA and the learned decision model are frozen: they stay as
+- Acting, planning and the learned decision model are frozen: they stay as
   built and get no new work. Horae's job is to explain anomalies and project what can
   go wrong next. The [design](design.md) says why (2.1) and what is proposed in their
   place (4.10).
