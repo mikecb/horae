@@ -5,8 +5,9 @@ devices, with recommendations chosen against declared objectives, sites and role
 connectors, agents, and planning; see the README. Milestone 12 (long history) is
 built; milestone 13 (context) is a proposal, and so is milestone 14, the ecosystem
 model (4.10), of which steps 1 to 3 (placing, the detectors for drains, fills and
-silence, and settling) and the grouping of step 4 are built. The planner, the JEPA,
-the learned decision model and approved actions are frozen (2.1).
+silence, and settling) and the grouping of step 4 are built. The planner, the learned
+decision model and approved actions are frozen, and the JEPA tried for planning was
+deleted on 2027-01-01 (2.1).
 
 Revised 2027-01-01 after two literature reviews (2.2).
 
@@ -63,7 +64,7 @@ needs scale to pay is given a test that can show it (4.10).
 | Interface | An HTTP API only. Home Assistant talks to it through an integration built in a separate repository from the brief in `docs/connectors/home-assistant.md`; this repository has no Home Assistant dependency. |
 | Language | Python, with a rewrite of hot paths later if performance requires. |
 | Time-series model | A pretrained forecaster behind a forecaster interface, beside a seasonal baseline. TimesFM today; its licence makes the choice open again (6.2). |
-| Learned models | Each proposes and a test decides. Which signals move together is a linear factor model's job first, with a learned model as its challenger, tried offline before anything is built into Horae (4.10, 6.3). The JEPA built for planning a room's schedule is frozen (2.1). |
+| Learned models | Each proposes and a test decides. Which signals move together is a linear factor model's job first, with a learned model as its challenger, tried offline before anything is built into Horae (4.10, 6.3). The JEPA built for planning a room's schedule was deleted (2.1). |
 | Decision model | Choosing against declared objectives (limits, service-level objectives and budgets, each in its own units), not a learned policy and not a single currency (section 6.5). |
 
 ### 2.1 Purpose and scope (2026-12-12)
@@ -75,15 +76,14 @@ ecosystem of systems and how they interact. How bad a projected event would be i
 Aletheia's to say. An observability stack and a SIEM sit below Horae: it takes their
 alerts and summaries as signals and replaces neither.
 
-Horae was built wide before it was deep. Four parts sit on a core loop that does not
-yet work well on real data (4.10), none has run on real data, and none serves that
-purpose. They are **frozen**: the code and its tests stay, each stays off unless
+Horae was built wide before it was deep. Four parts were built on a core loop that
+does not yet work well on real data (4.10); none has run on real data, and none serves
+that purpose. Three are **frozen**: the code and its tests stay, each stays off unless
 switched on, and none gets new work until the core has earned it.
 
 | Frozen | Where | Why | Kept from it |
 |---|---|---|---|
 | Schedule planner | `world/plan.py`, 6.5 step 3 | Planning what to do is not Horae's purpose | Nothing new |
-| JEPA world model | `worker/jepa.py`, 6.5 step 3 | Run only on synthetic buildings; beat the baseline on one target | Nothing new. The learned model of 4.10 is a different model for a different job (6.3) |
 | Learned decision model | `choose/`, 6.5 step 4 | Ranks recommendations nobody is yet acting on | The decision log |
 | Approved actions | `act.py`, `operations.py`, 7.1 | Changing the estate is remediation, which Nomos owns | Reporting a deliberate test, which is how a cause becomes interventional |
 
@@ -92,20 +92,14 @@ objectives as the way an anomaly's importance is ranked, sites, the feeds, and t
 agent tools for reading and proposing. The fitted linear model (`world/linear.py`)
 stays as one way to fit an envelope.
 
-**Proposed, not decided (2027-01-01): delete what has no place in the direction.**
-Frozen code still costs. About 2,100 of some 14,900 lines under `src/horae`, and
-1,400 lines of tests, are kept working for parts that serve no purpose Horae now has,
-and several of the project's rules exist only for them.
-
-| Part | Proposal | Why |
-|---|---|---|
-| Schedule planner, with the world-model service and its routes | Delete | Planning what to do is not Horae's purpose, and nothing in 4.10 uses it |
-| JEPA in the worker, and its client | Delete | It is shaped for one room under levers (6.3). The challenger of 4.10 would be written afresh, offline, and git keeps this one |
-| Learned decision model | Delete, keeping the decision log | It ranks recommendations nobody acts on, and the first review lists defects in its gate |
-| Approved actions | Keep frozen | An approved, randomized test is how a cause becomes interventional on no one's word (7.1), and the connector contract and the Home Assistant integration depend on it |
-
-The first three come to about 1,700 lines of code and 800 of tests. Until this is
-decided the rule stands: the frozen parts are kept working and tested.
+**The fourth part was deleted (2027-01-01).** The JEPA world model
+(`worker/jepa.py`, with its client, its two routes on the model server, and the code
+that admitted it per target and re-scored its plans) had been run only on synthetic
+buildings and beat the baseline on one target. It was shaped for one room under
+levers, and the learned model of 4.10 is a different model for a different job (6.3),
+which would be written afresh. Its last commit is `a7035df`, and what it found is
+kept in 6.5, step 3. Deleting the schedule planner and the learned decision model was
+considered at the same time and declined: they stay frozen.
 
 ### 2.2 Revision of 2027-01-01
 
@@ -1147,12 +1141,12 @@ built:
 - Cost and risk come from the lever a domain pack declares. Risk is shown to the
   person but does not yet enter the ranking.
 
-**Learned models of the system.** There are two, and only the name joins them.
+**Learned models of the system.** There have been two, and only the name joins them.
 
-- *The JEPA built for planning* (`worker/jepa.py`, 6.5 step 3) predicts a room's
-  readings over hours under a schedule of lever settings. It is frozen (2.1). Its
-  encoder takes every feature as one flat vector and its predictor is conditioned on
-  levers, which fits it to a room and not to an estate.
+- *The JEPA built for planning* (6.5 step 3) predicted a room's readings over hours
+  under a schedule of lever settings. Its encoder took every feature as one flat
+  vector and its predictor was conditioned on levers, which fitted it to a room and
+  not to an estate. It was deleted on 2027-01-01 (2.1).
 - *The challenger of 4.10* would represent a whole site's signals, organized by the
   structure, to propose which move together and what state a part is in. It is not
   built, and is tried offline first.
@@ -1192,7 +1186,7 @@ core is new work, decided then.
 
 *Not Aletheia's world model.* Aletheia, the platform's risk engine, also has a "world
 model" (its DESIGN 10.6): the company's beliefs about the conditions that drive risk,
-held as probabilities over years. Neither of Horae's is that, and neither reads it;
+held as probabilities over years. Nothing of Horae's is that, or reads it;
 what Horae sees reaches Aletheia only through its feeds (Aletheia #78), which is where
 a projection goes too (4.10).
 
@@ -1230,8 +1224,6 @@ Horae's core runs without a GPU. Every model is a network client behind its inte
   `HORAE_FORECAST_BATCH` series per request and tries a timed-out request once more,
   so a request's time is bounded however many series a site has, and a replay is not
   lost to one slow answer.
-- **JEPA** (frozen, 2.1): trained and served on the GPU machine by the same server as
-  TimesFM. The server keeps nothing: weights are stored by the site that trained them.
 
 LLM calls are infrequent (per anomaly, not per event) and forecasts are batched, so a
 remote GPU adds no meaningful latency.
@@ -1387,8 +1379,8 @@ objectives, subject to never crossing a limit.
   sequence of lever settings, return a distribution over the signals that objectives
   are built from.
 - The first implementation is a small thermal model fitted per zone by regression. It
-  is the baseline, as the seasonal forecaster is for TimesFM. JEPA is the experiment
-  that must beat it to earn its place.
+  is the baseline, as the seasonal forecaster is for TimesFM. A JEPA was tried against
+  it and has been deleted (below).
 - Candidates come only from declared, actuated levers, within each lever's limits.
   Planning chooses among permitted actions and never widens what is permitted.
 - A plan is carried out through the same approved-action path as everything else
@@ -1424,17 +1416,15 @@ The guide is `docs/planning.md`.
   per plan, so an approved plan is fixed and a better one is offered beside it.
 - **Predicted against realized**: when a schedule's horizon has passed, its error and
   the coverage of its band are stored with it.
-- **JEPA** (`worker/jepa.py`): an encoder of the last sixteen steps, a predictor that
-  moves the latent state one step given that step's drivers and lever settings, trained
-  to match a slowly-following copy of the encoder on the real future, with a read-out
-  to the targets. The server is stateless: weights are returned, stored per site, and
-  sent with each request. It keeps the last four models built from weights it was
-  sent, in memory and keyed by a hash of those weights, so the requests of one plan do
-  not each rebuild the model. Held-out stretches are rolled out together.
-- **How the JEPA is admitted.** Per target, only where its held-out error is at least
-  5% below the baseline's. A plan made with it is re-scored by the baseline, and if the
-  baseline finds it worse for any limit than the baseline's own plan, the baseline's
-  plan is used.
+- **The JEPA experiment** (deleted 2027-01-01; last at commit `a7035df`). A learned
+  world model ran behind the same interface on the GPU machine: an encoder of the last
+  sixteen steps, a predictor that moved the latent state one step given that step's
+  drivers and lever settings, trained to match a slowly-following copy of the encoder
+  on the real future, with a read-out to the targets. Its weights were stored per site
+  and sent with each request. It was admitted per target, only where its held-out
+  error was at least 5% below the baseline's, and a plan made with it was re-scored by
+  the baseline: if the baseline found it worse for any limit than its own plan, the
+  baseline's plan was used.
 - **What the experiment found**, on synthetic buildings only, three seeds each, twelve
   hours ahead. On a linear building the baseline won on both targets every time (room
   temperature error about 0.12 against 0.15 to 0.19). On a building with a heat pump that
@@ -1443,8 +1433,8 @@ The guide is `docs/planning.md`.
   the truth as little as 5% of the time before widening. The JEPA was worse on the
   power reading throughout (25 to 122 against 20), which is exactly linear. It also
   predicted poorly for long stretches with the heating off in the cold, which the
-  history rarely held: the reason for the limit rule above. Training took 10 to 15
-  seconds on a CPU.
+  history rarely held: the reason a limit was never left to it alone. Training took
+  10 to 15 seconds on a CPU.
 - **Not built:** setpoints and other levers that are not on/off; adjusting an approved
   plan as it runs; carrying the drivers' forecast uncertainty into the bands; planning
   for objectives that apply only at certain times; a check of predictions under
@@ -1958,7 +1948,8 @@ follows Nomos's pages the same way.
 10. **Agents** (done): a model-context-protocol server over the API, with read, propose and
     execute tools and no approve tool (section 7.2).
 11. **Plan** (done, on synthetic data; frozen, 2.1): the world-model interface with a fitted thermal baseline, planning over
-    it, and the JEPA experiment against that baseline, per site from the start
+    it, and a JEPA experiment against that baseline, since deleted (2.1), per site
+    from the start
     (section 6.5, step 3).
 12. **Long history** (done): hourly and daily tiers kept after raw events go, a time
     zone per site, safe retention, aliases for renamed series, and a route for a
@@ -1994,7 +1985,6 @@ follows Nomos's pages the same way.
 | A learned model is credited with what pooling, architecture or an anchor did | It is run against its own architecture trained by reconstruction, on a synthetic world with a null (4.10). |
 | What works on 600 series fails on 60,000 | A method is tested at growing width and history before it is called done (9). |
 | A shared model leaks one site to another | Nothing fitted to a site leaves it, a shared base is trained on no site's data, and a request holds one site's series (4.7). |
-| A search exploits a learned model's errors | A plan made with a learned model is re-scored by the baseline, and never accepted if the baseline finds it worse for a limit. |
 | The world model is wrong about a real building | Its held-out error and band coverage are reported, an overconfident band is widened, every plan needs approval, and each is scored against what happened. |
 | Objectives are set badly | They are visible and editable, none is assumed, and each shows its live status, so a target that is never met or never threatened is obvious. |
 | Serving a stated objective harms an unstated one | Objectives rank but never permit: levers, caps, approval and rollback apply regardless. |
@@ -2052,7 +2042,6 @@ From the literature reviews (`reports/`), recommended there and not yet decided:
     and on replays with none?
 14. At what width and length of history does a learned dependence model first beat the
     layered baseline, if it does, and does the latent objective beat its twin (4.10)?
-15. Should the frozen parts with no place in the direction be deleted (2.1)?
 
 ## 14. Prior work consulted
 

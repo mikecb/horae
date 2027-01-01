@@ -100,7 +100,6 @@ module = [
     "horae.signals",
     "horae.store.events",
     "horae.store.meta",
-    "horae.worker.jepa",
     "horae.world.linear",
     "horae.world.plan",
     "horae.world.service",

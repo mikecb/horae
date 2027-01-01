@@ -43,7 +43,6 @@ from horae.settle import Settler
 from horae.store import EventStore, MetaStore
 from horae.stream import Broker
 from horae.world import NotFitted
-from horae.world.remote import RemoteWorld
 from horae.world.service import REFIT_AFTER, Worlds
 
 log = logging.getLogger(__name__)
@@ -150,11 +149,7 @@ class Runtime:
         self._objectives: asyncio.Task | None = None
         self.actions = Actions(self.events, self.meta, self.beliefs, self.planner, settings.actions)
         self._act: asyncio.Task | None = None
-        learned = None
-        if settings.world_url:
-            url, token = settings.world_url, settings.world_token
-            learned = lambda params=None, horizon=48: RemoteWorld(url, token, params, horizon)  # noqa: E731
-        self.worlds = Worlds(self.meta, self.beliefs.ctx, self.objectives, self.planner, learned)
+        self.worlds = Worlds(self.meta, self.beliefs.ctx, self.objectives, self.planner)
         self._world: asyncio.Task | None = None
         model, self.decider_error = None, None
         if settings.decider != "off":

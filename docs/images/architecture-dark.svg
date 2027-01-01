@@ -125,7 +125,7 @@ text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fil
   <text class="t-title" x="854" y="320">World model</text>
   <text class="t-sub" x="854" y="339">Predicts what a sequence of</text>
   <text class="t-sub" x="854" y="354">actions would lead to.</text>
-  <text class="t-ex" x="854" y="377">Fitted baseline · JEPA where better</text>
+  <text class="t-ex" x="854" y="377">A fitted linear model</text>
   <text class="chip m" x="854" y="398">PREDICTS, NEVER CHOOSES</text>
   <path class="serve l" d="M862 296 V232" marker-end="url(#a-l)"/>
 
@@ -148,7 +148,7 @@ text { font-family: -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif; fil
 
   <!-- Where the heavy models run -->
   <text class="t-small" x="283" y="432">Runs on the GPU machine; baseline in the core</text>
-  <text class="t-small" x="840" y="432">Fit in the core; JEPA on the GPU machine</text>
+  <text class="t-small" x="840" y="432">Fitted in the core</text>
   <text class="t-small" x="423" y="586">Hosted, or local on the GPU machine</text>
   <text class="t-small" x="690" y="586">Rules in the core; a learned one hosted</text>
 

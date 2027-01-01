@@ -59,12 +59,3 @@ def score(model: WorldModel, data: Data, start: int, horizon: int) -> dict[str, 
             ((err / np.maximum(np.array(stated), 1e-9)) ** 2).mean(axis=(0, 1))
         ).tolist(),
     }
-
-
-def better(challenger: dict[str, Any], baseline: dict[str, Any], margin: float = 0.05) -> list[bool]:
-    """The targets on which a challenger earned its place: those it predicted
-    clearly better than the baseline on history neither was fitted on."""
-    if not challenger.get("origins") or not baseline.get("origins"):
-        return [False] * len(baseline.get("rmse", []))
-    c, b = np.asarray(challenger["rmse"]), np.asarray(baseline["rmse"])
-    return (c < b * (1 - margin)).tolist()

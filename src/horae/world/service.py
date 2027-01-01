@@ -6,9 +6,8 @@ events and stored in that site's own store.
 
 from __future__ import annotations
 
-import logging
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal
+from typing import Any
 
 import numpy as np
 from pydantic import BaseModel, Field, model_validator
@@ -19,12 +18,10 @@ from horae.forecast.baseline import SeasonalBaseline
 from horae.objectives import Objectives
 from horae.series import local_times
 from horae.store import MetaStore
-from horae.world import Data, Mixed, NotFitted, WorldModel
+from horae.world import Data, NotFitted, WorldModel
 from horae.world import plan as planning
-from horae.world.backtest import Z90, backtest, better
+from horae.world.backtest import Z90, backtest
 from horae.world.linear import LinearWorld
-
-log = logging.getLogger(__name__)
 
 REFIT_AFTER = 86400  # seconds before a model is fitted again
 STALE_STEPS = 2  # a plan this many steps old must be made again before it is approved
@@ -52,10 +49,6 @@ class WorldModelIn(BaseModel):
     horizon_steps: int = Field(default=48, ge=4, le=192)
     history_days: int = Field(default=30, ge=2, le=365)
     dwell_steps: int = Field(default=2, ge=1, description="A lever changes at most once in this many steps.")
-    model: Literal["linear", "jepa"] = Field(
-        default="linear",
-        description="jepa is used only while it predicts better than linear on held-out history.",
-    )
     plan: bool = Field(default=True, description="Keep a recommended schedule up to date.")
 
     @model_validator(mode="after")
@@ -82,13 +75,11 @@ class Worlds:
         ctx: signals.Context,
         objectives: Objectives,
         planner: Planner,
-        remote: Any = None,
     ):
         self.meta = meta
         self.ctx = ctx
         self.objectives = objectives
         self.planner = planner
-        self.remote = remote  # builds a learned model on the GPU machine, if there is one
         self._drivers = SeasonalBaseline()
 
     # Declaring
@@ -152,8 +143,8 @@ class Worlds:
     # Fitting and checking
 
     def fit(self, wm: dict[str, Any], now: datetime) -> dict[str, Any]:
-        """Fit the baseline, and the learned model if one is asked for, and
-        score each on history it was not fitted on. Returns what to store."""
+        """Fit the baseline and score it on history it was not fitted on.
+        Returns what to store."""
         spec = wm["spec"]
         data = self.history(spec, now)
         horizon = spec["horizon_steps"]
@@ -163,22 +154,6 @@ class Worlds:
         # Where held-out history showed its errors larger than it said, say so from now on.
         linear.widen = np.maximum(np.asarray(report["linear"].get("overconfidence", 1.0)), 1.0)
         params: dict[str, Any] = {"linear": linear.dump()}
-        use = [False] * len(spec["targets"])
-        if spec["model"] == "jepa":
-            if self.remote is None:
-                report["jepa"] = {"error": "no world-model server is configured (HORAE_WORLD_URL)"}
-            else:
-                try:
-                    learned = self.remote(None, horizon)
-                    report["jepa"] = backtest(learned, data, horizon)
-                    use = better(report["jepa"], report["linear"])
-                    if any(use):
-                        learned.fit(data)
-                        params["jepa"] = learned.dump()
-                except Exception as e:  # the experiment must never take planning down with it
-                    log.warning("the learned world model failed: %s", e)
-                    report["jepa"] = {"error": str(e)[:300]}
-        report["used"] = {s: "jepa" if u else "linear" for s, u in zip(spec["targets"], use)}
         return {"params": params, "report": report, "fitted_at": now.isoformat()}
 
     def save_fit(self, model_id: int, fitted: dict[str, Any]) -> dict[str, Any]:
@@ -186,14 +161,10 @@ class Worlds:
         return self.meta.get_world_model(model_id)
 
     def model(self, wm: dict[str, Any]) -> WorldModel:
-        params, used = wm.get("params") or {}, (wm.get("report") or {}).get("used", {})
+        params = wm.get("params") or {}
         if not params:
             raise NotFitted("this model has not been fitted yet")
-        linear = LinearWorld.load(params["linear"])
-        learned = [used.get(s) == "jepa" for s in wm["spec"]["targets"]]
-        if any(learned) and "jepa" in params and self.remote is not None:
-            return Mixed(linear, self.remote(params["jepa"], wm["spec"]["horizon_steps"]), learned)
-        return linear
+        return LinearWorld.load(params["linear"])
 
     # Looking ahead
 
@@ -257,7 +228,7 @@ class Worlds:
         packs = self.check(spec)
         recent, drivers, current, start = self.outlook(wm, now)
         model = self.model(wm)
-        found, rests_on = planning.guarded(
+        found = planning.plan(
             model, recent, drivers, goals, current, dwell=spec["dwell_steps"], seed=wm["id"]
         )
         if not found.changes:
@@ -295,7 +266,7 @@ class Worlds:
             "reason": " ".join(e["text"] for e in effects),
             "plan": {
                 "world_model_id": wm["id"],
-                "model": rests_on,
+                "model": model.name,
                 "start": start.isoformat(),
                 "step_seconds": step,
                 "levers": [{**lv, "lever": pack} for lv, pack in zip(spec["levers"], packs)],
