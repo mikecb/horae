@@ -158,9 +158,9 @@ def records(meta, held: dict[str, dict[str, Any]], now: str) -> dict[str, dict[s
         before = held.get(key(record))
         if record["state"] != "open":
             record["decided_at"] = now
-            if before is not None and before.get("decided_at"):
-                if all(before.get(k) == record[k] for k in ("state", "decided_by", "undone", "tier")):
-                    record["decided_at"] = before["decided_at"]
+            stands = ("state", "decided_by", "undone", "tier")
+            if before and before.get("decided_at") and all(before.get(k) == record[k] for k in stands):
+                record["decided_at"] = before["decided_at"]
         out[key(record)] = record
     return out
 
