@@ -36,7 +36,8 @@ Two marks in a case's header matter:
   each role's cases are held out.
 
 There are nine cases today, three a role. They were written by hand from the kinds of
-signal and anomaly Horae has seen, and **they have not yet been run on a real model**,
+signal and anomaly Horae has seen, and **they have been run once, through a stand-in and not the real backend**
+([the first run](evals-first-run.md): nine of nine),
 so a case may turn out unfair. The first run should be read case by case before its
 score is trusted.
 
