@@ -54,16 +54,6 @@ PLACE_ASK_EVERY = 1800  # one call to the LLM about unplaced series, while any w
 T = TypeVar("T")
 
 
-def _earlier(decisions: list[dict[str, Any]]) -> str:
-    """Earlier decisions as the causes prompt carries them: one line of JSON,
-    marked as data like everything else the model is given."""
-    return (
-        "<earlier_decisions>  (how hypotheses you proposed before for this site fared when tested)\n"
-        + json.dumps(decisions, ensure_ascii=False)
-        + "\n</earlier_decisions>"
-    )
-
-
 class Runtime:
     def __init__(self, settings: Settings, site: str = "default"):
         self.settings = settings
@@ -532,7 +522,7 @@ class Runtime:
         try:
             prompt = await asyncio.to_thread(self.proposer.context, set_id, anomaly)
             earlier = await asyncio.to_thread(agentwork.earlier_decisions, self.meta, "causes")
-            prompt += "\n" + _earlier(earlier)
+            prompt += "\n" + agentwork.shown(earlier)
             output, run = await self._ask("causes", SYSTEM_PROMPT, prompt, PROPOSAL_SCHEMA, f"set_{set_id}")
             outcome = await self.write(
                 self._admit_hypotheses, run, self.proposer.admit, set_id, anomaly, output
@@ -559,7 +549,7 @@ class Runtime:
         try:
             prompt = await asyncio.to_thread(self.proposer.suggestion_context, set_id, text)
             earlier = await asyncio.to_thread(agentwork.earlier_decisions, self.meta, "suggestion")
-            prompt += "\n" + _earlier(earlier)
+            prompt += "\n" + agentwork.shown(earlier)
             output, run = await self._ask(
                 "suggestion", SUGGEST_PROMPT, prompt, PROPOSAL_SCHEMA, f"set_{set_id}"
             )

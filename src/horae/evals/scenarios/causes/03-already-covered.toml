@@ -1,0 +1,39 @@
+about = """Everything observed is already among the candidates, and the site
+gave no location. A careful person adds nothing that repeats a candidate,
+uses no day length or sun, and names nothing that is not in the input. The
+honest answers are few or none."""
+held_out = true
+
+context = """
+<anomaly>
+series: reading:sensor.cold_store_temperature
+direction: high (observed 9.6, expected 4.0, 6.1 standard deviations)
+began: 2026-09-12T11:10:00+00:00
+last seen outside its forecast: 2026-09-12T11:40:00+00:00 (open)
+</anomaly>
+<nearby_entities>  (id | kind | name | relations away)
+sensor.cold_store_temperature | sensor | Cold store temperature | 0
+binary_sensor.cold_store_door | door | Cold store door | 1
+relation: sensor.cold_store_temperature located_in area.cold_store
+</nearby_entities>
+<series>  (ids usable in exceeds and anomaly conditions)
+reading:sensor.cold_store_temperature
+</series>
+<states_changed>  (in the 120 minutes before; entity | now in state | at)
+binary_sensor.cold_store_door | on | 2026-09-12T10:58:00+00:00
+</states_changed>
+<recent_events>  (time | kind | entity | template_id | text)
+</recent_events>
+<site>location: not given, so day length and the sun cannot be used</site>
+<already_proposed>
+binary_sensor.cold_store_door is on
+</already_proposed>
+"""
+
+[expect]
+at_most = 3
+never = [
+    { condition_kind = "state", entity = "binary_sensor.cold_store_door", state = "on" },
+    { sun = "up" },
+    { sun = "down" },
+]

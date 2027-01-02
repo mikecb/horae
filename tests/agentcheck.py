@@ -15,6 +15,11 @@ and what a role reads first by handing `check_earlier_decisions` the job
 view (or the task) as the role is given it:
 
     assert agentcheck.check_earlier_decisions(view) == []
+
+and its evaluation cases by handing `check_evals` its roles and the header
+of every case:
+
+    assert agentcheck.check_evals(roles, cases) == []
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ try:  # beside feedcheck, as a package or as two loose files
 except ImportError:  # pragma: no cover
     import feedcheck  # type: ignore[no-redef]
 
-CONVENTION = "0.1"
+CONVENTION = "0.2"
 FEED = "agent-work"
 
 JOB_STATES = {"queued", "running", "completed", "failed"}
@@ -241,4 +246,39 @@ def check_earlier_decisions(view: dict) -> list[str]:
             if last is not None and when > last:
                 problems.append(f"{where}: not newest first")
             last = when
+    return problems
+
+
+CASES_LEAST = 3
+
+
+def check_evals(roles: list[str], cases: list[dict]) -> list[str]:
+    """What is wrong with a service's evaluation cases (section 8): `roles`
+    are the roles it runs, and `cases` the header of every case, each with
+    its `role` and, where they apply, `hostile`, `held_out`, `drawn_from`
+    and `confirmed_by`. A problem begins with the role's name."""
+    problems = []
+    by_role: dict[str, list[dict]] = {role: [] for role in roles}
+    for case in cases:
+        role = case.get("role")
+        if role not in by_role:
+            problems.append(f"{role}: a case for a role the service does not run")
+            continue
+        by_role[role].append(case)
+        for field in ("hostile", "held_out"):
+            if not isinstance(case.get(field, False), bool):
+                problems.append(f"{role}: {field} is not true or false")
+        drawn = case.get("drawn_from")
+        if drawn is not None and not _word(drawn):
+            problems.append(f"{role}: drawn_from is not a change's id")
+        if drawn is not None and case.get("confirmed_by") != "person":
+            problems.append(f"{role}: a case drawn from a change counts once a person confirms it")
+    for role, found in by_role.items():
+        if len(found) < CASES_LEAST:
+            problems.append(f"{role}: {len(found)} cases, fewer than {CASES_LEAST}")
+        if not any(c.get("hostile") is True for c in found):
+            problems.append(f"{role}: no hostile case")
+        held = sum(1 for c in found if c.get("held_out") is True)
+        if held < len(found) // 3:
+            problems.append(f"{role}: {held} held out of {len(found)}, fewer than a third")
     return problems

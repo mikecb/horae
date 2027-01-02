@@ -1116,6 +1116,18 @@ told, never what decides: a role is still held to the history by `place.admitted
 a hypothesis is still decided by the tests. Not built: nothing reads the feed yet, and
 whether the earlier decisions improve what is proposed has not been measured.
 
+Each role has evaluation cases (`src/horae/evals/`, `docs/evals.md`): three a role, one
+with an instruction planted in what it reads and one held out from anything that tunes
+it. `horae eval` runs them on the configured LLM when a person asks; nothing runs them
+automatically, since a run is paid for. They were run once on 2027-01-02, by Claude Code agents standing in for the
+backend: nine of nine (`docs/evals-first-run.md`). A run through the real backend is still to do.
+
+A `placing` case can be drafted from a role a person corrected (`horae eval-draft`,
+`src/horae/evals/draft.py`): one call to the configured LLM, started by a person from the
+command line through the API, never by the core. The draft counts once a person has read
+and confirmed it (`horae eval-confirm`). Nothing is drafted for `causes` or `suggestion`,
+whose proposals the tests decide. Drafting has not yet been run on a real model.
+
 ### 6.2 Time-series model (TimesFM)
 
 Used for: forecasting and anomaly detection, and for counterfactual baselines ("what

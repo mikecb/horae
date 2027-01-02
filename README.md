@@ -125,6 +125,7 @@ first; [the connector guide](docs/connectors/README.md) says how to build anothe
 | [Agents](docs/agents.md) | Letting an AI agent read, propose and carry out, but never approve, over the Model Context Protocol |
 | [Event stream](docs/stream.md) | Hearing about changes without polling |
 | [Feeds for the platform](docs/feeds.md) | What Aletheia and the platform's other systems read from Horae, and who may read it |
+| [Evaluating the LLM](docs/evals.md) | The cases each of the LLM's roles is judged by, and how a person runs them |
 | [Configuration](docs/configuration.md) | Every setting and its default |
 | [Design](design.md) | Why it is built this way, and what is and is not built |
 | [Connectors](docs/connectors/README.md) | The contract for linking a system to Horae, the kit for building one, and the [Home Assistant brief](docs/connectors/home-assistant.md) |

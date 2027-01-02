@@ -24,6 +24,7 @@ else.
 from __future__ import annotations
 
 import hashlib
+import json
 from datetime import datetime
 from typing import Any
 
@@ -227,3 +228,13 @@ def earlier_decisions(meta, role: str) -> list[dict[str, Any]]:
             | words
         )
     return out
+
+
+def shown(decisions: list[dict[str, Any]]) -> str:
+    """Earlier decisions as a prompt made of lines carries them: one line of
+    JSON, marked as data like everything else the model is given."""
+    return (
+        "<earlier_decisions>  (how hypotheses you proposed before for this site fared when tested)\n"
+        + json.dumps(decisions, ensure_ascii=False)
+        + "\n</earlier_decisions>"
+    )
